@@ -57,7 +57,7 @@ def uv_sphere(radius=1.0, segments=32, rings=16):
     return positions, normals, indices
 
 
-def cone(radius=1.0, height=1.0, segments=24):
+def cone(radius=1.0, height=1.0, segments=12):
     """Cone with base at y = 0 and apex at y = height. Sides + base cap."""
     positions = []
     normals = []
@@ -334,12 +334,12 @@ def build_sample(path):
 
     # Meshes. The eye mesh is shared by both eyes (one mesh, two nodes).
     # Larger parts get more segments; small parts use fewer to keep the file light.
-    m_mesh_sphere = w.add_mesh("Sphere", *uv_sphere(segments=24, rings=12), m_body)
-    m_mesh_head = w.add_mesh("Head", *uv_sphere(segments=24, rings=12), m_head)
-    m_mesh_eye = w.add_mesh("Eye", *uv_sphere(segments=12, rings=6), m_eye)
+    m_mesh_sphere = w.add_mesh("Sphere", *uv_sphere(segments=12, rings=6), m_body)
+    m_mesh_head = w.add_mesh("Head", *uv_sphere(segments=12, rings=6), m_head)
+    m_mesh_eye = w.add_mesh("Eye", *uv_sphere(segments=6, rings=3), m_eye)
     m_mesh_ground = w.add_mesh("Ground", *plane(), m_ground)
-    m_mesh_cone = w.add_mesh("Cone", *cone(segments=24), m_hat)
-    m_mesh_rock = w.add_mesh("Rock", *uv_sphere(segments=16, rings=8), m_rock)
+    m_mesh_cone = w.add_mesh("Cone", *cone(segments=12), m_hat)
+    m_mesh_rock = w.add_mesh("Rock", *uv_sphere(segments=8, rings=4), m_rock)
 
     # Ground.
     ground = w.add_node("Ground", mesh=m_mesh_ground, scale=(6.0, 1.0, 6.0))

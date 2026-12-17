@@ -67,7 +67,7 @@ def link_object(obj):
     bpy.context.scene.collection.objects.link(obj)
 
 
-def add_sphere(name, material, location, scale, rotation=(0.0, 0.0, 0.0), segments=24, rings=12):
+def add_sphere(name, material, location, scale, rotation=(0.0, 0.0, 0.0), segments=12, rings=6):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=1.0, location=location)
     obj = bpy.context.active_object
     obj.name = name
@@ -89,7 +89,7 @@ def add_linked_sphere(name, source, material, location, scale, rotation=(0.0, 0.
     return obj
 
 
-def add_cone(name, material, base_location, radius, height, tilt_z, segments=24):
+def add_cone(name, material, base_location, radius, height, tilt_z, segments=12):
     # Create the cone along +Z with its base at the object origin, then lay it
     # along +Y and tilt it around Z. This matches the glTF sample layout.
     bpy.ops.mesh.primitive_cone_add(
@@ -179,7 +179,7 @@ def build_scene():
     arm_left = add_linked_sphere("Arm.L", body, m_body, location=(-0.64, 1.06, 0.06), scale=(0.17, 0.30, 0.17))
     arm_right = add_linked_sphere("Arm.R", body, m_body, location=(0.64, 1.06, 0.06), scale=(0.17, 0.30, 0.17))
     parts.extend([arm_left, arm_right])
-    eye_left = add_sphere("Eye.L", m_eye, location=(-0.17, 1.78, 0.455), scale=(0.07, 0.11, 0.05), segments=12, rings=6)
+    eye_left = add_sphere("Eye.L", m_eye, location=(-0.17, 1.78, 0.455), scale=(0.07, 0.11, 0.05), segments=6, rings=3)
     eye_right = add_linked_sphere("Eye.R", eye_left, m_eye, location=(0.17, 1.78, 0.455), scale=(0.07, 0.11, 0.05))
     parts.extend([eye_left, eye_right])
     parts.append(add_cone("Hat", m_hat, base_location=(0.0, 2.02, 0.0), radius=0.52, height=0.72, tilt_z=-0.12))
@@ -192,8 +192,8 @@ def build_scene():
         location=(-1.90, 0.14, 0.60),
         scale=(0.42, 0.28, 0.38),
         rotation=(0.0, 0.5, 0.0),
-        segments=16,
-        rings=8,
+        segments=8,
+        rings=4,
     )
     rock1.data.name = "Rock"
     add_linked_sphere("Rock.2", rock1, m_rock, location=(-2.45, 0.08, 0.15), scale=(0.28, 0.20, 0.26), rotation=(0.0, 1.3, 0.0))
