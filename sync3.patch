@@ -1,0 +1,501 @@
++def mat_look_at(eye, target, up=(0.0, 1.0, 0.0)):
++    def sub(a, b):
++        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++    def norm(v):
++        l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1.0
++        return (v[0] / l, v[1] / l, v[2] / l)
++
++    def cross(a, b):
++        return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
++
++    f = norm(sub(target, eye))
++    s = norm(cross(f, up))
++    u = cross(s, f)
++    return [
++        s[0], s[1], s[2], -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]),
++        u[0], u[1], u[2], -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]),
++        -f[0], -f[1], -f[2], (f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]),
++        0, 0, 0, 1.0,
++    ]
++
++
++def mat_perspective(fov_y, aspect, near, far):
++    f = 1.0 / math.tan(fov_y / 2.0)
++    return [
++        f / aspect, 0, 0, 0,
++        0, f, 0, 0,
++        0, 0, far / (near - far), (far * near) / (near - far),
++        0, 0, -1.0, 0,
++    ]
++
++
++def mat_ortho(width, height, near, far):
++    w = max(width, 1e-4)
++    h = max(height, 1e-4)
++    r = max(far - near, 1e-4)
++    return [
++        2.0 / w, 0, 0, 0,
++        0, 2.0 / h, 0, 0,
++        0, 0, -1.0 / r, -near / r,
++        0, 0, 0, 1.0,
++    ]
++
++
++def transform_point(m, p):
++    x, y, z = p
++    return (
++        m[0] * x + m[1] * y + m[2] * z + m[3],
++        m[4] * x + m[5] * y + m[6] * z + m[7],
++        m[8] * x + m[9] * y + m[10] * z + m[11],
++    )
++
++
++def transform_clip(m, p):
++    x, y, z = p
++    return (
++        m[0] * x + m[1] * y + m[2] * z + m[3],
++        m[4] * x + m[5] * y + m[6] * z + m[7],
++        m[8] * x + m[9] * y + m[10] * z + m[11],
++        m[12] * x + m[13] * y + m[14] * z + m[15],
++    )
++
++
++def transform_dir(m, p):
++    x, y, z = p
++    return (
++        m[0] * x + m[1] * y + m[2] * z,
++        m[4] * x + m[5] * y + m[6] * z,
++        m[8] * x + m[9] * y + m[10] * z,
++    )
++
++
++def normalize(v):
++    l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
++    if l < 1e-12:
++        return (0.0, 0.0, 0.0)
++    return (v[0] / l, v[1] / l, v[2] / l)
++
++
++# ---------------------------------------------------------------------------
++# GLB reader
++# ---------------------------------------------------------------------------
++
++def load_glb(path):
++    with open(path, "rb") as f:
++        data = f.read()
++    magic, version, length = struct.unpack_from("<4sII", data, 0)
++    if magic != b"glTF":
++        raise ValueError("not a glb file")
++    offset = 12
++    doc = None
++    binary = b""
++    while offset < length:
++        chunk_len, chunk_type = struct.unpack_from("<II", data, offset)
++        chunk = data[offset + 8:offset + 8 + chunk_len]
++        if chunk_type == 0x4E4F534A:
++            doc = json.loads(chunk.decode("utf-8"))
++        elif chunk_type == 0x004E4942:
++            binary = chunk
++        offset += 8 + chunk_len
++    return doc, binary
++
++
++COMPONENT = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
++TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
++
++
++def read_accessor(doc, binary, index):
++    acc = doc["accessors"][index]
++    view = doc["bufferViews"][acc["bufferView"]]
++    fmt, size = COMPONENT[acc["componentType"]]
++    count = TYPE_COUNT[acc["type"]]
++    stride = view.get("byteStride", size * count)
++    base = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
++    out = []
++    for i in range(acc["count"]):
++        vals = struct.unpack_from("<" + fmt * count, binary, base + i * stride)
++        out.append(vals[0] if count == 1 else vals)
++    return out
++
++
++def node_matrix(node):
++    if "matrix" in node:
++        m = node["matrix"]
++        # glTF stores column-major.
++        return [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]]
++    t = node.get("translation", (0.0, 0.0, 0.0))
++    r = node.get("rotation", (0.0, 0.0, 0.0, 1.0))
++    s = node.get("scale", (1.0, 1.0, 1.0))
++    return mat_mul(mat_translate(*t), mat_mul(mat_from_quat(r), mat_scale(*s)))
++
++
++def build_scene(doc, binary):
++    nodes = doc.get("nodes", [])
++    scene_index = doc.get("scene", 0)
++    roots = doc["scenes"][scene_index].get("nodes", [])
++    instances = []
++    camera_node = None
++
++    def walk(index, parent):
++        nonlocal camera_node
++        node = nodes[index]
++        world = mat_mul(parent, node_matrix(node))
++        if "mesh" in node:
++            instances.append((node.get("name", ""), node["mesh"], world))
++        if "camera" in node and camera_node is None:
++            camera_node = (node.get("name", ""), node["camera"], world)
++        for child in node.get("children", []):
++            walk(child, world)
++
++    for root in roots:
++        walk(root, mat_identity())
++
++    meshes = []
++    for mesh in doc.get("meshes", []):
++        prims = []
++        for prim in mesh.get("primitives", []):
++            attrs = prim["attributes"]
++            positions = read_accessor(doc, binary, attrs["POSITION"])
++            normals = read_accessor(doc, binary, attrs["NORMAL"]) if "NORMAL" in attrs else None
++            indices = read_accessor(doc, binary, prim["indices"]) if "indices" in prim else list(range(len(positions)))
++            prims.append((positions, normals, indices, prim.get("material", -1)))
++        meshes.append(prims)
++
++    materials = []
++    for mat in doc.get("materials", []):
++        pbr = mat.get("pbrMetallicRoughness", {})
++        base = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
++        rough = pbr.get("roughnessFactor", 0.62)
++        emissive = mat.get("emissiveFactor", [0.0, 0.0, 0.0])
++        materials.append((base, rough, emissive))
++
++    camera = None
++    if camera_node is not None:
++        name, cam_index, world = camera_node
++        cam = doc["cameras"][cam_index]
++        persp = cam.get("perspective", {})
++        camera = {
++            "name": name,
++            "world": world,
++            "yfov": persp.get("yfov", 0.7),
++            "znear": persp.get("znear", 0.05),
++            "zfar": persp.get("zfar", 100.0),
++        }
++    return instances, meshes, materials, camera
++
++
++# ---------------------------------------------------------------------------
++# Rasterizer
++# ---------------------------------------------------------------------------
++
++class Target:
++    def __init__(self, width, height):
++        self.width = width
++        self.height = height
++        self.color = [0.0] * (width * height * 3)
++        self.depth = [1e9] * (width * height)
++
++
++def rasterize(target, triangles, shade, cull_back=True):
++    """triangles: list of (clip0, clip1, clip2, attr0, attr1, attr2, material)."""
++    w = target.width
++    h = target.height
++    color = target.color
++    depth = target.depth
++    for c0, c1, c2, a0, a1, a2, material in triangles:
++        if c0[3] <= 1e-4 or c1[3] <= 1e-4 or c2[3] <= 1e-4:
++            continue
++        x0, y0, z0 = (c0[0] / c0[3] * 0.5 + 0.5) * w, (0.5 - c0[1] / c0[3] * 0.5) * h, c0[2] / c0[3]
++        x1, y1, z1 = (c1[0] / c1[3] * 0.5 + 0.5) * w, (0.5 - c1[1] / c1[3] * 0.5) * h, c1[2] / c1[3]
++        x2, y2, z2 = (c2[0] / c2[3] * 0.5 + 0.5) * w, (0.5 - c2[1] / c2[3] * 0.5) * h, c2[2] / c2[3]
++        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
++        if abs(area) < 1e-9:
++            continue
++        if cull_back and area > 0:
++            continue
++        min_x = max(int(min(x0, x1, x2)), 0)
++        max_x = min(int(max(x0, x1, x2)) + 1, w - 1)
++        min_y = max(int(min(y0, y1, y2)), 0)
++        max_y = min(int(max(y0, y1, y2)) + 1, h - 1)
++        if min_x > max_x or min_y > max_y:
++            continue
++        inv_area = 1.0 / area
++        w0 = a0[3]
++        w1 = a1[3]
++        w2 = a2[3]
++        for py in range(min_y, max_y + 1):
++            cy = py + 0.5
++            for px in range(min_x, max_x + 1):
++                cx = px + 0.5
++                e0 = (x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)
++                e1 = (x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)
++                e2 = (x0 - cx) * (y1 - cy) - (x1 - cx) * (y0 - cy)
++                if area < 0:
++                    if e0 > 0 or e1 > 0 or e2 > 0:
++                        continue
++                else:
++                    if e0 < 0 or e1 < 0 or e2 < 0:
++                        continue
++                b0 = e0 * inv_area
++                b1 = e1 * inv_area
++                b2 = e2 * inv_area
++                inv_w = b0 / w0 + b1 / w1 + b2 / w2
++                z = b0 * z0 + b1 * z1 + b2 * z2
++                idx = py * w + px
++                if z >= depth[idx] or z < 0.0:
++                    continue
++                depth[idx] = z
++                # Perspective-correct attributes: world position, normal.
++                k0 = b0 / w0 / inv_w
++                k1 = b1 / w1 / inv_w
++                k2 = b2 / w2 / inv_w
++                wp = (
++                    a0[0] * k0 + a1[0] * k1 + a2[0] * k2,
++                    a0[1] * k0 + a1[1] * k1 + a2[1] * k2,
++                    a0[2] * k0 + a1[2] * k1 + a2[2] * k2,
++                )
++                n = normalize((
++                    a0[4] * k0 + a1[4] * k1 + a2[4] * k2,
++                    a0[5] * k0 + a1[5] * k1 + a2[5] * k2,
++                    a0[6] * k0 + a1[6] * k1 + a2[6] * k2,
++                ))
++                r, g, b = shade(wp, n, material, px, py)
++                o = idx * 3
++                color[o] = r
++                color[o + 1] = g
++                color[o + 2] = b
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--glb", default="samples/sakerton_state_a_set01.glb")
++    parser.add_argument("--out", default="out/preview.png")
++    parser.add_argument("--width", type=int, default=720)
++    parser.add_argument("--height", type=int, default=405)
++    parser.add_argument("--azimuth", type=float, default=None)
++    parser.add_argument("--elevation", type=float, default=None)
++    parser.add_argument("--distance", type=float, default=None)
++    parser.add_argument("--target", default=None, help="x,y,z")
++    parser.add_argument("--fov", type=float, default=None, help="vertical fov in degrees")
++    parser.add_argument("--no-shadow", action="store_true")
++    parser.add_argument("--flat", action="store_true", help="no shading, just base colors")
++    args = parser.parse_args()
++
++    doc, binary = load_glb(args.glb)
++    instances, meshes, materials, camera = build_scene(doc, binary)
++
++    # Camera: scene camera, or orbit overrides.
++    if camera is not None:
++        world = camera["world"]
++        eye = (world[3], world[7], world[11])
++        forward = normalize((-world[2], -world[6], -world[10]))
++        target = (eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2])
++        fov = camera["yfov"]
++        znear = camera["znear"]
++        zfar = camera["zfar"]
++    else:
++        eye = (1.2, 0.9, 2.2)
++        target = (0.0, 0.55, 0.15)
++        fov = math.radians(30.0)
++        znear, zfar = 0.05, 100.0
++
++    if args.target:
++        target = tuple(float(v) for v in args.target.split(","))
++    if args.azimuth is not None or args.elevation is not None or args.distance is not None:
++        dx, dy, dz = eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]
++        dist = args.distance if args.distance is not None else math.sqrt(dx * dx + dy * dy + dz * dz)
++        az = args.azimuth if args.azimuth is not None else math.atan2(dx, dz)
++        el = args.elevation if args.elevation is not None else math.asin(max(-1.0, min(1.0, dy / max(dist, 1e-6))))
++        eye = (
++            target[0] + dist * math.cos(el) * math.sin(az),
++            target[1] + dist * math.sin(el),
++            target[2] + dist * math.cos(el) * math.cos(az),
++        )
++    if args.fov is not None:
++        fov = math.radians(args.fov)
++
++    width, height = args.width, args.height
++    aspect = width / height
++    view = mat_look_at(eye, target)
++    proj = mat_perspective(fov, aspect, znear, zfar)
++    view_proj = mat_mul(proj, view)
++
++    # Style values (mirror ClayStyle defaults in Sources/ToonCore/Style.swift).
++    # Tim Burton grade: warm key, cool blue fill, deep shadows, cool rim light.
++    key_dir = normalize((-0.35, 0.70, 0.80))
++    key_color = (1.0, 0.80, 0.58)
++    key_intensity = 1.45
++    sky_color = (0.22, 0.30, 0.48)
++    ground_color = (0.18, 0.13, 0.10)
++    ambient_intensity = 0.28
++    subsurface_weight = 0.12
++    subsurface_color = (1.0, 0.42, 0.25)
++    specular = 0.35
++    shadow_strength = 0.88
++    exposure = 1.05
++    warm_tint = 0.22
++    vignette = 0.50
++    rim_strength = 0.30
++    rim_color = (0.55, 0.70, 1.0)
++
++    # Shadow map from the key light.
++    shadow_size = 1024
++    shadow_map = [1e9] * (shadow_size * shadow_size)
++    if not args.no_shadow and not args.flat:
++        # Scene bounds.
++        mn = [1e9, 1e9, 1e9]
++        mx = [-1e9, -1e9, -1e9]
++        world_tris = []
++        for name, mesh_index, world in instances:
++            for positions, normals, indices, mat_index in meshes[mesh_index]:
++                wp = [transform_point(world, p) for p in positions]
++                wn = [transform_dir(world, n) for n in normals] if normals else None
++                for p in wp:
++                    for k in range(3):
++                        mn[k] = min(mn[k], p[k])
++                        mx[k] = max(mx[k], p[k])
++                world_tris.append((wp, wn, indices, mat_index))
++        center = tuple((mn[k] + mx[k]) * 0.5 for k in range(3))
++        radius = max(0.5, math.sqrt(sum((mx[k] - mn[k]) ** 2 for k in range(3))) * 0.5)
++        up = (0.0, 0.0, 1.0) if abs(key_dir[1]) > 0.95 else (0.0, 1.0, 0.0)
++        light_eye = tuple(center[k] + key_dir[k] * (radius * 2.0 + 1.0) for k in range(3))
++        light_view = mat_look_at(light_eye, center, up)
++        light_proj = mat_ortho(radius * 2.2, radius * 2.2, 0.1, radius * 4.0 + 4.0)
++        light_vp = mat_mul(light_proj, light_view)
++        for wp, wn, indices, mat_index in world_tris:
++            lp = [transform_clip(light_vp, p) for p in wp]
++            for t in range(0, len(indices), 3):
++                c0, c1, c2 = lp[indices[t]], lp[indices[t + 1]], lp[indices[t + 2]]
++                if c0[3] <= 1e-4 or c1[3] <= 1e-4 or c2[3] <= 1e-4:
++                    continue
++                x0, y0, z0 = (c0[0] * 0.5 + 0.5) * shadow_size, (0.5 - c0[1] * 0.5) * shadow_size, c0[2] * 0.5 + 0.5
++                x1, y1, z1 = (c1[0] * 0.5 + 0.5) * shadow_size, (0.5 - c1[1] * 0.5) * shadow_size, c1[2] * 0.5 + 0.5
++                x2, y2, z2 = (c2[0] * 0.5 + 0.5) * shadow_size, (0.5 - c2[1] * 0.5) * shadow_size, c2[2] * 0.5 + 0.5
++                area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
++                if abs(area) < 1e-9:
++                    continue
++                min_x = max(int(min(x0, x1, x2)), 0)
++                max_x = min(int(max(x0, x1, x2)) + 1, shadow_size - 1)
++                min_y = max(int(min(y0, y1, y2)), 0)
++                max_y = min(int(max(y0, y1, y2)) + 1, shadow_size - 1)
++                inv_area = 1.0 / area
++                for py in range(min_y, max_y + 1):
++                    cy = py + 0.5
++                    for px in range(min_x, max_x + 1):
++                        cx = px + 0.5
++                        e0 = (x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)
++                        e1 = (x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)
++                        e2 = (x0 - cx) * (y1 - cy) - (x1 - cx) * (y0 - cy)
++                        if area < 0:
++                            if e0 > 0 or e1 > 0 or e2 > 0:
++                                continue
++                        else:
++                            if e0 < 0 or e1 < 0 or e2 < 0:
++                                continue
++                        b0, b1, b2 = e0 * inv_area, e1 * inv_area, e2 * inv_area
++                        z = b0 * z0 + b1 * z1 + b2 * z2
++                        idx = py * shadow_size + px
++                        if z < shadow_map[idx]:
++                            shadow_map[idx] = z
++    else:
++        world_tris = []
++        for name, mesh_index, world in instances:
++            for positions, normals, indices, mat_index in meshes[mesh_index]:
++                wp = [transform_point(world, p) for p in positions]
++                wn = [transform_dir(world, n) for n in normals] if normals else None
++                world_tris.append((wp, wn, indices, mat_index))
++        light_vp = None
++
++    def shadow_at(wp, n):
++        if light_vp is None:
++            return 1.0
++        c = transform_point(light_vp, wp)
++        u = c[0] * 0.5 + 0.5
++        v = 0.5 - c[1] * 0.5
++        if u < 0.0 or u > 1.0 or v < 0.0 or v > 1.0:
++            return 1.0
++        d = c[2] * 0.5 + 0.5
++        ndl = n[0] * key_dir[0] + n[1] * key_dir[1] + n[2] * key_dir[2]
++        bias = 0.0012 + 0.0028 * (1.0 - max(0.0, min(1.0, ndl)))
++        tx = int(u * shadow_size)
++        ty = int(v * shadow_size)
++        total = 0.0
++        count = 0
++        for oy in (-1, 0, 1):
++            for ox in (-1, 0, 1):
++                sx = min(max(tx + ox, 0), shadow_size - 1)
++                sy = min(max(ty + oy, 0), shadow_size - 1)
++                total += 1.0 if d - bias <= shadow_map[sy * shadow_size + sx] else 0.0
++                count += 1
++        return total / count
++
++    def shade(wp, n, material, px, py):
++        base, rough, emissive = materials[material] if 0 <= material < len(materials) else ([1.0, 1.0, 1.0, 1.0], 0.62, [0.0, 0.0, 0.0])
++        if args.flat:
++            return (base[0] ** (1 / 2.2), base[1] ** (1 / 2.2), base[2] ** (1 / 2.2))
++        v = normalize((eye[0] - wp[0], eye[1] - wp[1], eye[2] - wp[2]))
++        if n[0] * v[0] + n[1] * v[1] + n[2] * v[2] < 0.0:
++            n = (-n[0], -n[1], -n[2])
++        ndl = n[0] * key_dir[0] + n[1] * key_dir[1] + n[2] * key_dir[2]
++        shadow = shadow_at(wp, n)
++        shadow = 1.0 + (shadow - 1.0) * shadow_strength
++        diffuse = max(0.0, min(1.0, (ndl + 0.35) / 1.35)) * (1.0 - 0.18 * rough)
++        key = [key_color[k] * key_intensity * shadow for k in range(3)]
++        t = n[1] * 0.5 + 0.5
++        ambient = [(ground_color[k] * (1 - t) + sky_color[k] * t) * ambient_intensity for k in range(3)]
++        scatter = max(0.0, min(1.0, (ndl + 0.6) / 1.6)) * subsurface_weight * shadow
++        h = normalize((key_dir[0] + v[0], key_dir[1] + v[1], key_dir[2] + v[2]))
++        ndh = max(0.0, n[0] * h[0] + n[1] * h[1] + n[2] * h[2])
++        spec = (ndh ** (48.0 + (6.0 - 48.0) * rough)) * specular * (1.0 - rough * 0.7) * shadow
++        rim = (1.0 - max(0.0, min(1.0, n[0] * v[0] + n[1] * v[1] + n[2] * v[2]))) ** 4.0 * rim_strength * (1.0 - rough * 0.6)
++        out = []
++        for k in range(3):
++            c = base[k] * (key[k] * diffuse + ambient[k] + subsurface_color[k] * scatter * key_color[k]) + key[k] * spec + emissive[k] + rim_color[k] * rim
++            out.append(c * exposure)
++        luma = out[0] * 0.2126 + out[1] * 0.7152 + out[2] * 0.0722
++        for k in range(3):
++            warm = (1.06, 1.0, 0.92)[k]
++            out[k] = out[k] + (out[k] * warm - out[k]) * warm_tint
++            out[k] = luma + (out[k] - luma) * 1.06
++        qx = (px + 0.5) / width * 2.0 - 1.0
++        qy = (py + 0.5) / height * 2.0 - 1.0
++        vig = 1.0 - vignette * (qx * qx + qy * qy) * 0.5
++        return tuple(max(0.0, min(1.0, out[k] * vig)) ** (1 / 2.2) for k in range(3))
++
++    target = Target(width, height)
++    # Background: warm dark studio backdrop (clay clear color).
++    bg = (0.030 ** (1 / 2.2), 0.032 ** (1 / 2.2), 0.045 ** (1 / 2.2))
++    for i in range(width * height):
++        o = i * 3
++        target.color[o], target.color[o + 1], target.color[o + 2] = bg
++
++    triangles = []
++    for wp, wn, indices, mat_index in world_tris:
++        cp = [transform_clip(view_proj, p) for p in wp]
++        for t in range(0, len(indices), 3):
++            i0, i1, i2 = indices[t], indices[t + 1], indices[t + 2]
++            if i0 >= len(wp) or i1 >= len(wp) or i2 >= len(wp):
++                continue
++            n0 = wn[i0] if wn else (0.0, 1.0, 0.0)
++            n1 = wn[i1] if wn else (0.0, 1.0, 0.0)
++            n2 = wn[i2] if wn else (0.0, 1.0, 0.0)
++            a0 = (wp[i0][0], wp[i0][1], wp[i0][2], cp[i0][3], n0[0], n0[1], n0[2])
++            a1 = (wp[i1][0], wp[i1][1], wp[i1][2], cp[i1][3], n1[0], n1[1], n1[2])
++            a2 = (wp[i2][0], wp[i2][1], wp[i2][2], cp[i2][3], n2[0], n2[1], n2[2])
++            triangles.append((cp[i0], cp[i1], cp[i2], a0, a1, a2, mat_index))
++
++    rasterize(target, triangles, shade)
++
++    out_rgb = bytearray(width * height * 3)
++    for i in range(width * height * 3):
++        out_rgb[i] = int(max(0.0, min(1.0, target.color[i])) * 255.0 + 0.5)
++    import os
++    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
++    write_png(args.out, width, height, out_rgb)
++    print("Wrote %s (%dx%d, %d triangles)" % (args.out, width, height, len(triangles)))
++
++
++if __name__ == "__main__":
++    main()
++
