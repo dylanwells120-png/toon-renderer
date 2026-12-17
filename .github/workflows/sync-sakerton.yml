@@ -1,0 +1,29 @@
+name: Sync Sakerton retarget
+
+on:
+  push:
+    paths:
+      - sync.patch
+      - .github/workflows/sync-sakerton.yml
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: git apply --whitespace=nowarn sync.patch
+      - name: Regenerate samples
+        run: |
+          python3 tools/generate_sample_glb.py
+          python3 tools/generate_sakerton_sample_glb.py
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply Sakerton claymation retarget and regenerate samples"
+          git push
