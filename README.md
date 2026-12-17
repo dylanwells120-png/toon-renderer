@@ -3,14 +3,19 @@
 A small stylized 3D renderer for animated-show scenes on the Mac (Apple
 Silicon, Metal). Models and sculpts come from Blender as `.glb` files.
 
-This is the **first working piece**:
+It now targets **SAKERTON**, Dylan's 30-minute claymation short film, and
+keeps the original toon/cel look as a switchable style mode:
 
-- A macOS window that loads a Blender-exported `.glb` and draws it lit.
-- Toon (cel) shading with flat light bands, a rim light, and inverted-hull
-  outlines.
-- Orbit camera with the mouse, a frame-accurate timeline (24 fps default),
-  and play/pause.
-- Render one frame to a PNG, from the window or from the command line.
+- **Clay style (default):** matte hand-sculpted clay with a soft subsurface
+  feel, fine fingerprint rings and tool-mark bump, warm film lighting, soft
+  shadow map, warm film grade, vignette and depth of field (f/2.8 default).
+- **Toon style (`--style toon`):** the original cel shading with flat light
+  bands, a hard rim light and inverted-hull ink outlines. Nothing is lost.
+- **Stop-motion stepping:** animation moves "on twos" by default (Step Size 2
+  = 12 fps on a 24 fps timeline). Use `--step 1` for hero close-ups.
+- A macOS window that loads a Blender-exported `.glb` and draws it, an orbit
+  camera, a frame-accurate timeline, and PNG frame export from the window or
+  the command line.
 - The same Metal pipelines draw the window and the PNG, so they look the same.
 
 It is not a game and not a web app.
@@ -29,8 +34,8 @@ Clone the repo, then run:
 git clone https://github.com/dylanwells120-png/toon-renderer.git
 cd toon-renderer
 
-swift test                 # logic tests: math, .glb loading, timeline, CLI
-swift run ToonRenderer     # opens the window with samples/toon_sample.glb
+swift test                 # logic tests: math, .glb loading, timeline, styles, CLI
+swift run ToonRenderer     # opens the window with samples/sakerton_state_a_set01.glb
 ```
 
 If `swift` is not found, install the tools once, then open a new Terminal:
@@ -44,6 +49,13 @@ Render one frame to a PNG (no window):
 ```sh
 swift run ToonRenderer --out out/frame_0000.png --frame 0
 open out/frame_0000.png
+```
+
+Render the old toon look, or a hero close-up on ones:
+
+```sh
+swift run ToonRenderer --glb samples/toon_sample.glb --style toon --out out/toon.png
+swift run ToonRenderer --step 1 --fstop 2.8 --focus 1.6 --out out/hero.png
 ```
 
 Release build (optional):
@@ -72,7 +84,7 @@ Notes:
   the app from. Start it from the project root (`swift run ToonRenderer`) so
   files land in this project's `out/` folder.
 - The window uses the window's aspect ratio. The PNG uses the `--width` and
-  `--height` aspect ratio (16:9 by default, like the sample camera).
+  `--height` aspect ratio (16:9 by default, like the film).
 - To make "Render Frame" write 1920x1080, the app re-renders off-screen with
   the same camera and shaders. The window stays at its own size.
 
@@ -82,19 +94,62 @@ Notes:
 ToonRenderer [options]                   Open the window
 ToonRenderer --out <file.png> [options]  Render one frame to PNG and exit
 
---glb <path>        .glb file (default: samples/toon_sample.glb)
---out <path>        render one frame to this PNG, then exit
---frame <n>         frame number to show or render (default: 0)
---width <px>        export width (default: 1920, max 16384)
---height <px>       export height (default: 1080, max 16384)
---fps <n>           timeline frame rate (default: 24)
---start-frame <n>   first frame of the timeline (default: 0)
---end-frame <n>     last frame of the timeline (default: 23)
--h, --help          show help
+--glb <path>          .glb file (default: samples/sakerton_state_a_set01.glb)
+--out <path>          render one frame to this PNG, then exit
+--frame <n>           frame number to show or render (default: 0)
+--width <px>          export width (default: 1920, max 16384)
+--height <px>         export height (default: 1080, max 16384)
+--fps <n>             timeline frame rate (default: 24)
+--start-frame <n>     first frame of the timeline (default: 0)
+--end-frame <n>       last frame of the timeline (default: 23)
+--style <clay|toon>   clay = Sakerton claymation look (default)
+                      toon = cel shading + ink outlines
+--step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
+                      1 = on ones for hero close-ups (default: 2)
+--step-offset <n>     shift the hold pattern by n frames (default: 0)
+--fstop <n>           lens f-stop for depth of field (default: 2.8)
+--focus <meters>      focus distance (default: the camera target)
+--no-dof              turn depth of field off
+--no-animation        turn the built-in stop-motion idle motion off
+-h, --help            show help
 ```
 
 `swift run ToonRenderer -- --out ...` works too; put the options after `--`
 so Swift does not read them.
+
+## SAKERTON sample: State A on Set 01
+
+`samples/sakerton_state_a_set01.glb` is the default scene. It follows the
+film's preproduction notes:
+
+- **Sakerton State A:** husky–German Shepherd clay dog, metric scale
+  (shoulder height about 0.56 m, nose-to-rump about 0.78 m), charcoal saddle
+  (`MAT_Sakerton_Clay`, roughness 0.62), silver-grey flanks, warm tan
+  eyebrows, cheeks and lower legs, cream chest, muzzle underside and paws,
+  heterochromia (right eye warm amber, left eye pale ice-blue), upright left
+  ear, floppy right ear, mustard scarf, leather collar with brass tag.
+- **Set 01 Attic Violin Workshop:** about 5.5 x 4.5 x 3.4 m, walnut floor,
+  plaster walls, timber rafters, skylight, workbench, stool, two hanging
+  violins, iron stove with glow, rug, warm 2700K lamp glow.
+- **Camera `CAM_Sakerton_Hero`:** 50 mm look (26 degree vertical FOV), 16:9,
+  three-quarter hero view of the dog.
+- **Stop-motion idle motion:** `StopMotionAnimator` gives Sakerton, Head,
+  Tail, Ear.R and Scarf small procedural motions. With `--step 2` the pose
+  holds for two frames (12 fps on the 24 fps timeline), like the Blender
+  STEPPED F-curve modifier in the film.
+
+The sample was generated on a Linux machine (no Blender there) by
+`tools/generate_sakerton_sample_glb.py`. `blender/make_sakerton_sample_scene.py`
+rebuilds the same scene inside Blender with the film's `MAT_Sakerton_Clay`
+(Wave rings scale 42, Noise scale 18, bump strength 0.14, subsurface weight
+0.12, scale 0.004, specular IOR level 0.35) and lets Blender's exporter write
+the `.glb`:
+
+```sh
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+    --python blender/make_sakerton_sample_scene.py -- --out samples/sakerton_state_a_set01_blender.glb
+swift run ToonRenderer --glb samples/sakerton_state_a_set01_blender.glb
+```
 
 ## Blender bridge
 
@@ -103,9 +158,10 @@ exporter.
 
 In Blender:
 
-1. Model or sculpt your scene.
-2. Set a material base color on each object (Principled BSDF "Base Color").
-   Toon bands and outlines are added by ToonRenderer; use flat, bright colors.
+1. Model or sculpt your scene (metric scale, +Y up on export).
+2. Set a material base color and roughness on each object (Principled BSDF
+   "Base Color" and "Roughness"). For clay, use roughness around 0.62. For
+   lamps and windows, set an emission color.
 3. Add a camera if you want a specific shot (optional).
 4. File -> Export -> glTF 2.0, format **glTF Binary (.glb)**. Keep "+Y Up"
    on (the default). Cameras: include them.
@@ -117,27 +173,22 @@ In Blender:
 
 What the loader reads today: meshes (positions, normals, triangles, u8/u16/u32
 indices), node hierarchy with matrix or translation/rotation/scale, material
-base color, and one perspective camera. It computes normals if a mesh has
-none. Not yet: textures, skinning, shape keys, animation, morph targets,
-multiple buffers, lights from the file.
+base color, roughness (`roughnessFactor`) and emissive color
+(`emissiveFactor`), and one perspective camera. It computes normals if a mesh
+has none. Not yet: textures, skinning, shape keys, animation clips, morph
+targets, multiple buffers, lights from the file.
 
-### Rebuild the sample with Blender
+### Rebuild the toon sample with Blender
 
-`samples/toon_sample.glb` was generated on a Linux machine (no Blender there)
-by `tools/generate_sample_glb.py`. The Blender script below builds the same
-scene inside Blender and lets Blender's own exporter write the file, so you
-can check the real pipeline on the M2:
+`samples/toon_sample.glb` is the original toon sample (coral character, teal
+hat, rocks, blue sky). It was generated by `tools/generate_sample_glb.py`.
+`blender/make_sample_scene.py` builds the same scene inside Blender:
 
 ```sh
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
     --python blender/make_sample_scene.py -- --out samples/toon_sample_blender.glb
-swift run ToonRenderer --glb samples/toon_sample_blender.glb
+swift run ToonRenderer --glb samples/toon_sample_blender.glb --style toon
 ```
-
-The Blender export will not be byte-identical (Blender triangulates and
-orders data its own way), but the scene looks the same. If Blender renames
-exporter options in a future version, the script falls back to the basic
-`export_format='GLB'` call.
 
 ## Animation and timeline
 
@@ -145,11 +196,16 @@ exporter options in a future version, the script falls back to the basic
 - The timeline runs from `--start-frame` to `--end-frame` (default 0..23) and
   loops. Playback only moves to a new frame when a whole frame has elapsed,
   so it does not drift.
+- **Stop-motion stepping:** `Timeline.steppedFrame(forFrame:)` maps a
+  timeline frame to the held pose frame. Step Size 2 gives 0,1 -> 0; 2,3 -> 2
+  (12 fps on a 24 fps timeline). Step Size 1 is on ones (24 fps) for hero
+  close-ups. `--step-offset` shifts the hold pattern, like the film's
+  `frame_offset` for Arthur.
 - Rendering a frame never depends on wall-clock time. The same scene, camera,
   and frame give the same image.
-- There are no keyframes or file animation yet. The sample scene is static,
-  so playback shows the same picture on every frame. The timeline and export
-  are built so animation can be added without changing the interface.
+- There are no keyframes or file animation yet. The built-in stop-motion
+  animator moves the named Sakerton nodes with a pure function of the stepped
+  time, so the same frame always gives the same pose.
 
 ## Project layout
 
@@ -157,32 +213,60 @@ exporter options in a future version, the script falls back to the basic
 Package.swift                    Swift package: ToonCore, ToonMetal, ToonRenderer
 Sources/
   ToonCore/                      Pure Swift, no Metal. Tested on Linux and macOS.
-    Math.swift                   Vec3, Vec4, Quaternion, Mat4 (column-major)
-    Scene.swift                  materials, meshes, instances, camera, draw items
+    Math.swift                   Vec3, Vec4, Quaternion, Mat4 (column-major, orthographic)
+    Scene.swift                  materials (roughness, emissive), meshes, instances, camera
     GLBLoader.swift              .glb container + glTF scene reader
-    Timeline.swift               frame-accurate timeline
-    OrbitCamera.swift            orbit camera + "start from scene camera"
+    Timeline.swift               frame-accurate timeline + stop-motion stepping
+    StopMotion.swift             procedural stop-motion idle motion for Sakerton nodes
+    Style.swift                  RenderStyle (clay/toon), ClayStyle, ToonStyle, RenderSettings
+    OrbitCamera.swift            orbit camera, focus distance, f-stop
     CLIOptions.swift             command-line parsing
   ToonMetal/                     macOS only
-    Shaders.swift                Metal shader source (toon, rim, outline)
-    MetalRenderer.swift          pipelines, GPU buffers, draw encoding
+    Shaders.swift                Metal shader source (clay, toon, outline, shadow, post/DoF)
+    MetalRenderer.swift          pipelines, shadow map, off-screen targets, draw encoding
     FrameExporter.swift          off-screen render + PNG writer
   ToonRenderer/                  macOS only: app + CLI entry point
     main.swift                   CLI parsing, frame export mode, window mode
     AppDelegate.swift            window, controls, timeline playback, MTKView drawing
     RenderView.swift             MTKView subclass with orbit/zoom mouse input
-Tests/ToonCoreTests/             XCTest: math, camera, timeline, CLI, .glb loading
-blender/make_sample_scene.py     builds the sample in Blender and exports .glb
-tools/generate_sample_glb.py     writes samples/toon_sample.glb without Blender
-samples/toon_sample.glb          test scene (character, ground, rocks, camera)
-out/                             rendered frames (created on demand, ignored by git)
+Tests/ToonCoreTests/             XCTest: math, camera, timeline, styles, stop-motion, CLI, .glb loading
+blender/make_sakerton_sample_scene.py  builds the Sakerton sample in Blender and exports .glb
+blender/make_sample_scene.py           builds the toon sample in Blender and exports .glb
+tools/generate_sakerton_sample_glb.py  writes samples/sakerton_state_a_set01.glb without Blender
+tools/generate_sample_glb.py           writes samples/toon_sample.glb without Blender
+samples/sakerton_state_a_set01.glb     default scene: Sakerton State A on Set 01
+samples/toon_sample.glb                original toon sample scene
+out/                                   rendered frames (created on demand, ignored by git)
 ```
 
 On Linux, `Package.swift` builds only `ToonCore` and its tests. `ToonMetal`
 and `ToonRenderer` are added on macOS only, because they need Metal, AppKit,
 and MetalKit.
 
-## How the toon look works
+## How the clay look works
+
+- **Clay surface:** each material's glTF roughness (0.62 for
+  `MAT_Sakerton_Clay`) drives a soft wrapped diffuse term, a broad low sheen
+  and a warm subsurface scatter (`subsurfaceWeight` 0.12). There is no hard
+  specular highlight.
+- **Hand-sculpted bump:** the fragment shader builds a height field from
+  fingerprint rings (`fingerprintScale` 42, like the film's Wave rings) and
+  tool-mark fbm noise (`toolMarkScale` 18, like the film's Noise), then
+  perturbs the normal with its gradient (`bumpStrength` 0.14).
+- **Warm film lighting:** a warm 2700K key light (`keyColor`), cool dusk sky
+  fill from above, warm bounce from below, exposure, a warm tint, a slight
+  contrast lift and a vignette.
+- **Soft shadows:** a 2048x2048 depth map is rendered from the key light with
+  an orthographic matrix fitted to the scene bounds. The clay shader samples
+  it with 3x3 PCF and a bias (`shadowStrength` 0.72, `shadowSoftness` 2.0).
+- **Depth of field:** the clay shader writes a circle of confusion into the
+  alpha channel (from view depth, focus distance and f-stop). A full-screen
+  post pass blurs with a 16-tap disc kernel scaled by that value. Focus
+  defaults to the camera target; `--focus` sets it in meters.
+- **Color:** glTF base colors are linear. The clay shader encodes to sRGB at
+  the end, so the window and the PNG match.
+
+## How the toon look works (`--style toon`)
 
 - **Cel shading:** the fragment shader takes `N dot L` and snaps it to three
   flat bands (shadow 0.42, mid 0.68, light 1.0). Colors are multiplied by the
@@ -193,13 +277,12 @@ and MetalKit.
   the normal by `outlineWidth` (world units, default 0.018), in dark ink.
   Then the lit front faces are drawn on top. `ToonStyle` holds these values.
 - **One key light:** a directional light from the upper front-left
-  (`lightDirection`). No shadows yet.
-- **Color:** glTF base colors are linear. The shaders encode to sRGB at the
+  (`lightDirection`). No shadows in toon mode.
+- **Color:** glTF base colors are linear. The shader encodes to sRGB at the
   end, so the window and the PNG match.
 
-Tuning tips: if outlines look too thick or too thin on a scene of a very
-different size, change `ToonStyle.outlineWidth` in `MetalRenderer.swift`.
-Outline width is in world units, not pixels.
+Tuning tips: all look values live in `ClayStyle` and `ToonStyle` in
+`Sources/ToonCore/Style.swift`. Outline width is in world units, not pixels.
 
 ## Testing
 
@@ -209,51 +292,66 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-53 tests cover:
+74 tests cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
-  normal matrix with non-uniform scale, look-at, perspective depth 0..1.
-- `GLBLoaderTests`: parses a synthetic `.glb` (triangle, transform, material,
-  camera), computes missing normals, checks error cases, and loads the
-  bundled `samples/toon_sample.glb` and validates every primitive, normal,
-  material, instance and the camera framing.
+  normal matrix with non-uniform scale, look-at, perspective and orthographic
+  depth 0..1.
+- `GLBLoaderTests`: parses a synthetic `.glb` (triangle, transform, material
+  roughness/emissive, camera), computes missing normals, checks error cases,
+  loads the bundled `samples/toon_sample.glb` and
+  `samples/sakerton_state_a_set01.glb` and validates every primitive, normal,
+  material, instance, heterochromia, scale and camera framing.
 - `TimelineTests`: 24 fps timing, frame stepping, whole-frame playback, loop
-  wrap, pause/play, invalid time values.
+  wrap, pause/play, invalid time values, on-twos stepping, step offset,
+  on-ones hero mode.
+- `StopMotionTests`: named nodes move, the set stays still, same time gives
+  the same pose, on-twos holds the pose for two frames, disabled animator.
+- `StyleTests`: clay defaults follow `MAT_Sakerton_Clay`, toon style is kept
+  as a switchable mode, light direction is normalized.
 - `OrbitCameraTests`: orbit/zoom limits, exact match between the scene camera
-  and the starting orbit camera, default framing.
-- `CLIOptionsTests`: defaults, render mode, help, invalid and missing values.
+  and the starting orbit camera, default framing, focus distance and f-stop.
+- `CLIOptionsTests`: defaults, style/step/fstop/focus options, render mode,
+  help, invalid and missing values.
 
 On the M2 (cannot run on Linux):
 
 1. `swift test` passes.
-2. `swift run ToonRenderer` opens a window showing the coral character with a
-   teal hat on green ground, two lavender rocks, flat light bands, dark
-   outlines, and a blue sky background.
+2. `swift run ToonRenderer` opens a window showing Sakerton (charcoal clay
+   dog with mustard scarf) in the attic workshop, with warm light, soft
+   shadows, matte clay surfaces and a blurred background.
 3. Drag and scroll: the view orbits and zooms smoothly. "Reset View" returns
-   to the shot camera.
-4. Space plays/pauses; the frame counter advances and loops 1..24 at 24 fps.
-   Left/Right step one frame.
+   to the hero camera.
+4. Space plays/pauses; the frame counter advances and loops 1..24 at 24 fps,
+   and the pose changes on twos (12 fps).
 5. Click "Render Frame". `out/frame_0000.png` appears. Open it: it should
    match the window (16:9 framing, 1920x1080, same colors).
-6. Run the command line export above and open the PNG.
-7. Optional: export your own `.glb` from Blender and load it.
+6. Run the command line exports above and open the PNGs.
+7. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
+   the old cel + outline look.
+8. Optional: run the Blender script and load the exported `.glb`.
 
 ## What was verified, and what was not
 
-Verified on the Linux build machine (Swift 6.0.3): `swift test` (53 tests, all
-pass), `swift build`, and syntax parsing of every macOS-only Swift file.
+Verified on the Linux build machine (Swift 6.0.3): `swift test` (74 tests, all
+pass), `swift build`, Python syntax checks of both generators, and syntax
+parsing of every macOS-only Swift file.
 
 Not verified here: compiling against Metal/AppKit, compiling the Metal shader
-source, and running the app. Those need the Mac. If the M2 build reports an
-error, send me the exact compiler message and I will fix it.
+source, running the app, and running the Blender scripts. Those need the Mac.
+If the M2 build reports an error, send me the exact compiler message and I
+will fix it.
 
 ## Known limits (on purpose, for now)
 
-- Static scenes only; no animation playback from the file yet.
-- No textures, shadows, transparency, or screen-space outlines.
+- Static `.glb` scenes plus the built-in procedural stop-motion idle motion;
+  no animation clips from the file yet.
+- No textures, transparency, or screen-space outlines.
+- One shadow-casting key light in clay mode; no point lights from the file
+  (lamp and stove glow come from emissive materials).
+- Depth of field is a single-pass disc blur, not a physically exact bokeh.
 - Inverted-hull outlines can show small breaks on hard edges of boxes; smooth
-  shapes (spheres, organic sculpts) look best. A screen-space outline pass is
-  the next step if needed.
+  shapes (spheres, organic sculpts) look best.
 - One camera: the first perspective camera found in the file.
 - PNG export only; no image sequence command yet (the timeline and export
   are ready for it).

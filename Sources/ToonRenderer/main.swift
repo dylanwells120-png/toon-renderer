@@ -19,25 +19,52 @@ if options.showHelp {
     exit(0)
 }
 
+func makeSettings(_ options: CLIOptions) -> RenderSettings {
+    RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
+}
+
+func makeCamera(scene: Scene, options: CLIOptions) -> OrbitCamera {
+    var camera: OrbitCamera
+    if let sceneCamera = scene.camera {
+        camera = OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
+    } else {
+        camera = OrbitCamera.defaultView(for: scene.bounds)
+    }
+    camera.fstop = options.fstop
+    camera.focusDistance = options.focusDistance
+    camera.dofEnabled = options.dofEnabled
+    return camera
+}
+
 switch options.mode {
 case .renderFrame:
     do {
         let scene = try GLBLoader.load(contentsOf: URL(fileURLWithPath: options.glbPath))
-        let camera: OrbitCamera
-        if let sceneCamera = scene.camera {
-            camera = OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
-        } else {
-            camera = OrbitCamera.defaultView(for: scene.bounds)
-        }
+        let camera = makeCamera(scene: scene, options: options)
+        let timeline = Timeline(
+            fps: options.fps,
+            startFrame: options.startFrame,
+            endFrame: options.endFrame,
+            currentFrame: options.frame,
+            stepSize: options.stepSize,
+            stepOffset: options.stepOffset
+        )
+        let animator = StopMotionAnimator(enabled: options.animationEnabled)
+        let animatedScene = animator.animatedScene(scene, time: timeline.steppedCurrentTime)
+        let settings = makeSettings(options)
         let outputURL = URL(fileURLWithPath: options.outputPath)
         try FrameExporter.writePNG(
-            scene: scene,
+            scene: animatedScene,
             camera: camera,
             width: options.width,
             height: options.height,
-            to: outputURL
+            to: outputURL,
+            settings: settings
         )
-        print("Rendered frame \(options.frame) of '\(scene.name)' to \(outputURL.path) (\(options.width)x\(options.height))")
+        print(
+            "Rendered frame \(options.frame) (pose \(timeline.steppedCurrentFrame), \(options.style.rawValue) style, on \(options.stepSize)s) "
+                + "of '\(scene.name)' to \(outputURL.path) (\(options.width)x\(options.height))"
+        )
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("ToonRenderer: \(error.localizedDescription)\n".utf8))

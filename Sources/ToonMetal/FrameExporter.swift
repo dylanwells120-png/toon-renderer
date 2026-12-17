@@ -43,9 +43,9 @@ public enum FrameExporter {
         width: Int,
         height: Int,
         to url: URL,
-        style: ToonStyle = ToonStyle()
+        settings: RenderSettings = RenderSettings()
     ) throws -> URL {
-        let image = try renderImage(scene: scene, camera: camera, width: width, height: height, style: style)
+        let image = try renderImage(scene: scene, camera: camera, width: width, height: height, settings: settings)
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let destination = CGImageDestinationCreateWithURL(
@@ -69,7 +69,7 @@ public enum FrameExporter {
         camera: OrbitCamera,
         width: Int,
         height: Int,
-        style: ToonStyle = ToonStyle()
+        settings: RenderSettings = RenderSettings()
     ) throws -> CGImage {
         guard width > 0, height > 0, width <= 16384, height <= 16384 else {
             throw FrameExportError.invalidSize
@@ -77,7 +77,7 @@ public enum FrameExporter {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw FrameExportError.noMetalDevice
         }
-        let renderer = try MetalRenderer(device: device, scene: scene, style: style)
+        let renderer = try MetalRenderer(device: device, scene: scene, settings: settings)
 
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: renderer.colorPixelFormat,
@@ -91,48 +91,28 @@ public enum FrameExporter {
             throw FrameExportError.textureCreationFailed
         }
 
-        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: renderer.depthPixelFormat,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
-        depthDescriptor.usage = [.renderTarget]
-        depthDescriptor.storageMode = .private
-        guard let depthTexture = device.makeTexture(descriptor: depthDescriptor) else {
-            throw FrameExportError.textureCreationFailed
-        }
-
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = colorTexture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = renderer.clearColor
-        pass.depthAttachment.texture = depthTexture
-        pass.depthAttachment.loadAction = .clear
-        pass.depthAttachment.storeAction = .dontCare
-        pass.depthAttachment.clearDepth = 1.0
 
         guard let queue = device.makeCommandQueue(),
               let commandBuffer = queue.makeCommandBuffer() else {
             throw FrameExportError.commandBufferFailed("could not create a command queue")
         }
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
-            throw FrameExportError.commandBufferFailed("could not create a render encoder")
-        }
-        encoder.label = "ToonRenderer export"
-        encoder.setViewport(
-            MTLViewport(
-                originX: 0,
-                originY: 0,
-                width: Double(width),
-                height: Double(height),
-                znear: 0,
-                zfar: 1
+        do {
+            try renderer.render(
+                commandBuffer: commandBuffer,
+                scene: scene,
+                camera: camera,
+                width: width,
+                height: height,
+                targetPass: pass
             )
-        )
-        renderer.encode(into: encoder, camera: camera, aspect: Float(width) / Float(height))
-        encoder.endEncoding()
+        } catch {
+            throw FrameExportError.commandBufferFailed(error.localizedDescription)
+        }
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         if commandBuffer.status != .completed {

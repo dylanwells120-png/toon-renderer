@@ -10,6 +10,8 @@ import ToonMetal
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private let options: CLIOptions
+    private let settings: RenderSettings
+    private let animator: StopMotionAnimator
 
     private var scene: Scene?
     private var renderer: MetalRenderer?
@@ -28,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     init(options: CLIOptions) {
         self.options = options
+        self.settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
+        self.animator = StopMotionAnimator(enabled: options.animationEnabled)
         super.init()
     }
 
@@ -54,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let metalRenderer: MetalRenderer
         do {
-            metalRenderer = try MetalRenderer(device: device, scene: loadedScene)
+            metalRenderer = try MetalRenderer(device: device, scene: loadedScene, settings: settings)
         } catch {
             presentFatalError("Could not start the renderer", error.localizedDescription)
             return
@@ -68,7 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             fps: options.fps,
             startFrame: options.startFrame,
             endFrame: options.endFrame,
-            currentFrame: options.frame
+            currentFrame: options.frame,
+            stepSize: options.stepSize,
+            stepOffset: options.stepOffset
         )
 
         buildWindow(device: device, renderer: metalRenderer)
@@ -173,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "ToonRenderer — \(URL(fileURLWithPath: options.glbPath).lastPathComponent)"
+        window.title = "ToonRenderer — \(URL(fileURLWithPath: options.glbPath).lastPathComponent) [\(options.style.rawValue)]"
         window.contentView = root
         window.setContentSize(NSSize(width: 1280, height: 760))
         window.contentMinSize = NSSize(width: 720, height: 420)
@@ -197,10 +203,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - Camera
 
     private func initialCamera(for scene: Scene) -> OrbitCamera {
+        var result: OrbitCamera
         if let sceneCamera = scene.camera {
-            return OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
+            result = OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
+        } else {
+            result = OrbitCamera.defaultView(for: scene.bounds)
         }
-        return OrbitCamera.defaultView(for: scene.bounds)
+        result.fstop = options.fstop
+        result.focusDistance = options.focusDistance
+        result.dofEnabled = options.dofEnabled
+        return result
+    }
+
+    /// The scene with the stop-motion idle motion applied at the held pose
+    /// for the current frame ("on twos" by default).
+    private func animatedScene() -> Scene? {
+        guard let scene = scene else { return nil }
+        return animator.animatedScene(scene, time: timeline.steppedCurrentTime)
     }
 
     // MARK: - Controls
@@ -234,20 +253,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func renderCurrentFrame() {
-        guard let scene = scene else { return }
+        guard let animated = animatedScene() else { return }
         let frame = timeline.currentFrame
         let outputURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("out", isDirectory: true)
             .appendingPathComponent(String(format: "frame_%04ld.png", frame))
         do {
             try FrameExporter.writePNG(
-                scene: scene,
+                scene: animated,
                 camera: camera,
                 width: 1920,
                 height: 1080,
-                to: outputURL
+                to: outputURL,
+                settings: settings
             )
-            statusLabel?.stringValue = "Saved \(outputURL.path) (1920×1080)"
+            statusLabel?.stringValue = "Saved \(outputURL.path) (1920×1080, \(options.style.rawValue))"
             statusLabel?.textColor = .secondaryLabelColor
         } catch {
             statusLabel?.stringValue = "Render failed: \(error.localizedDescription)"
@@ -258,12 +278,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func updateLabels() {
         let index = timeline.currentFrame - timeline.startFrame + 1
         frameLabel?.stringValue = String(
-            format: "Frame %ld / %ld  (#%ld)  %.3f s  @ %.0f fps",
+            format: "Frame %ld / %ld  (#%ld)  %.3f s  @ %.0f fps · pose #%ld on %lds (%.0f fps)",
             index,
             timeline.frameCount,
             timeline.currentFrame,
             timeline.currentTime,
-            timeline.fps
+            timeline.fps,
+            timeline.steppedCurrentFrame,
+            timeline.stepSize,
+            timeline.effectiveFPS
         )
         playButton?.title = timeline.isPlaying ? "Pause" : "Play"
     }
@@ -320,9 +343,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let delta = now - lastTickTime
         lastTickTime = now
-        let before = timeline.currentFrame
+        let before = timeline.steppedCurrentFrame
         timeline.advance(bySeconds: delta)
-        if timeline.currentFrame != before {
+        if timeline.steppedCurrentFrame != before {
             updateLabels()
             renderView?.needsDisplay = true
         }
@@ -337,28 +360,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let renderer = renderer,
               let queue = commandQueue,
+              let animated = animatedScene(),
               view.drawableSize.width > 0,
               view.drawableSize.height > 0,
               let pass = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
-              let commandBuffer = queue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+              let commandBuffer = queue.makeCommandBuffer() else {
             return
         }
-        let size = view.drawableSize
-        encoder.label = "ToonRenderer window"
-        encoder.setViewport(
-            MTLViewport(
-                originX: 0,
-                originY: 0,
-                width: Double(size.width),
-                height: Double(size.height),
-                znear: 0,
-                zfar: 1
+        let width = Int(view.drawableSize.width)
+        let height = Int(view.drawableSize.height)
+        do {
+            try renderer.render(
+                commandBuffer: commandBuffer,
+                scene: animated,
+                camera: camera,
+                width: width,
+                height: height,
+                targetPass: pass
             )
-        )
-        renderer.encode(into: encoder, camera: camera, aspect: Float(size.width / size.height))
-        encoder.endEncoding()
+        } catch {
+            statusLabel?.stringValue = "Render failed: \(error.localizedDescription)"
+            statusLabel?.textColor = .systemRed
+            return
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
