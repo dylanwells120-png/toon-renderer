@@ -17,13 +17,8 @@ jobs:
         run: |
           set +e
           {
-            echo "== git version"
-            git --version
-            echo "== git apply --check"
-            git apply --check --whitespace=nowarn sync.patch
-            echo "check exit: $?"
             echo "== git apply"
-            git apply --whitespace=nowarn sync.patch
+            git apply --exclude=README.md --whitespace=nowarn sync.patch
             echo "apply exit: $?"
             echo "== generate toon"
             python3 tools/generate_sample_glb.py
