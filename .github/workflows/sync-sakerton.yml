@@ -1,0 +1,24 @@
+name: sync-sakerton
+on:
+  push:
+    paths:
+      - .github/workflows/sync-sakerton.yml
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch and regenerate samples
+        run: |
+          cat sync1.patch sync2.patch sync3.patch > sync.patch
+          git apply sync.patch
+          python3 tools/generate_sakerton_sample_glb.py
+          rm -rf tools/__pycache__
+          rm -f sync.patch sync1.patch sync2.patch sync3.patch .github/workflows/sync-sakerton.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Sculpt a Tim Burton style Sakerton and grade the clay look"
+          git push
