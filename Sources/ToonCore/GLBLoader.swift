@@ -1,0 +1,563 @@
+import Foundation
+
+public enum GLBError: Error, Equatable, CustomStringConvertible, LocalizedError {
+    case truncated
+    case invalidHeader
+    case unsupportedVersion(UInt32)
+    case missingJSONChunk
+    case invalidJSON(String)
+    case missingBuffer
+    case unsupportedFeature(String)
+    case invalidAccessor(String)
+    case invalidScene(String)
+
+    public var description: String {
+        switch self {
+        case .truncated:
+            return "file is too short or a chunk is cut off"
+        case .invalidHeader:
+            return "not a .glb file (bad magic number)"
+        case .unsupportedVersion(let version):
+            return "unsupported glTF version \(version); only glTF 2.0 is supported"
+        case .missingJSONChunk:
+            return ".glb file has no JSON chunk"
+        case .invalidJSON(let detail):
+            return "the JSON inside the .glb file is not valid: \(detail)"
+        case .missingBuffer:
+            return ".glb file has no embedded binary buffer"
+        case .unsupportedFeature(let detail):
+            return "unsupported glTF feature: \(detail)"
+        case .invalidAccessor(let detail):
+            return "invalid accessor: \(detail)"
+        case .invalidScene(let detail):
+            return "invalid scene: \(detail)"
+        }
+    }
+
+    public var errorDescription: String? {
+        description
+    }
+}
+
+/// Reads Blender's glTF 2.0 binary export (`.glb`) into a `Scene`.
+///
+/// Supported: the embedded binary buffer, triangle lists, positions, normals
+/// (computed if missing), indices (u8/u16/u32), node matrices and TRS
+/// transforms, pbrMetallicRoughness base color, and one perspective camera.
+/// Not supported yet: textures, skinning, morph targets, animation, multiple
+/// buffers, and non-triangle primitives.
+public enum GLBLoader {
+    public static func load(contentsOf url: URL) throws -> Scene {
+        let data = try Data(contentsOf: url)
+        return try parse(data)
+    }
+
+    public static func parse(_ data: Data) throws -> Scene {
+        let (jsonData, binary) = try extractChunks(from: data)
+
+        let document: GLTFDocument
+        do {
+            document = try JSONDecoder().decode(GLTFDocument.self, from: jsonData)
+        } catch {
+            throw GLBError.invalidJSON(String(describing: error))
+        }
+
+        let buffers = document.buffers ?? []
+        guard let firstBuffer = buffers.first else { throw GLBError.missingBuffer }
+        guard firstBuffer.uri == nil else {
+            throw GLBError.unsupportedFeature("buffers stored outside the .glb file")
+        }
+        guard buffers.count == 1 else {
+            throw GLBError.unsupportedFeature("more than one buffer")
+        }
+
+        let accessors = document.accessors ?? []
+        let bufferViews = document.bufferViews ?? []
+
+        // MARK: Binary readers
+
+        func readAccessor(_ index: Int, expectedType: String, label: String) throws -> (accessor: GLTFAccessor, view: GLTFBufferView, start: Int) {
+            guard index >= 0, index < accessors.count else {
+                throw GLBError.invalidAccessor("\(label): accessor \(index) is out of range")
+            }
+            let accessor = accessors[index]
+            guard accessor.type == expectedType else {
+                throw GLBError.invalidAccessor("\(label): accessor type \(accessor.type), expected \(expectedType)")
+            }
+            guard accessor.count >= 0 else {
+                throw GLBError.invalidAccessor("\(label): negative count")
+            }
+            guard let viewIndex = accessor.bufferView else {
+                throw GLBError.invalidAccessor("\(label): accessor has no bufferView")
+            }
+            guard viewIndex >= 0, viewIndex < bufferViews.count else {
+                throw GLBError.invalidAccessor("\(label): bufferView \(viewIndex) is out of range")
+            }
+            let view = bufferViews[viewIndex]
+            guard view.buffer == 0 else {
+                throw GLBError.unsupportedFeature("\(label): buffer \(view.buffer) (only buffer 0 is supported)")
+            }
+            return (accessor, view, (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0))
+        }
+
+        func readFloats(_ index: Int, components: Int, label: String) throws -> [Float] {
+            let elementSize = components * 4
+            let (accessor, view, start) = try readAccessor(index, expectedType: components == 3 ? "VEC3" : "SCALAR", label: label)
+            guard accessor.componentType == 5126 else {
+                throw GLBError.unsupportedFeature("\(label): component type \(accessor.componentType) (expected FLOAT)")
+            }
+            let stride = view.byteStride ?? elementSize
+            guard stride >= elementSize else {
+                throw GLBError.invalidAccessor("\(label): byteStride \(stride) is smaller than one element")
+            }
+            let needed = accessor.count == 0 ? 0 : (accessor.count - 1) * stride + elementSize
+            let viewStart = view.byteOffset ?? 0
+            let viewEnd = viewStart + view.byteLength
+            guard start >= viewStart, needed >= 0, start + needed <= viewEnd, viewEnd <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): data lies outside the buffer")
+            }
+            var result: [Float] = []
+            result.reserveCapacity(accessor.count * components)
+            for i in 0..<accessor.count {
+                let base = start + i * stride
+                for c in 0..<components {
+                    result.append(readFloatLE(binary, base + c * 4))
+                }
+            }
+            return result
+        }
+
+        func readIndices(_ index: Int?, vertexCount: Int, label: String) throws -> [UInt32] {
+            guard let index else {
+                guard vertexCount <= Int(UInt32.max) else {
+                    throw GLBError.invalidAccessor("\(label): too many vertices for non-indexed drawing")
+                }
+                return (0..<UInt32(vertexCount)).map { $0 }
+            }
+            let (accessor, _, start) = try readAccessor(index, expectedType: "SCALAR", label: "\(label) indices")
+            let size: Int
+            switch accessor.componentType {
+            case 5121: size = 1
+            case 5123: size = 2
+            case 5125: size = 4
+            default:
+                throw GLBError.unsupportedFeature("\(label): index component type \(accessor.componentType)")
+            }
+            let stride = size
+            let needed = accessor.count == 0 ? 0 : (accessor.count - 1) * stride + size
+            guard start >= 0, needed >= 0, start + needed <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): index data lies outside the buffer")
+            }
+            var result: [UInt32] = []
+            result.reserveCapacity(accessor.count)
+            for i in 0..<accessor.count {
+                let base = start + i * stride
+                switch size {
+                case 1:
+                    result.append(UInt32(binary[base]))
+                case 2:
+                    result.append(UInt32(readUInt16LE(binary, base)))
+                default:
+                    result.append(readUInt32LE(binary, base))
+                }
+            }
+            return result
+        }
+
+        // MARK: Materials
+
+        var materials: [Material] = []
+        for (i, material) in (document.materials ?? []).enumerated() {
+            let name = material.name ?? "Material \(i)"
+            var color = Vec4(1, 1, 1, 1)
+            if let factor = material.pbrMetallicRoughness?.baseColorFactor {
+                if factor.count == 4 {
+                    color = Vec4(factor[0], factor[1], factor[2], factor[3])
+                } else if factor.count == 3 {
+                    color = Vec4(factor[0], factor[1], factor[2], 1)
+                }
+            }
+            materials.append(Material(name: name, baseColor: color))
+        }
+        // Primitives without a valid material point at this index; the real
+        // fallback material is added after the meshes only if it is needed.
+        let defaultMaterialIndex = materials.count
+
+        // MARK: Meshes
+
+        var meshes: [Mesh] = []
+        for (meshIndex, gltfMesh) in (document.meshes ?? []).enumerated() {
+            var primitives: [MeshPrimitive] = []
+            for (primitiveIndex, gltfPrimitive) in gltfMesh.primitives.enumerated() {
+                let label = "\(gltfMesh.name ?? "Mesh \(meshIndex)")/\(primitiveIndex)"
+                if let mode = gltfPrimitive.mode, mode != 4 {
+                    throw GLBError.unsupportedFeature("\(label): primitive mode \(mode) (only triangles are supported)")
+                }
+                guard let positionIndex = gltfPrimitive.attributes["POSITION"] else {
+                    throw GLBError.invalidAccessor("\(label): primitive has no POSITION attribute")
+                }
+                let rawPositions = try readFloats(positionIndex, components: 3, label: "\(label) POSITION")
+                let vertexCount = rawPositions.count / 3
+                guard vertexCount > 0 else { continue }
+                var positions: [Vec3] = []
+                positions.reserveCapacity(vertexCount)
+                for i in 0..<vertexCount {
+                    positions.append(Vec3(rawPositions[i * 3], rawPositions[i * 3 + 1], rawPositions[i * 3 + 2]))
+                }
+
+                let indices = try readIndices(gltfPrimitive.indices, vertexCount: vertexCount, label: label)
+                guard indices.count % 3 == 0 else {
+                    throw GLBError.invalidAccessor("\(label): index count \(indices.count) is not a multiple of 3")
+                }
+                for index in indices where Int(index) >= vertexCount {
+                    throw GLBError.invalidAccessor("\(label): index \(index) is out of range (\(vertexCount) vertices)")
+                }
+
+                var normals: [Vec3]
+                if let normalIndex = gltfPrimitive.attributes["NORMAL"] {
+                    let rawNormals = try readFloats(normalIndex, components: 3, label: "\(label) NORMAL")
+                    guard rawNormals.count == vertexCount * 3 else {
+                        throw GLBError.invalidAccessor("\(label): NORMAL count does not match POSITION count")
+                    }
+                    normals = []
+                    normals.reserveCapacity(vertexCount)
+                    for i in 0..<vertexCount {
+                        let n = Vec3(rawNormals[i * 3], rawNormals[i * 3 + 1], rawNormals[i * 3 + 2]).normalized()
+                        normals.append(n.lengthSquared > 0.5 ? n : Vec3(0, 1, 0))
+                    }
+                } else {
+                    normals = computeVertexNormals(positions: positions, indices: indices)
+                }
+
+                let materialIndex: Int
+                if let requested = gltfPrimitive.material, requested >= 0, requested < defaultMaterialIndex {
+                    materialIndex = requested
+                } else {
+                    materialIndex = defaultMaterialIndex
+                }
+
+                primitives.append(
+                    MeshPrimitive(
+                        name: label,
+                        positions: positions,
+                        normals: normals,
+                        indices: indices,
+                        materialIndex: materialIndex
+                    )
+                )
+            }
+            meshes.append(Mesh(name: gltfMesh.name ?? "Mesh \(meshIndex)", primitives: primitives))
+        }
+
+        let usesDefaultMaterial = meshes.contains { mesh in
+            mesh.primitives.contains { $0.materialIndex == defaultMaterialIndex }
+        }
+        if usesDefaultMaterial {
+            materials.append(Material(name: "Default", baseColor: Vec4(1, 1, 1, 1)))
+        }
+
+        // MARK: Nodes, instances, camera
+
+        let nodes = document.nodes ?? []
+        let cameras = document.cameras ?? []
+        var instances: [MeshInstance] = []
+        var sceneCamera: CameraDescription?
+        var visited = Set<Int>()
+
+        func localMatrix(of node: GLTFNode) throws -> Mat4 {
+            if let matrix = node.matrix {
+                guard matrix.count == 16 else {
+                    throw GLBError.invalidScene("node '\(node.name ?? "?")' matrix must have 16 numbers")
+                }
+                let columns = (0..<4).map { c in
+                    SIMD4<Float>(matrix[c * 4], matrix[c * 4 + 1], matrix[c * 4 + 2], matrix[c * 4 + 3])
+                }
+                return Mat4(columns: columns)
+            }
+            var translation = Vec3.zero
+            if let t = node.translation {
+                guard t.count == 3 else {
+                    throw GLBError.invalidScene("node '\(node.name ?? "?")' translation must have 3 numbers")
+                }
+                translation = Vec3(t[0], t[1], t[2])
+            }
+            var rotation = Quaternion.identity
+            if let r = node.rotation {
+                guard r.count == 4 else {
+                    throw GLBError.invalidScene("node '\(node.name ?? "?")' rotation must have 4 numbers")
+                }
+                rotation = Quaternion(r[0], r[1], r[2], r[3]).normalized()
+            }
+            var scale = Vec3.one
+            if let s = node.scale {
+                guard s.count == 3 else {
+                    throw GLBError.invalidScene("node '\(node.name ?? "?")' scale must have 3 numbers")
+                }
+                scale = Vec3(s[0], s[1], s[2])
+            }
+            return Mat4.translation(translation) * Mat4.rotation(rotation) * Mat4.scale(scale)
+        }
+
+        func visit(_ nodeIndex: Int, parent: Mat4, depth: Int) throws {
+            guard nodeIndex >= 0, nodeIndex < nodes.count else {
+                throw GLBError.invalidScene("node index \(nodeIndex) is out of range")
+            }
+            guard depth < 512 else {
+                throw GLBError.invalidScene("node hierarchy is too deep (cycle?)")
+            }
+            guard !visited.contains(nodeIndex) else { return }
+            visited.insert(nodeIndex)
+
+            let node = nodes[nodeIndex]
+            let world = parent * (try localMatrix(of: node))
+            let nodeName = node.name ?? "Node \(nodeIndex)"
+
+            if let meshIndex = node.mesh {
+                guard meshIndex >= 0, meshIndex < meshes.count else {
+                    throw GLBError.invalidScene("node '\(nodeName)' uses mesh \(meshIndex), which does not exist")
+                }
+                instances.append(MeshInstance(name: nodeName, meshIndex: meshIndex, worldMatrix: world))
+            }
+
+            if let cameraIndex = node.camera, sceneCamera == nil {
+                guard cameraIndex >= 0, cameraIndex < cameras.count else {
+                    throw GLBError.invalidScene("node '\(nodeName)' uses camera \(cameraIndex), which does not exist")
+                }
+                let gltfCamera = cameras[cameraIndex]
+                guard gltfCamera.type == nil || gltfCamera.type == "perspective",
+                      let perspective = gltfCamera.perspective else {
+                    throw GLBError.unsupportedFeature("only perspective cameras are supported")
+                }
+                guard perspective.yfov > 0, perspective.yfov < Float.pi, perspective.znear > 0 else {
+                    throw GLBError.invalidScene("camera '\(gltfCamera.name ?? nodeName)' has invalid yfov or znear")
+                }
+                let zfar: Float
+                if let value = perspective.zfar, value > perspective.znear {
+                    zfar = value
+                } else {
+                    zfar = 1000
+                }
+                sceneCamera = CameraDescription(
+                    name: gltfCamera.name ?? nodeName,
+                    worldMatrix: world,
+                    yfov: perspective.yfov,
+                    znear: perspective.znear,
+                    zfar: zfar
+                )
+            }
+
+            for child in node.children ?? [] {
+                try visit(child, parent: world, depth: depth + 1)
+            }
+        }
+
+        var sceneName = "Scene"
+        if let scenes = document.scenes, !scenes.isEmpty {
+            let sceneIndex = document.scene ?? 0
+            guard sceneIndex >= 0, sceneIndex < scenes.count else {
+                throw GLBError.invalidScene("scene index \(sceneIndex) is out of range")
+            }
+            let gltfScene = scenes[sceneIndex]
+            sceneName = gltfScene.name ?? "Scene"
+            for root in gltfScene.nodes ?? [] {
+                try visit(root, parent: .identity, depth: 0)
+            }
+        } else {
+            var childNodes = Set<Int>()
+            for node in nodes {
+                for child in node.children ?? [] {
+                    childNodes.insert(child)
+                }
+            }
+            for index in nodes.indices where !childNodes.contains(index) {
+                try visit(index, parent: .identity, depth: 0)
+            }
+        }
+
+        // MARK: Bounds
+
+        var bounds = AABB.empty
+        for instance in instances {
+            guard instance.meshIndex >= 0, instance.meshIndex < meshes.count else { continue }
+            for primitive in meshes[instance.meshIndex].primitives {
+                for position in primitive.positions {
+                    bounds.expand(instance.worldMatrix.transformPoint(position))
+                }
+            }
+        }
+        if bounds.isEmpty {
+            bounds = AABB(min: Vec3(-1, -1, -1), max: Vec3(1, 1, 1))
+        }
+
+        return Scene(
+            name: sceneName,
+            materials: materials,
+            meshes: meshes,
+            instances: instances,
+            camera: sceneCamera,
+            bounds: bounds
+        )
+    }
+
+    // MARK: - GLB container
+
+    private static func extractChunks(from data: Data) throws -> (json: Data, bin: [UInt8]) {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 20 else { throw GLBError.truncated }
+        let magic = readUInt32LE(bytes, 0)
+        guard magic == 0x46546C67 else { throw GLBError.invalidHeader } // "glTF"
+        let version = readUInt32LE(bytes, 4)
+        guard version == 2 else { throw GLBError.unsupportedVersion(version) }
+        let totalLength = Int(readUInt32LE(bytes, 8))
+        guard totalLength >= 20, totalLength <= bytes.count else { throw GLBError.truncated }
+
+        var offset = 12
+        var jsonBytes: [UInt8]?
+        var binBytes: [UInt8] = []
+        while offset + 8 <= totalLength {
+            let chunkLength = Int(readUInt32LE(bytes, offset))
+            let chunkType = readUInt32LE(bytes, offset + 4)
+            let start = offset + 8
+            let end = start + chunkLength
+            guard end <= totalLength else { throw GLBError.truncated }
+            if chunkType == 0x4E4F534A { // "JSON"
+                jsonBytes = Array(bytes[start..<end])
+            } else if chunkType == 0x004E4942 { // "BIN\0"
+                binBytes = Array(bytes[start..<end])
+            }
+            offset = end
+        }
+
+        guard var json = jsonBytes else { throw GLBError.missingJSONChunk }
+        while let last = json.last, last == 0 {
+            json.removeLast()
+        }
+        return (Data(json), binBytes)
+    }
+}
+
+// MARK: - Little-endian byte readers
+
+private func readUInt16LE(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
+    UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+}
+
+private func readUInt32LE(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    UInt32(bytes[offset])
+        | (UInt32(bytes[offset + 1]) << 8)
+        | (UInt32(bytes[offset + 2]) << 16)
+        | (UInt32(bytes[offset + 3]) << 24)
+}
+
+private func readFloatLE(_ bytes: [UInt8], _ offset: Int) -> Float {
+    Float(bitPattern: readUInt32LE(bytes, offset))
+}
+
+// MARK: - Normal generation
+
+/// Area-weighted vertex normals for meshes that have no NORMAL attribute.
+func computeVertexNormals(positions: [Vec3], indices: [UInt32]) -> [Vec3] {
+    var normals = [Vec3](repeating: .zero, count: positions.count)
+    var i = 0
+    while i + 2 < indices.count {
+        let a = Int(indices[i])
+        let b = Int(indices[i + 1])
+        let c = Int(indices[i + 2])
+        i += 3
+        guard a < positions.count, b < positions.count, c < positions.count else { continue }
+        let faceNormal = (positions[b] - positions[a]).cross(positions[c] - positions[a])
+        normals[a] += faceNormal
+        normals[b] += faceNormal
+        normals[c] += faceNormal
+    }
+    for index in normals.indices {
+        let n = normals[index].normalized()
+        normals[index] = n.lengthSquared > 0.5 ? n : Vec3(0, 1, 0)
+    }
+    return normals
+}
+
+// MARK: - glTF JSON model (only what the loader reads)
+
+private struct GLTFDocument: Decodable {
+    var scene: Int?
+    var scenes: [GLTFScene]?
+    var nodes: [GLTFNode]?
+    var meshes: [GLTFMesh]?
+    var accessors: [GLTFAccessor]?
+    var bufferViews: [GLTFBufferView]?
+    var buffers: [GLTFBuffer]?
+    var materials: [GLTFMaterial]?
+    var cameras: [GLTFCamera]?
+}
+
+private struct GLTFScene: Decodable {
+    var name: String?
+    var nodes: [Int]?
+}
+
+private struct GLTFNode: Decodable {
+    var name: String?
+    var mesh: Int?
+    var camera: Int?
+    var children: [Int]?
+    var matrix: [Float]?
+    var translation: [Float]?
+    var rotation: [Float]?
+    var scale: [Float]?
+}
+
+private struct GLTFMesh: Decodable {
+    var name: String?
+    var primitives: [GLTFPrimitive]
+}
+
+private struct GLTFPrimitive: Decodable {
+    var attributes: [String: Int]
+    var indices: Int?
+    var material: Int?
+    var mode: Int?
+}
+
+private struct GLTFAccessor: Decodable {
+    var bufferView: Int?
+    var byteOffset: Int?
+    var componentType: Int
+    var normalized: Bool?
+    var count: Int
+    var type: String
+}
+
+private struct GLTFBufferView: Decodable {
+    var buffer: Int
+    var byteOffset: Int?
+    var byteLength: Int
+    var byteStride: Int?
+}
+
+private struct GLTFBuffer: Decodable {
+    var byteLength: Int
+    var uri: String?
+}
+
+private struct GLTFMaterial: Decodable {
+    var name: String?
+    var pbrMetallicRoughness: PBRMetallicRoughness?
+
+    struct PBRMetallicRoughness: Decodable {
+        var baseColorFactor: [Float]?
+    }
+}
+
+private struct GLTFCamera: Decodable {
+    var name: String?
+    var type: String?
+    var perspective: Perspective?
+
+    struct Perspective: Decodable {
+        var aspectRatio: Float?
+        var yfov: Float
+        var znear: Float
+        var zfar: Float?
+    }
+}
