@@ -1,0 +1,20 @@
+== git version
+git version 2.56.1
+== git apply --check
+error: patch failed: README.md:3
+error: README.md: patch does not apply
+check exit: 1
+== git apply
+error: patch failed: README.md:3
+error: README.md: patch does not apply
+apply exit: 1
+== generate toon
+Wrote samples/toon_sample.glb (15848 bytes)
+gen1 exit: 0
+== generate sakerton
+Wrote samples/sakerton_state_a_set01.glb (56700 bytes)
+gen2 exit: 0
+== status
+?? samples/sakerton_state_a_set01.glb
+?? sync.log
+?? tools/__pycache__/
