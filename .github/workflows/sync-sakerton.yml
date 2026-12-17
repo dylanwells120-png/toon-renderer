@@ -1,3 +1,4 @@
+# Temporary workflow: applies the sculpt patch and regenerates the sample GLB.
 name: sync-sakerton
 on:
   push:
