@@ -1,10 +1,15 @@
 #if canImport(Metal)
 import Foundation
 
-/// Metal Shading Language source for the toon renderer.
+/// Metal Shading Language source for the renderer.
 ///
 /// It is compiled at runtime with `device.makeLibrary(source:options:)`, so
 /// `swift build` works without Xcode's offline Metal compiler.
+///
+/// Two looks share the same vertex layout:
+/// - clay: matte hand-sculpted clay (fingerprint + tool-mark bump, soft
+///   subsurface scatter, warm key light, soft shadow map, depth of field).
+/// - toon: the original cel shading with flat bands, hard rim and ink outlines.
 ///
 /// Struct layouts here must match `GPUVertex`, `FrameUniforms` and
 /// `ObjectUniforms` in MetalRenderer.swift.
@@ -20,16 +25,214 @@ enum ToonShaders {
 
     struct FrameUniforms {
         float4x4 viewProjection;
-        float4 cameraPosition;
-        float4 lightDirection;   // xyz = unit vector pointing TO the light
-        float4 shade;            // x = outline width (world units), y = rim strength, z = rim power
+        float4x4 lightViewProjection;
+        float4 cameraPosition;      // xyz = eye, w = unused
+        float4 lightDirection;      // xyz = unit vector TO the light, w = mode (0 clay, 1 toon)
+        float4 shade;               // x = outline width, y = rim strength, z = rim power, w = shadow strength
+        float4 clayA;               // x = roughness scale, y = subsurface weight, z = bump strength, w = fingerprint scale
+        float4 clayB;               // x = key intensity, y = ambient intensity, z = shadow softness, w = exposure
+        float4 clayC;               // x = warm tint, y = vignette, z = dof max radius, w = dof enabled
+        float4 keyColor;            // rgb
+        float4 skyColor;            // rgb
+        float4 groundColor;         // rgb
+        float4 subsurfaceColor;     // rgb
+        float4 focus;               // x = focus distance, y = fstop, z = near, w = far
+        float4 shadowParams;        // x = shadow texel size, y = tool-mark scale, z = specular, w = unused
+        float4 viewport;            // x = width, y = height, z = 1/width, w = 1/height
     };
 
     struct ObjectUniforms {
         float4x4 model;
-        float4x4 normalMatrix;   // inverse-transpose of model's upper-left 3x3
-        float4 baseColor;        // linear RGBA from the glTF material
+        float4x4 normalMatrix;      // inverse-transpose of model's upper-left 3x3
+        float4 baseColor;           // linear RGBA from the glTF material
+        float4 materialParams;      // x = roughness, y = metallic, z/w unused
+        float4 emissive;            // rgb = linear emissive color
     };
+
+    // ------------------------------------------------------------------
+    // Clay helpers: value noise, fbm, hand-sculpted height, shadow lookup
+    // ------------------------------------------------------------------
+
+    float clay_hash(float3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+    }
+
+    float clay_value_noise(float3 p) {
+        float3 i = floor(p);
+        float3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float n000 = clay_hash(i + float3(0.0, 0.0, 0.0));
+        float n100 = clay_hash(i + float3(1.0, 0.0, 0.0));
+        float n010 = clay_hash(i + float3(0.0, 1.0, 0.0));
+        float n110 = clay_hash(i + float3(1.0, 1.0, 0.0));
+        float n001 = clay_hash(i + float3(0.0, 0.0, 1.0));
+        float n101 = clay_hash(i + float3(1.0, 0.0, 1.0));
+        float n011 = clay_hash(i + float3(0.0, 1.0, 1.0));
+        float n111 = clay_hash(i + float3(1.0, 1.0, 1.0));
+        float nx00 = mix(n000, n100, f.x);
+        float nx10 = mix(n010, n110, f.x);
+        float nx01 = mix(n001, n101, f.x);
+        float nx11 = mix(n011, n111, f.x);
+        float nxy0 = mix(nx00, nx10, f.y);
+        float nxy1 = mix(nx01, nx11, f.y);
+        return mix(nxy0, nxy1, f.z);
+    }
+
+    float clay_fbm(float3 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        for (int i = 0; i < 3; i++) {
+            sum += amp * clay_value_noise(p);
+            p = p * 2.03 + float3(17.1, 3.7, 9.2);
+            amp *= 0.5;
+        }
+        return sum;
+    }
+
+    // Hand-sculpted clay height: fine fingerprint rings warped by noise, plus
+    // tool-mark fbm. Mirrors the film's Wave (rings) + Noise bump stack.
+    float clay_height(float3 p, float fingerprintScale, float toolScale) {
+        float warp = clay_fbm(p * toolScale * 0.35);
+        float rings = sin((p.x * 0.9 + p.y * 0.6 + p.z * 0.8) * fingerprintScale + warp * 6.0);
+        float prints = rings * 0.5 + 0.5;
+        float tool = clay_fbm(p * toolScale);
+        return prints * 0.55 + tool * 0.45;
+    }
+
+    float3 clay_bumped_normal(float3 N, float3 worldPos, float fingerprintScale, float toolScale, float strength) {
+        float eps = 0.0035;
+        float h0 = clay_height(worldPos, fingerprintScale, toolScale);
+        float hx = clay_height(worldPos + float3(eps, 0.0, 0.0), fingerprintScale, toolScale);
+        float hy = clay_height(worldPos + float3(0.0, eps, 0.0), fingerprintScale, toolScale);
+        float hz = clay_height(worldPos + float3(0.0, 0.0, eps), fingerprintScale, toolScale);
+        float3 grad = float3(hx - h0, hy - h0, hz - h0) / eps;
+        grad -= N * dot(grad, N);
+        return normalize(N - grad * strength * 0.006);
+    }
+
+    float clay_shadow(float4 lightClip, float3 N, float3 L, depth2d<float> shadowMap, sampler shadowSampler, float texel, float softness) {
+        float3 proj = lightClip.xyz / lightClip.w;
+        float2 uv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            return 1.0;
+        }
+        float depth = proj.z;
+        float bias = 0.0012 + 0.0028 * (1.0 - saturate(dot(N, L)));
+        float sum = 0.0;
+        float radius = max(softness, 0.5);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float2 offset = float2(float(x), float(y)) * texel * radius;
+                sum += shadowMap.sample_compare(shadowSampler, uv + offset, depth - bias);
+            }
+        }
+        return sum / 9.0;
+    }
+
+    // ------------------------------------------------------------------
+    // Clay pass: matte clay surface with soft subsurface feel
+    // ------------------------------------------------------------------
+
+    struct ClayVarying {
+        float4 position [[position]];
+        float3 worldPosition;
+        float3 worldNormal;
+        float4 baseColor;
+        float4 materialParams;
+        float4 emissive;
+        float4 lightPosition;
+        float viewDepth;
+    };
+
+    vertex ClayVarying clay_vertex(uint vertexID [[vertex_id]],
+                                   constant Vertex *vertices [[buffer(0)]],
+                                   constant FrameUniforms &frame [[buffer(1)]],
+                                   constant ObjectUniforms &object [[buffer(2)]])
+    {
+        Vertex v = vertices[vertexID];
+        float4 world = object.model * float4(v.position, 1.0);
+        float4 clip = frame.viewProjection * world;
+        ClayVarying out;
+        out.position = clip;
+        out.worldPosition = world.xyz;
+        out.worldNormal = (object.normalMatrix * float4(v.normal, 0.0)).xyz;
+        out.baseColor = object.baseColor;
+        out.materialParams = object.materialParams;
+        out.emissive = object.emissive;
+        out.lightPosition = frame.lightViewProjection * world;
+        out.viewDepth = clip.w;
+        return out;
+    }
+
+    fragment float4 clay_fragment(ClayVarying v [[stage_in]],
+                                  constant FrameUniforms &frame [[buffer(1)]],
+                                  depth2d<float> shadowMap [[texture(0)]],
+                                  sampler shadowSampler [[sampler(0)]])
+    {
+        float3 N = normalize(v.worldNormal);
+        float3 V = normalize(frame.cameraPosition.xyz - v.worldPosition);
+        if (dot(N, V) < 0.0) {
+            N = -N;
+        }
+
+        float rough = clamp(frame.clayA.x * v.materialParams.x, 0.05, 1.0);
+        N = clay_bumped_normal(N, v.worldPosition, frame.clayA.w, frame.shadowParams.y, frame.clayA.z);
+
+        float3 L = normalize(frame.lightDirection.xyz);
+        float3 base = v.baseColor.rgb;
+
+        float ndl = dot(N, L);
+        float shadow = 1.0;
+        if (frame.clayC.w > 0.5) {
+            shadow = clay_shadow(v.lightPosition, N, L, shadowMap, shadowSampler, frame.shadowParams.x, frame.clayB.z);
+            shadow = mix(1.0, shadow, frame.shade.w);
+        }
+
+        // Soft wrapped diffuse: matte clay, light wraps a little past the terminator.
+        float wrap = 0.35;
+        float diffuse = saturate((ndl + wrap) / (1.0 + wrap));
+        diffuse *= mix(1.0, 0.82, rough);
+
+        float3 key = frame.keyColor.rgb * frame.clayB.x * shadow;
+        float3 ambient = mix(frame.groundColor.rgb, frame.skyColor.rgb, N.y * 0.5 + 0.5) * frame.clayB.y;
+
+        // Slight subsurface feel: warm scatter where light grazes the surface.
+        float scatter = saturate((ndl + 0.6) / 1.6) * frame.clayA.y * shadow;
+        float3 scatterColor = frame.subsurfaceColor.rgb * scatter * frame.keyColor.rgb;
+
+        // Broad, soft sheen. Rough clay never looks like glossy plastic.
+        float3 H = normalize(L + V);
+        float spec = pow(saturate(dot(N, H)), mix(48.0, 6.0, rough)) * frame.shadowParams.z * (1.0 - rough * 0.7) * shadow;
+
+        float3 color = base * (key * diffuse + ambient + scatterColor) + key * spec;
+        color += v.emissive.rgb;
+
+        // Warm film grade.
+        color *= frame.clayB.w;
+        float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        color = mix(color, color * float3(1.06, 1.0, 0.92), frame.clayC.x);
+        color = mix(float3(luma, luma, luma), color, 1.06);
+        float2 q = v.position.xy * frame.viewport.zw * 2.0 - 1.0;
+        float vig = 1.0 - frame.clayC.y * dot(q, q) * 0.5;
+        color *= vig;
+        color = pow(saturate(color), float3(1.0 / 2.2));
+
+        // Depth of field: circle of confusion in alpha (0 = sharp, 1 = max blur).
+        float coc = 0.0;
+        if (frame.clayC.w > 0.5) {
+            float z = max(v.viewDepth, 0.05);
+            float focus = max(frame.focus.x, 0.05);
+            float aperture = 0.55 * (2.8 / max(frame.focus.y, 0.7));
+            coc = saturate(abs(z - focus) / z * aperture);
+        }
+        return float4(color, coc);
+    }
+
+    // ------------------------------------------------------------------
+    // Toon pass: cel-shaded surface (original look, kept as a style mode)
+    // ------------------------------------------------------------------
 
     struct ToonVarying {
         float4 position [[position]];
@@ -38,7 +241,6 @@ enum ToonShaders {
         float4 baseColor;
     };
 
-    // Pass 2: cel-shaded surface.
     vertex ToonVarying toon_vertex(uint vertexID [[vertex_id]],
                                    constant Vertex *vertices [[buffer(0)]],
                                    constant FrameUniforms &frame [[buffer(1)]],
@@ -84,11 +286,11 @@ enum ToonShaders {
         // Base colors are linear; the target is a plain bgra8Unorm texture,
         // so encode to sRGB here for both the window and the PNG export.
         color = pow(saturate(color), float3(1.0 / 2.2));
-        return float4(color, 1.0);
+        return float4(color, 0.0);
     }
 
-    // Pass 1: inverted-hull outline. Draws back faces only, pushed out along
-    // the normal by the outline width.
+    // Pass 1 of the toon look: inverted-hull outline. Draws back faces only,
+    // pushed out along the normal by the outline width.
     struct OutlineVarying {
         float4 position [[position]];
     };
@@ -111,6 +313,79 @@ enum ToonShaders {
     {
         // Dark ink color, already in sRGB.
         return float4(0.045, 0.04, 0.07, 1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Shadow pass: depth from the key light (clay style only)
+    // ------------------------------------------------------------------
+
+    struct ShadowVarying {
+        float4 position [[position]];
+    };
+
+    vertex ShadowVarying shadow_vertex(uint vertexID [[vertex_id]],
+                                       constant Vertex *vertices [[buffer(0)]],
+                                       constant FrameUniforms &frame [[buffer(1)]],
+                                       constant ObjectUniforms &object [[buffer(2)]])
+    {
+        Vertex v = vertices[vertexID];
+        float4 world = object.model * float4(v.position, 1.0);
+        ShadowVarying out;
+        out.position = frame.lightViewProjection * world;
+        return out;
+    }
+
+    fragment float4 shadow_fragment()
+    {
+        return float4(1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Post pass: depth-of-field blur + pass-through for toon
+    // ------------------------------------------------------------------
+
+    struct PostVarying {
+        float4 position [[position]];
+        float2 uv;
+    };
+
+    vertex PostVarying post_vertex(uint vertexID [[vertex_id]])
+    {
+        float2 pos = float2(vertexID == 1 ? 3.0 : -1.0, vertexID == 2 ? 3.0 : -1.0);
+        PostVarying out;
+        out.position = float4(pos, 0.0, 1.0);
+        out.uv = float2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+        return out;
+    }
+
+    fragment float4 post_fragment(PostVarying v [[stage_in]],
+                                  constant FrameUniforms &frame [[buffer(1)]],
+                                  texture2d<float> sceneColor [[texture(0)]],
+                                  sampler linearSampler [[sampler(0)]])
+    {
+        float4 center = sceneColor.sample(linearSampler, v.uv);
+        if (frame.lightDirection.w > 0.5) {
+            // Toon style: pass the cel-shaded image through unchanged.
+            return float4(center.rgb, 1.0);
+        }
+        float maxRadius = frame.clayC.z * frame.viewport.y;
+        float radius = center.a * maxRadius;
+        if (radius < 0.5) {
+            return float4(center.rgb, 1.0);
+        }
+        float3 sum = center.rgb;
+        float weightSum = 1.0;
+        const int taps = 16;
+        for (int i = 0; i < taps; i++) {
+            float a = float(i) * 2.39996323;
+            float r = sqrt((float(i) + 0.5) / float(taps)) * radius;
+            float2 offset = float2(cos(a), sin(a)) * r * frame.viewport.zw;
+            float4 s = sceneColor.sample(linearSampler, v.uv + offset);
+            float w = saturate(s.a * 4.0) + 0.05;
+            sum += s.rgb * w;
+            weightSum += w;
+        }
+        return float4(sum / weightSum, 1.0);
     }
     """#
 }

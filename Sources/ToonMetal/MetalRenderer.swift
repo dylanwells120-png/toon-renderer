@@ -8,6 +8,7 @@ public enum MetalRendererError: Error, LocalizedError {
     case missingShaderFunction(String)
     case pipelineCreationFailed(String)
     case bufferCreationFailed(String)
+    case textureCreationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -19,31 +20,9 @@ public enum MetalRendererError: Error, LocalizedError {
             return "Metal pipeline creation failed: \(detail)"
         case .bufferCreationFailed(let name):
             return "could not create GPU buffers for '\(name)'"
+        case .textureCreationFailed(let name):
+            return "could not create the \(name) texture"
         }
-    }
-}
-
-/// Art direction knobs for the toon look.
-public struct ToonStyle: Equatable, Sendable {
-    /// How far the outline hull is pushed out, in world units.
-    public var outlineWidth: Float
-    /// Strength of the rim light (0 turns it off).
-    public var rimStrength: Float
-    /// Rim sharpness; bigger values keep the rim thinner.
-    public var rimPower: Float
-    /// Unit vector that points from the scene toward the key light.
-    public var lightDirection: Vec3
-
-    public init(
-        outlineWidth: Float = 0.018,
-        rimStrength: Float = 0.30,
-        rimPower: Float = 2.5,
-        lightDirection: Vec3 = Vec3(-0.45, 0.8, 0.55).normalized()
-    ) {
-        self.outlineWidth = outlineWidth
-        self.rimStrength = rimStrength
-        self.rimPower = rimPower
-        self.lightDirection = lightDirection.normalized()
     }
 }
 
@@ -57,9 +36,20 @@ struct GPUVertex {
 /// Per-frame uniforms. Layout matches `struct FrameUniforms` in MSL.
 struct FrameUniforms {
     var viewProjection: Mat4
+    var lightViewProjection: Mat4
     var cameraPosition: SIMD4<Float>
     var lightDirection: SIMD4<Float>
     var shade: SIMD4<Float>
+    var clayA: SIMD4<Float>
+    var clayB: SIMD4<Float>
+    var clayC: SIMD4<Float>
+    var keyColor: SIMD4<Float>
+    var skyColor: SIMD4<Float>
+    var groundColor: SIMD4<Float>
+    var subsurfaceColor: SIMD4<Float>
+    var focus: SIMD4<Float>
+    var shadowParams: SIMD4<Float>
+    var viewport: SIMD4<Float>
 }
 
 /// Per-draw uniforms. Layout matches `struct ObjectUniforms` in MSL.
@@ -67,6 +57,8 @@ struct ObjectUniforms {
     var model: Mat4
     var normalMatrix: Mat4
     var baseColor: SIMD4<Float>
+    var materialParams: SIMD4<Float>
+    var emissive: SIMD4<Float>
 }
 
 private struct GPUPrimitive {
@@ -76,33 +68,58 @@ private struct GPUPrimitive {
     let materialIndex: Int
 }
 
-/// Draws a `Scene` with toon shading and inverted-hull outlines.
+/// Draws a `Scene` in the claymation look (default) or the toon look.
 ///
-/// The same `encode` call is used for the on-screen view and the off-screen
-/// frame export, so the window and the PNG have the same look.
+/// One `render` call runs up to three passes on the same command buffer:
+/// 1. shadow map from the key light (clay style only),
+/// 2. the scene into an off-screen color + depth target,
+/// 3. a full-screen post pass (depth-of-field blur for clay, pass-through
+///    for toon) into the caller's target (window drawable or export texture).
+///
+/// The window and the PNG export use the same `render` call, so they match.
 public final class MetalRenderer {
     public let device: MTLDevice
     public let colorPixelFormat: MTLPixelFormat
     public let depthPixelFormat: MTLPixelFormat = .depth32Float
-    /// Sky color. Values are written as-is (sRGB), like the PNG bytes.
-    public let clearColor = MTLClearColor(red: 0.58, green: 0.77, blue: 0.93, alpha: 1.0)
     public let scene: Scene
-    public var style: ToonStyle
+    public var settings: RenderSettings
 
+    /// Background color. Values are written as-is (sRGB), like the PNG bytes.
+    /// Clay: warm dark studio backdrop. Toon: the original blue sky.
+    public var clearColor: MTLClearColor {
+        if settings.mode == .clay {
+            return MTLClearColor(red: 0.055, green: 0.045, blue: 0.04, alpha: 0)
+        }
+        return MTLClearColor(red: 0.58, green: 0.77, blue: 0.93, alpha: 0)
+    }
+
+    private let shadowPipeline: MTLRenderPipelineState
+    private let clayPipeline: MTLRenderPipelineState
     private let toonPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
-    private let depthState: MTLDepthStencilState
+    private let postPipeline: MTLRenderPipelineState
+    private let sceneDepthState: MTLDepthStencilState
+    private let shadowDepthState: MTLDepthStencilState
+    private let shadowSampler: MTLSamplerState
+    private let linearSampler: MTLSamplerState
     private let gpuMeshes: [[GPUPrimitive]]
+
+    private let shadowMapSize = 2048
+    private let shadowMap: MTLTexture
+    private var sceneColor: MTLTexture?
+    private var sceneDepth: MTLTexture?
+    private var targetWidth = 0
+    private var targetHeight = 0
 
     public init(
         device: MTLDevice,
         scene: Scene,
-        style: ToonStyle = ToonStyle(),
+        settings: RenderSettings = RenderSettings(),
         colorPixelFormat: MTLPixelFormat = .bgra8Unorm
     ) throws {
         self.device = device
         self.scene = scene
-        self.style = style
+        self.settings = settings
         self.colorPixelFormat = colorPixelFormat
 
         let library: MTLLibrary
@@ -119,13 +136,20 @@ public final class MetalRenderer {
             return function
         }
 
-        func makePipeline(vertexName: String, fragmentName: String) throws -> MTLRenderPipelineState {
+        func makePipeline(
+            vertexName: String,
+            fragmentName: String?,
+            colorFormat: MTLPixelFormat,
+            depthFormat: MTLPixelFormat
+        ) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.label = "\(vertexName) + \(fragmentName)"
+            descriptor.label = fragmentName.map { "\(vertexName) + \($0)" } ?? vertexName
             descriptor.vertexFunction = try function(vertexName)
-            descriptor.fragmentFunction = try function(fragmentName)
-            descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
-            descriptor.depthAttachmentPixelFormat = depthPixelFormat
+            if let fragmentName = fragmentName {
+                descriptor.fragmentFunction = try function(fragmentName)
+            }
+            descriptor.colorAttachments[0].pixelFormat = colorFormat
+            descriptor.depthAttachmentPixelFormat = depthFormat
             do {
                 return try device.makeRenderPipelineState(descriptor: descriptor)
             } catch {
@@ -133,17 +157,86 @@ public final class MetalRenderer {
             }
         }
 
-        self.toonPipeline = try makePipeline(vertexName: "toon_vertex", fragmentName: "toon_fragment")
-        self.outlinePipeline = try makePipeline(vertexName: "outline_vertex", fragmentName: "outline_fragment")
+        // Depth-only pass: no color attachment and no fragment function.
+        self.shadowPipeline = try makePipeline(
+            vertexName: "shadow_vertex",
+            fragmentName: nil,
+            colorFormat: .invalid,
+            depthFormat: .depth32Float
+        )
+        self.clayPipeline = try makePipeline(
+            vertexName: "clay_vertex",
+            fragmentName: "clay_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .depth32Float
+        )
+        self.toonPipeline = try makePipeline(
+            vertexName: "toon_vertex",
+            fragmentName: "toon_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .depth32Float
+        )
+        self.outlinePipeline = try makePipeline(
+            vertexName: "outline_vertex",
+            fragmentName: "outline_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .depth32Float
+        )
+        self.postPipeline = try makePipeline(
+            vertexName: "post_vertex",
+            fragmentName: "post_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .invalid
+        )
 
-        let depthDescriptor = MTLDepthStencilDescriptor()
-        depthDescriptor.label = "Toon depth"
-        depthDescriptor.depthCompareFunction = .lessEqual
-        depthDescriptor.isDepthWriteEnabled = true
-        guard let depthState = device.makeDepthStencilState(descriptor: depthDescriptor) else {
-            throw MetalRendererError.pipelineCreationFailed("could not create depth state")
+        func makeDepthState(_ label: String) throws -> MTLDepthStencilState {
+            let descriptor = MTLDepthStencilDescriptor()
+            descriptor.label = label
+            descriptor.depthCompareFunction = .lessEqual
+            descriptor.isDepthWriteEnabled = true
+            guard let state = device.makeDepthStencilState(descriptor: descriptor) else {
+                throw MetalRendererError.pipelineCreationFailed("could not create depth state '\(label)'")
+            }
+            return state
         }
-        self.depthState = depthState
+        self.sceneDepthState = try makeDepthState("Scene depth")
+        self.shadowDepthState = try makeDepthState("Shadow depth")
+
+        let shadowSamplerDescriptor = MTLSamplerDescriptor()
+        shadowSamplerDescriptor.label = "Shadow sampler"
+        shadowSamplerDescriptor.minFilter = .linear
+        shadowSamplerDescriptor.magFilter = .linear
+        shadowSamplerDescriptor.sAddressMode = .clampToEdge
+        shadowSamplerDescriptor.tAddressMode = .clampToEdge
+        shadowSamplerDescriptor.compareFunction = .lessEqual
+        guard let shadowSampler = device.makeSamplerState(descriptor: shadowSamplerDescriptor) else {
+            throw MetalRendererError.pipelineCreationFailed("could not create the shadow sampler")
+        }
+        self.shadowSampler = shadowSampler
+
+        let linearSamplerDescriptor = MTLSamplerDescriptor()
+        linearSamplerDescriptor.label = "Linear sampler"
+        linearSamplerDescriptor.minFilter = .linear
+        linearSamplerDescriptor.magFilter = .linear
+        linearSamplerDescriptor.sAddressMode = .clampToEdge
+        linearSamplerDescriptor.tAddressMode = .clampToEdge
+        guard let linearSampler = device.makeSamplerState(descriptor: linearSamplerDescriptor) else {
+            throw MetalRendererError.pipelineCreationFailed("could not create the linear sampler")
+        }
+        self.linearSampler = linearSampler
+
+        let shadowDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float,
+            width: shadowMapSize,
+            height: shadowMapSize,
+            mipmapped: false
+        )
+        shadowDescriptor.usage = [.renderTarget, .shaderRead]
+        shadowDescriptor.storageMode = .private
+        guard let shadowMap = device.makeTexture(descriptor: shadowDescriptor) else {
+            throw MetalRendererError.textureCreationFailed("shadow map")
+        }
+        self.shadowMap = shadowMap
 
         var builtMeshes: [[GPUPrimitive]] = []
         for mesh in scene.meshes {
@@ -191,80 +284,308 @@ public final class MetalRenderer {
         self.gpuMeshes = builtMeshes
     }
 
-    /// Encodes all draw calls into an open render command encoder.
-    /// The caller sets the viewport, presents or stores the target, and ends
-    /// the encoder.
-    public func encode(into encoder: MTLRenderCommandEncoder, camera: OrbitCamera, aspect: Float) {
-        let eye = camera.position()
-        let light = style.lightDirection.normalized()
-        var frame = FrameUniforms(
-            viewProjection: camera.viewProjectionMatrix(aspect: aspect),
-            cameraPosition: SIMD4<Float>(eye.x, eye.y, eye.z, 1),
-            lightDirection: SIMD4<Float>(light.x, light.y, light.z, 0),
-            shade: SIMD4<Float>(style.outlineWidth, style.rimStrength, style.rimPower, 0)
+    // MARK: - Targets
+
+    private func ensureTargets(width: Int, height: Int) throws {
+        guard width > 0, height > 0 else { return }
+        if sceneColor != nil, sceneDepth != nil, targetWidth == width, targetHeight == height {
+            return
+        }
+        let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: colorPixelFormat,
+            width: width,
+            height: height,
+            mipmapped: false
         )
+        colorDescriptor.usage = [.renderTarget, .shaderRead]
+        colorDescriptor.storageMode = .private
+        guard let color = device.makeTexture(descriptor: colorDescriptor) else {
+            throw MetalRendererError.textureCreationFailed("scene color")
+        }
+        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: depthPixelFormat,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        depthDescriptor.usage = [.renderTarget]
+        depthDescriptor.storageMode = .private
+        guard let depth = device.makeTexture(descriptor: depthDescriptor) else {
+            throw MetalRendererError.textureCreationFailed("scene depth")
+        }
+        sceneColor = color
+        sceneDepth = depth
+        targetWidth = width
+        targetHeight = height
+    }
 
-        encoder.setDepthStencilState(depthState)
-        // glTF and Blender use counter-clockwise front faces in right-handed space.
-        encoder.setFrontFacing(.counterClockwise)
+    // MARK: - Frame uniforms
 
-        // Pass 1: outline hull (back faces only, pushed out along the normal).
-        encoder.setRenderPipelineState(outlinePipeline)
-        encoder.setCullMode(.front)
-        for instance in scene.instances {
-            guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
-            let normalMatrix = instance.worldMatrix.normalMatrix()
-            for gpuPrimitive in gpuMeshes[instance.meshIndex] {
-                var object = ObjectUniforms(
-                    model: instance.worldMatrix,
-                    normalMatrix: normalMatrix,
-                    baseColor: SIMD4<Float>(1, 1, 1, 0)
+    private func makeShadowMatrix() -> Mat4 {
+        let center = scene.bounds.center
+        let radius = max(scene.bounds.size.length * 0.5, 0.5)
+        let direction = settings.lightDirection.normalized()
+        let up = abs(direction.y) > 0.95 ? Vec3(0, 0, 1) : Vec3(0, 1, 0)
+        let eye = center + direction * (radius * 2.0 + 1.0)
+        let view = Mat4.lookAt(eye: eye, target: center, up: up)
+        let projection = Mat4.orthographic(
+            width: radius * 2.2,
+            height: radius * 2.2,
+            near: 0.1,
+            far: radius * 4.0 + 4.0
+        )
+        return projection * view
+    }
+
+    private func makeFrameUniforms(camera: OrbitCamera, width: Int, height: Int) -> FrameUniforms {
+        let eye = camera.position()
+        let light = settings.lightDirection.normalized()
+        let clay = settings.clay
+        let toon = settings.toon
+        let isClay = settings.mode == .clay
+        let w = Float(max(width, 1))
+        let h = Float(max(height, 1))
+        return FrameUniforms(
+            viewProjection: camera.viewProjectionMatrix(aspect: w / h),
+            lightViewProjection: makeShadowMatrix(),
+            cameraPosition: SIMD4<Float>(eye.x, eye.y, eye.z, 1),
+            lightDirection: SIMD4<Float>(light.x, light.y, light.z, isClay ? 0 : 1),
+            shade: SIMD4<Float>(toon.outlineWidth, toon.rimStrength, toon.rimPower, clay.shadowStrength),
+            clayA: SIMD4<Float>(clay.roughnessScale, clay.subsurfaceWeight, clay.bumpStrength, clay.fingerprintScale),
+            clayB: SIMD4<Float>(clay.keyIntensity, clay.ambientIntensity, clay.shadowSoftness, clay.exposure),
+            clayC: SIMD4<Float>(clay.warmTint, clay.vignette, clay.dofMaxRadius, camera.dofEnabled ? 1 : 0),
+            keyColor: SIMD4<Float>(clay.keyColor.x, clay.keyColor.y, clay.keyColor.z, 1),
+            skyColor: SIMD4<Float>(clay.skyColor.x, clay.skyColor.y, clay.skyColor.z, 1),
+            groundColor: SIMD4<Float>(clay.groundColor.x, clay.groundColor.y, clay.groundColor.z, 1),
+            subsurfaceColor: SIMD4<Float>(clay.subsurfaceColor.x, clay.subsurfaceColor.y, clay.subsurfaceColor.z, 1),
+            focus: SIMD4<Float>(camera.resolvedFocusDistance, camera.fstop, camera.znear, camera.zfar),
+            shadowParams: SIMD4<Float>(1.0 / Float(shadowMapSize), clay.toolMarkScale, clay.specular, 0),
+            viewport: SIMD4<Float>(w, h, 1.0 / w, 1.0 / h)
+        )
+    }
+
+    // MARK: - Rendering
+
+    /// Renders `scene` (which may be an animated copy) into `targetPass`.
+    ///
+    /// The caller creates the command buffer and the final target pass
+    /// descriptor (window drawable or export texture), then commits the
+    /// command buffer. This method creates the shadow, scene and post
+    /// encoders in order on that command buffer.
+    public func render(
+        commandBuffer: MTLCommandBuffer,
+        scene: Scene,
+        camera: OrbitCamera,
+        width: Int,
+        height: Int,
+        targetPass: MTLRenderPassDescriptor
+    ) throws {
+        try ensureTargets(width: width, height: height)
+        guard let sceneColor = sceneColor, let sceneDepth = sceneDepth else { return }
+
+        var frame = makeFrameUniforms(camera: camera, width: width, height: height)
+        let isClay = settings.mode == .clay
+        let fallbackMaterial = Material(name: "Default", baseColor: Vec4(1, 1, 1, 1))
+
+        // Pass 1: shadow map from the key light (clay style only).
+        if isClay {
+            let shadowPass = MTLRenderPassDescriptor()
+            shadowPass.depthAttachment.texture = shadowMap
+            shadowPass.depthAttachment.loadAction = .clear
+            shadowPass.depthAttachment.storeAction = .store
+            shadowPass.depthAttachment.clearDepth = 1.0
+            if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: shadowPass) {
+                encoder.label = "ToonRenderer shadow"
+                encoder.setViewport(
+                    MTLViewport(
+                        originX: 0,
+                        originY: 0,
+                        width: Double(shadowMapSize),
+                        height: Double(shadowMapSize),
+                        znear: 0,
+                        zfar: 1
+                    )
                 )
-                encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
-                encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
-                encoder.drawIndexedPrimitives(
-                    type: .triangle,
-                    indexCount: gpuPrimitive.indexCount,
-                    indexType: .uint32,
-                    indexBuffer: gpuPrimitive.indexBuffer,
-                    indexBufferOffset: 0
-                )
+                encoder.setDepthStencilState(shadowDepthState)
+                encoder.setFrontFacing(.counterClockwise)
+                encoder.setCullMode(.back)
+                encoder.setDepthBias(0.0015, slopeScale: 2.0, clamp: 0.01)
+                encoder.setRenderPipelineState(shadowPipeline)
+                for instance in scene.instances {
+                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
+                    let normalMatrix = instance.worldMatrix.normalMatrix()
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                        var object = ObjectUniforms(
+                            model: instance.worldMatrix,
+                            normalMatrix: normalMatrix,
+                            baseColor: SIMD4<Float>(1, 1, 1, 0),
+                            materialParams: SIMD4<Float>(0.62, 0, 0, 0),
+                            emissive: SIMD4<Float>(0, 0, 0, 0)
+                        )
+                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                        encoder.drawIndexedPrimitives(
+                            type: .triangle,
+                            indexCount: gpuPrimitive.indexCount,
+                            indexType: .uint32,
+                            indexBuffer: gpuPrimitive.indexBuffer,
+                            indexBufferOffset: 0
+                        )
+                    }
+                }
+                encoder.endEncoding()
             }
         }
 
-        // Pass 2: cel-shaded surfaces.
-        encoder.setRenderPipelineState(toonPipeline)
-        encoder.setCullMode(.back)
-        let fallbackMaterial = Material(name: "Default", baseColor: Vec4(1, 1, 1, 1))
-        for instance in scene.instances {
-            guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
-            let normalMatrix = instance.worldMatrix.normalMatrix()
-            for gpuPrimitive in gpuMeshes[instance.meshIndex] {
-                let material: Material
-                if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
-                    material = scene.materials[gpuPrimitive.materialIndex]
-                } else {
-                    material = fallbackMaterial
+        // Pass 2: the scene into the off-screen color + depth targets.
+        let scenePass = MTLRenderPassDescriptor()
+        scenePass.colorAttachments[0].texture = sceneColor
+        scenePass.colorAttachments[0].loadAction = .clear
+        scenePass.colorAttachments[0].storeAction = .store
+        scenePass.colorAttachments[0].clearColor = clearColor
+        scenePass.depthAttachment.texture = sceneDepth
+        scenePass.depthAttachment.loadAction = .clear
+        scenePass.depthAttachment.storeAction = .dontCare
+        scenePass.depthAttachment.clearDepth = 1.0
+        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) {
+            encoder.label = "ToonRenderer scene"
+            encoder.setViewport(
+                MTLViewport(
+                    originX: 0,
+                    originY: 0,
+                    width: Double(width),
+                    height: Double(height),
+                    znear: 0,
+                    zfar: 1
+                )
+            )
+            encoder.setDepthStencilState(sceneDepthState)
+            // glTF and Blender use counter-clockwise front faces in right-handed space.
+            encoder.setFrontFacing(.counterClockwise)
+
+            if isClay {
+                encoder.setRenderPipelineState(clayPipeline)
+                encoder.setCullMode(.back)
+                encoder.setFragmentTexture(shadowMap, index: 0)
+                encoder.setFragmentSamplerState(shadowSampler, index: 0)
+                for instance in scene.instances {
+                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
+                    let normalMatrix = instance.worldMatrix.normalMatrix()
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                        let material: Material
+                        if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
+                            material = scene.materials[gpuPrimitive.materialIndex]
+                        } else {
+                            material = fallbackMaterial
+                        }
+                        let base = material.baseColor
+                        let emissive = material.emissive
+                        var object = ObjectUniforms(
+                            model: instance.worldMatrix,
+                            normalMatrix: normalMatrix,
+                            baseColor: SIMD4<Float>(base.x, base.y, base.z, base.w),
+                            materialParams: SIMD4<Float>(material.roughness, 0, 0, 0),
+                            emissive: SIMD4<Float>(emissive.x, emissive.y, emissive.z, 0)
+                        )
+                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                        encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.drawIndexedPrimitives(
+                            type: .triangle,
+                            indexCount: gpuPrimitive.indexCount,
+                            indexType: .uint32,
+                            indexBuffer: gpuPrimitive.indexBuffer,
+                            indexBufferOffset: 0
+                        )
+                    }
                 }
-                let base = material.baseColor
-                var object = ObjectUniforms(
-                    model: instance.worldMatrix,
-                    normalMatrix: normalMatrix,
-                    baseColor: SIMD4<Float>(base.x, base.y, base.z, base.w)
-                )
-                encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
-                encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
-                encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                encoder.drawIndexedPrimitives(
-                    type: .triangle,
-                    indexCount: gpuPrimitive.indexCount,
-                    indexType: .uint32,
-                    indexBuffer: gpuPrimitive.indexBuffer,
-                    indexBufferOffset: 0
-                )
+            } else {
+                // Toon pass 1: outline hull (back faces only, pushed out along the normal).
+                encoder.setRenderPipelineState(outlinePipeline)
+                encoder.setCullMode(.front)
+                for instance in scene.instances {
+                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
+                    let normalMatrix = instance.worldMatrix.normalMatrix()
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                        var object = ObjectUniforms(
+                            model: instance.worldMatrix,
+                            normalMatrix: normalMatrix,
+                            baseColor: SIMD4<Float>(1, 1, 1, 0),
+                            materialParams: SIMD4<Float>(0, 0, 0, 0),
+                            emissive: SIMD4<Float>(0, 0, 0, 0)
+                        )
+                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                        encoder.drawIndexedPrimitives(
+                            type: .triangle,
+                            indexCount: gpuPrimitive.indexCount,
+                            indexType: .uint32,
+                            indexBuffer: gpuPrimitive.indexBuffer,
+                            indexBufferOffset: 0
+                        )
+                    }
+                }
+
+                // Toon pass 2: cel-shaded surfaces.
+                encoder.setRenderPipelineState(toonPipeline)
+                encoder.setCullMode(.back)
+                for instance in scene.instances {
+                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
+                    let normalMatrix = instance.worldMatrix.normalMatrix()
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                        let material: Material
+                        if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
+                            material = scene.materials[gpuPrimitive.materialIndex]
+                        } else {
+                            material = fallbackMaterial
+                        }
+                        let base = material.baseColor
+                        var object = ObjectUniforms(
+                            model: instance.worldMatrix,
+                            normalMatrix: normalMatrix,
+                            baseColor: SIMD4<Float>(base.x, base.y, base.z, base.w),
+                            materialParams: SIMD4<Float>(0, 0, 0, 0),
+                            emissive: SIMD4<Float>(0, 0, 0, 0)
+                        )
+                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                        encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                        encoder.drawIndexedPrimitives(
+                            type: .triangle,
+                            indexCount: gpuPrimitive.indexCount,
+                            indexType: .uint32,
+                            indexBuffer: gpuPrimitive.indexBuffer,
+                            indexBufferOffset: 0
+                        )
+                    }
+                }
             }
+            encoder.endEncoding()
+        }
+
+        // Pass 3: post (depth of field for clay, pass-through for toon) into the target.
+        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: targetPass) {
+            encoder.label = "ToonRenderer post"
+            encoder.setViewport(
+                MTLViewport(
+                    originX: 0,
+                    originY: 0,
+                    width: Double(width),
+                    height: Double(height),
+                    znear: 0,
+                    zfar: 1
+                )
+            )
+            encoder.setRenderPipelineState(postPipeline)
+            encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            encoder.setFragmentTexture(sceneColor, index: 0)
+            encoder.setFragmentSamplerState(linearSampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
         }
     }
 }
