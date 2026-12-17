@@ -72,10 +72,19 @@ case .renderFrame:
     }
 
 case .window:
-    let application = NSApplication.shared
-    let delegate = AppDelegate(options: options)
-    application.delegate = delegate
-    _ = application.setActivationPolicy(.regular)
-    application.run()
+    // NSApplication and AppDelegate are main-actor types. Top-level code in
+    // main.swift is not main-actor isolated, so enter the main actor here.
+    // The process starts on the main thread, so this is safe and synchronous.
+    MainActor.assumeIsolated {
+        let application = NSApplication.shared
+        let delegate = AppDelegate(options: options)
+        application.delegate = delegate
+        _ = application.setActivationPolicy(.regular)
+        // NSApplication.delegate is weak; keep the delegate alive while the
+        // app runs.
+        withExtendedLifetime(delegate) {
+            application.run()
+        }
+    }
 }
 #endif
