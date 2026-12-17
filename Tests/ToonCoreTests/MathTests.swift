@@ -167,6 +167,34 @@ final class MathTests: XCTestCase {
         XCTAssertLessThan(behind.w, 0)
     }
 
+    func testOrthographicMapsBoxToClipSpace() {
+        let view = Mat4.lookAt(eye: Vec3(0, 0, 5), target: .zero, up: Vec3(0, 1, 0))
+        let projection = Mat4.orthographic(width: 4, height: 2, near: 1, far: 10)
+        let viewProjection = projection * view
+
+        // Center of the box: view depth 5, so NDC z = (5 - 1) / (10 - 1).
+        let center = ndc(viewProjection, .zero)
+        XCTAssertEqual(center.x, 0, accuracy: 1e-5)
+        XCTAssertEqual(center.y, 0, accuracy: 1e-5)
+        XCTAssertEqual(center.z, 4.0 / 9.0, accuracy: 1e-5)
+
+        // Half width / half height land on the NDC edges.
+        let right = ndc(viewProjection, Vec3(2, 0, 0))
+        XCTAssertEqual(right.x, 1, accuracy: 1e-5)
+        let top = ndc(viewProjection, Vec3(0, 1, 0))
+        XCTAssertEqual(top.y, 1, accuracy: 1e-5)
+
+        // Near and far planes map to 0 and 1.
+        let nearPoint = ndc(viewProjection, Vec3(0, 0, 4))
+        XCTAssertEqual(nearPoint.z, 0, accuracy: 1e-5)
+        let farPoint = ndc(viewProjection, Vec3(0, 0, -5))
+        XCTAssertEqual(farPoint.z, 1, accuracy: 1e-5)
+
+        // Orthographic projection keeps w = 1 (no perspective divide).
+        let clipPoint = clip(viewProjection, Vec3(1, 0.5, 0))
+        XCTAssertEqual(clipPoint.w, 1, accuracy: 1e-5)
+    }
+
     func testPerspectiveAspectSqueezesX() {
         let view = Mat4.lookAt(eye: Vec3(0, 0, 5), target: .zero, up: Vec3(0, 1, 0))
         let projection = Mat4.perspective(fovY: Float.pi / 2, aspect: 2, near: 1, far: 10)

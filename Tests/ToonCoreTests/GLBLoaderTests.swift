@@ -49,7 +49,9 @@ final class GLBLoaderTests: XCTestCase {
         includeNormals: Bool = true,
         includeMaterial: Bool = true,
         includeCamera: Bool = true,
-        cameraNodeUsesMatrix: Bool = false
+        cameraNodeUsesMatrix: Bool = false,
+        roughness: Float? = nil,
+        emissive: [Float]? = nil
     ) -> Data {
         // Triangle in the XY plane, facing +Z (counter-clockwise from +Z).
         let positions: [Float] = [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0]
@@ -123,10 +125,15 @@ final class GLBLoaderTests: XCTestCase {
             "buffers": [["byteLength": bin.count]],
         ]
         if includeMaterial {
-            document["materials"] = [[
-                "name": "Coral",
-                "pbrMetallicRoughness": ["baseColorFactor": [0.8, 0.2, 0.1, 1.0]],
-            ]]
+            var pbr: [String: Any] = ["baseColorFactor": [0.8, 0.2, 0.1, 1.0]]
+            if let roughness {
+                pbr["roughnessFactor"] = roughness
+            }
+            var material: [String: Any] = ["name": "Coral", "pbrMetallicRoughness": pbr]
+            if let emissive {
+                material["emissiveFactor"] = emissive
+            }
+            document["materials"] = [material]
         }
         if includeCamera {
             document["cameras"] = [[
@@ -236,6 +243,21 @@ final class GLBLoaderTests: XCTestCase {
         let primitive = scene.meshes[0].primitives[0]
         XCTAssertEqual(primitive.materialIndex, 0)
         XCTAssertEqual(scene.drawItems()[0].material.baseColor.x, 1.0, accuracy: 1e-6)
+    }
+
+    func testParsesRoughnessAndEmissive() throws {
+        let scene = try GLBLoader.parse(makeTestGLB(roughness: 0.62, emissive: [1.0, 0.5, 0.25]))
+        XCTAssertEqual(scene.materials[0].roughness, 0.62, accuracy: 1e-6)
+        XCTAssertEqual(scene.materials[0].emissive.x, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(scene.materials[0].emissive.y, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(scene.materials[0].emissive.z, 0.25, accuracy: 1e-6)
+
+        // Defaults when the glTF material leaves them out.
+        let plain = try GLBLoader.parse(makeTestGLB())
+        XCTAssertEqual(plain.materials[0].roughness, 0.62, accuracy: 1e-6)
+        XCTAssertEqual(plain.materials[0].emissive.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(plain.materials[0].emissive.y, 0, accuracy: 1e-6)
+        XCTAssertEqual(plain.materials[0].emissive.z, 0, accuracy: 1e-6)
     }
 
     func testMissingCameraLeavesCameraNil() throws {
@@ -364,6 +386,99 @@ final class GLBLoaderTests: XCTestCase {
         // The whole character stands in front of the camera.
         let inView = camera.viewMatrix.transformPoint(scene.bounds.center)
         XCTAssertLessThan(inView.z, 0)
+    }
+
+    func testSakertonSampleGLBLoads() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = packageRoot.appendingPathComponent("samples/sakerton_state_a_set01.glb")
+        let scene = try GLBLoader.load(contentsOf: url)
+
+        XCTAssertEqual(scene.name, "SakertonSet01")
+        XCTAssertNotNil(scene.camera)
+
+        let instanceNames = Set(scene.instances.map { $0.name })
+        for expected in [
+            "Sakerton", "Head", "Eye.L", "Eye.R", "Ear.L", "Ear.R", "Tail", "Scarf", "Collar", "Tag",
+            "Floor", "Wall_Back", "Workbench_Top", "Stool", "Violin_1", "Violin_2",
+            "Stove", "Rug", "Lamp_Glow", "Skylight",
+        ] {
+            XCTAssertTrue(instanceNames.contains(expected), "sample should contain node '\(expected)'")
+        }
+
+        // Heterochromia: the two eyes use different materials (ice-blue vs amber).
+        let eyeL = try XCTUnwrap(scene.instances.first { $0.name == "Eye.L" })
+        let eyeR = try XCTUnwrap(scene.instances.first { $0.name == "Eye.R" })
+        let materialL = scene.materials[scene.meshes[eyeL.meshIndex].primitives[0].materialIndex]
+        let materialR = scene.materials[scene.meshes[eyeR.meshIndex].primitives[0].materialIndex]
+        XCTAssertEqual(materialL.name, "MAT_Clay_Eye_Ice")
+        XCTAssertEqual(materialR.name, "MAT_Clay_Eye_Amber")
+        XCTAssertGreaterThan(materialL.baseColor.z, materialL.baseColor.x)
+        XCTAssertGreaterThan(materialR.baseColor.x, materialR.baseColor.z)
+
+        // MAT_Sakerton_Clay is present with the film's roughness.
+        let clay = try XCTUnwrap(scene.materials.first { $0.name == "MAT_Sakerton_Clay" })
+        XCTAssertEqual(clay.roughness, 0.62, accuracy: 1e-4)
+
+        // The lamp and skylight glow.
+        let lamp = try XCTUnwrap(scene.materials.first { $0.name == "MAT_Lamp_Glow" })
+        XCTAssertGreaterThan(lamp.emissive.x, 0.5)
+        let skylight = try XCTUnwrap(scene.materials.first { $0.name == "MAT_Skylight_Dusk" })
+        XCTAssertGreaterThan(skylight.emissive.z, 0.1)
+
+        // Metric scale: the dog is about 0.8 m tall and the set is room sized.
+        let dog = try XCTUnwrap(scene.instances.first { $0.name == "Sakerton" })
+        let dogHead = try XCTUnwrap(scene.instances.first { $0.name == "Head" })
+        // Shoulder height about 0.56 m: the body centre sits near 0.42 m.
+        XCTAssertEqual(dog.worldMatrix.translation.y, 0.42, accuracy: 1e-5)
+        XCTAssertGreaterThan(dogHead.worldMatrix.translation.y, 0.5)
+        XCTAssertLessThan(dogHead.worldMatrix.translation.y, 0.9)
+        XCTAssertGreaterThan(scene.bounds.size.x, 5.0)
+        XCTAssertGreaterThan(scene.bounds.size.y, 3.0)
+        XCTAssertGreaterThan(scene.bounds.size.z, 4.0)
+
+        for item in scene.drawItems() {
+            XCTAssertFalse(item.primitive.positions.isEmpty)
+            XCTAssertEqual(item.primitive.positions.count, item.primitive.normals.count)
+            XCTAssertEqual(item.primitive.indices.count % 3, 0)
+            for index in item.primitive.indices {
+                XCTAssertLessThan(Int(index), item.primitive.positions.count)
+            }
+            for normal in item.primitive.normals {
+                XCTAssertEqual(normal.length, 1, accuracy: 1e-3, "normal in \(item.instanceName) is not unit length")
+            }
+        }
+
+        // The hero camera looks at the dog.
+        let camera = try XCTUnwrap(scene.camera)
+        XCTAssertEqual(camera.name, "CAM_Sakerton_Hero")
+        XCTAssertEqual(camera.yfov, 26.0 * Float.pi / 180.0, accuracy: 1e-4)
+        let toDog = dogHead.worldMatrix.translation - camera.position
+        XCTAssertGreaterThan(camera.forward.dot(toDog.normalized()), 0.8)
+    }
+
+    func testSakertonSampleLoadsThroughRenderCameraSetup() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scene = try GLBLoader.load(contentsOf: packageRoot.appendingPathComponent("samples/sakerton_state_a_set01.glb"))
+        let sceneCamera = try XCTUnwrap(scene.camera)
+        let orbit = OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
+        assertVec(orbit.position(), sceneCamera.position, accuracy: 1e-3)
+        let viewProjection = orbit.viewProjectionMatrix(aspect: 16.0 / 9.0)
+        let head = try XCTUnwrap(scene.instances.first { $0.name == "Head" })
+        let clip = viewProjection.c0 * head.worldMatrix.translation.x
+            + viewProjection.c1 * head.worldMatrix.translation.y
+            + viewProjection.c2 * head.worldMatrix.translation.z
+            + viewProjection.c3
+        XCTAssertGreaterThan(clip.w, 0, "dog head must be in front of the camera")
+        XCTAssertLessThan(abs(clip.x / clip.w), 1, "dog head must be on screen horizontally")
+        XCTAssertLessThan(abs(clip.y / clip.w), 1, "dog head must be on screen vertically")
+        XCTAssertGreaterThan(clip.z / clip.w, 0)
+        XCTAssertLessThan(clip.z / clip.w, 1)
     }
 
     func testSampleLoadsThroughRenderCameraSetup() throws {

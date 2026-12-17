@@ -6,14 +6,56 @@ final class CLIOptionsTests: XCTestCase {
         let options = try CLIOptions.parse([])
         XCTAssertEqual(options, CLIOptions())
         XCTAssertEqual(options.mode, .window)
-        XCTAssertEqual(options.glbPath, "samples/toon_sample.glb")
+        XCTAssertEqual(options.glbPath, "samples/sakerton_state_a_set01.glb")
         XCTAssertEqual(options.frame, 0)
         XCTAssertEqual(options.fps, 24)
         XCTAssertEqual(options.startFrame, 0)
         XCTAssertEqual(options.endFrame, 23)
         XCTAssertEqual(options.width, 1920)
         XCTAssertEqual(options.height, 1080)
+        XCTAssertEqual(options.style, .clay)
+        XCTAssertEqual(options.stepSize, 2)
+        XCTAssertEqual(options.stepOffset, 0)
+        XCTAssertEqual(options.fstop, 2.8)
+        XCTAssertNil(options.focusDistance)
+        XCTAssertTrue(options.dofEnabled)
+        XCTAssertTrue(options.animationEnabled)
         XCTAssertFalse(options.showHelp)
+    }
+
+    func testStyleAndStopMotionOptions() throws {
+        let toon = try CLIOptions.parse(["--style", "toon", "--step", "1", "--step-offset", "1"])
+        XCTAssertEqual(toon.style, .toon)
+        XCTAssertEqual(toon.stepSize, 1)
+        XCTAssertEqual(toon.stepOffset, 1)
+
+        let clay = try CLIOptions.parse(["--style", "clay", "--step", "2"])
+        XCTAssertEqual(clay.style, .clay)
+        XCTAssertEqual(clay.stepSize, 2)
+
+        let lens = try CLIOptions.parse(["--fstop", "4", "--focus", "1.25", "--no-dof", "--no-animation"])
+        XCTAssertEqual(lens.fstop, 4)
+        XCTAssertEqual(lens.focusDistance, 1.25)
+        XCTAssertFalse(lens.dofEnabled)
+        XCTAssertFalse(lens.animationEnabled)
+    }
+
+    func testInvalidStyleAndStepValues() {
+        XCTAssertThrowsError(try CLIOptions.parse(["--style", "pixel"])) { error in
+            XCTAssertEqual(error as? CLIOptionError, .invalidValue(option: "--style", value: "pixel"))
+        }
+        XCTAssertThrowsError(try CLIOptions.parse(["--step", "0"])) { error in
+            XCTAssertEqual(error as? CLIOptionError, .invalidValue(option: "--step", value: "0"))
+        }
+        XCTAssertThrowsError(try CLIOptions.parse(["--step", "9"])) { error in
+            XCTAssertEqual(error as? CLIOptionError, .invalidValue(option: "--step", value: "9"))
+        }
+        XCTAssertThrowsError(try CLIOptions.parse(["--fstop", "0.1"])) { error in
+            XCTAssertEqual(error as? CLIOptionError, .invalidValue(option: "--fstop", value: "0.1"))
+        }
+        XCTAssertThrowsError(try CLIOptions.parse(["--focus", "0"])) { error in
+            XCTAssertEqual(error as? CLIOptionError, .invalidValue(option: "--focus", value: "0"))
+        }
     }
 
     func testRenderFrameOptions() throws {
@@ -100,7 +142,7 @@ final class CLIOptionsTests: XCTestCase {
     }
 
     func testUsageMentionsKeyOptions() {
-        for word in ["--glb", "--out", "--frame", "--width", "--height", "--fps", "ToonRenderer"] {
+        for word in ["--glb", "--out", "--frame", "--width", "--height", "--fps", "--style", "--step", "--fstop", "--focus", "ToonRenderer"] {
             XCTAssertTrue(CLIOptions.usage.contains(word), "usage should mention \(word)")
         }
     }

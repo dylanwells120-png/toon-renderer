@@ -105,6 +105,31 @@ final class OrbitCameraTests: XCTestCase {
         XCTAssertGreaterThan(orbit.distance, 0)
     }
 
+    func testDepthOfFieldDefaultsAndFocus() {
+        let camera = OrbitCamera(target: Vec3(0, 1, 0), azimuth: 0, elevation: 0, distance: 5)
+        XCTAssertEqual(camera.fstop, 2.8, accuracy: 1e-6)
+        XCTAssertTrue(camera.dofEnabled)
+        XCTAssertNil(camera.focusDistance)
+        // Without an explicit focus distance, focus on the orbit target.
+        XCTAssertEqual(camera.resolvedFocusDistance, 5, accuracy: 1e-6)
+
+        var focused = camera
+        focused.focusDistance = 1.4
+        XCTAssertEqual(focused.resolvedFocusDistance, 1.4, accuracy: 1e-6)
+
+        // Invalid values fall back to the orbit target.
+        focused.focusDistance = 0
+        XCTAssertEqual(focused.resolvedFocusDistance, 5, accuracy: 1e-6)
+        focused.focusDistance = .nan
+        XCTAssertEqual(focused.resolvedFocusDistance, 5, accuracy: 1e-6)
+
+        // f-stop is clamped to a sane lens range.
+        let wide = OrbitCamera(target: .zero, azimuth: 0, elevation: 0, distance: 5, fstop: 0.01)
+        XCTAssertEqual(wide.fstop, 0.5, accuracy: 1e-6)
+        let narrow = OrbitCamera(target: .zero, azimuth: 0, elevation: 0, distance: 5, fstop: 1000)
+        XCTAssertEqual(narrow.fstop, 64, accuracy: 1e-6)
+    }
+
     func testViewProjectionIsFinite() {
         let camera = OrbitCamera(target: Vec3(0, 1, 0), azimuth: 0.5, elevation: 0.2, distance: 6)
         let matrix = camera.viewProjectionMatrix(aspect: 16.0 / 9.0)

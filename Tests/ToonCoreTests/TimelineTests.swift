@@ -112,6 +112,58 @@ final class TimelineTests: XCTestCase {
         XCTAssertFalse(timeline.isPlaying)
     }
 
+    func testDefaultsToOnTwos() {
+        let timeline = Timeline()
+        XCTAssertEqual(timeline.stepSize, 2)
+        XCTAssertEqual(timeline.stepOffset, 0)
+        XCTAssertEqual(timeline.effectiveFPS, 12, accuracy: 1e-12)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 0), 0)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 1), 0)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 2), 2)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 3), 2)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 23), 22)
+        XCTAssertEqual(timeline.steppedTime(forFrame: 3), 2.0 / 24.0, accuracy: 1e-12)
+    }
+
+    func testStepOneIsOnOnesForHeroCloseUps() {
+        let timeline = Timeline(stepSize: 1)
+        XCTAssertEqual(timeline.effectiveFPS, 24, accuracy: 1e-12)
+        for frame in 0...23 {
+            XCTAssertEqual(timeline.steppedFrame(forFrame: frame), frame)
+        }
+    }
+
+    func testStepOffsetShiftsTheHoldPattern() {
+        let timeline = Timeline(stepSize: 2, stepOffset: 1)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 0), 0)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 1), 1)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 2), 1)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 3), 3)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 4), 3)
+    }
+
+    func testSteppedFrameStaysInRange() {
+        let timeline = Timeline(fps: 24, startFrame: 10, endFrame: 20, stepSize: 2)
+        for frame in 10...20 {
+            let stepped = timeline.steppedFrame(forFrame: frame)
+            XCTAssertGreaterThanOrEqual(stepped, 10)
+            XCTAssertLessThanOrEqual(stepped, 20)
+            XCTAssertEqual(stepped % 2, 0)
+        }
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 10), 10)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 11), 10)
+        XCTAssertEqual(timeline.steppedFrame(forFrame: 20), 20)
+    }
+
+    func testSteppedCurrentFrameFollowsSeek() {
+        var timeline = Timeline()
+        timeline.seek(to: 7)
+        XCTAssertEqual(timeline.steppedCurrentFrame, 6)
+        XCTAssertEqual(timeline.steppedCurrentTime, 6.0 / 24.0, accuracy: 1e-12)
+        timeline.step(by: 1)
+        XCTAssertEqual(timeline.steppedCurrentFrame, 8)
+    }
+
     func testSceneTimeIsFrameOverFPS() {
         let timeline = Timeline(fps: 30, startFrame: 0, endFrame: 29, currentFrame: 0)
         XCTAssertEqual(timeline.duration, 1.0, accuracy: 1e-12)

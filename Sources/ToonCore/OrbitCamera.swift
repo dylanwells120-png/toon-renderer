@@ -12,6 +12,12 @@ public struct OrbitCamera: Equatable, Sendable {
     public var fovY: Float
     public var znear: Float
     public var zfar: Float
+    /// Lens f-stop for depth of field. Smaller is blurrier (2.8 in the film).
+    public var fstop: Float
+    /// Focus distance in meters. nil focuses on the orbit target.
+    public var focusDistance: Float?
+    /// Turns depth of field on or off.
+    public var dofEnabled: Bool
 
     public static let minDistance: Float = 0.05
     public static let maxDistance: Float = 2000
@@ -24,7 +30,10 @@ public struct OrbitCamera: Equatable, Sendable {
         distance: Float,
         fovY: Float = 40 * .pi / 180,
         znear: Float = 0.05,
-        zfar: Float = 500
+        zfar: Float = 500,
+        fstop: Float = 2.8,
+        focusDistance: Float? = nil,
+        dofEnabled: Bool = true
     ) {
         self.target = target
         self.azimuth = azimuth
@@ -33,6 +42,18 @@ public struct OrbitCamera: Equatable, Sendable {
         self.fovY = fovY
         self.znear = znear
         self.zfar = zfar
+        self.fstop = min(max(fstop, 0.5), 64)
+        self.focusDistance = focusDistance
+        self.dofEnabled = dofEnabled
+    }
+
+    /// Focus distance actually used: the explicit one, or the distance to
+    /// the orbit target.
+    public var resolvedFocusDistance: Float {
+        if let focus = focusDistance, focus > 0, focus.isFinite {
+            return focus
+        }
+        return distance
     }
 
     public func position() -> Vec3 {

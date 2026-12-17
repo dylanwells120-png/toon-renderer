@@ -177,7 +177,19 @@ public enum GLBLoader {
                     color = Vec4(factor[0], factor[1], factor[2], 1)
                 }
             }
-            materials.append(Material(name: name, baseColor: color))
+            let roughness = material.pbrMetallicRoughness?.roughnessFactor ?? 0.62
+            var emissive = Vec3.zero
+            if let factor = material.emissiveFactor, factor.count == 3 {
+                emissive = Vec3(factor[0], factor[1], factor[2])
+            }
+            materials.append(
+                Material(
+                    name: name,
+                    baseColor: color,
+                    roughness: min(max(roughness, 0.02), 1.0),
+                    emissive: emissive
+                )
+            )
         }
         // Primitives without a valid material point at this index; the real
         // fallback material is added after the meshes only if it is needed.
@@ -543,9 +555,12 @@ private struct GLTFBuffer: Decodable {
 private struct GLTFMaterial: Decodable {
     var name: String?
     var pbrMetallicRoughness: PBRMetallicRoughness?
+    var emissiveFactor: [Float]?
 
     struct PBRMetallicRoughness: Decodable {
         var baseColorFactor: [Float]?
+        var roughnessFactor: Float?
+        var metallicFactor: Float?
     }
 }
 

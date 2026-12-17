@@ -33,7 +33,7 @@ public enum CLIOptionError: Error, Equatable, CustomStringConvertible, Localized
 /// Window mode is the default. Passing `--out <path>` switches to single-frame
 /// export mode: the app renders one frame to a PNG and exits.
 public struct CLIOptions: Equatable, Sendable {
-    public var glbPath: String = "samples/toon_sample.glb"
+    public var glbPath: String = "samples/sakerton_state_a_set01.glb"
     public var mode: CLIMode = .window
     public var frame: Int = 0
     public var outputPath: String = "out/frame_0000.png"
@@ -42,6 +42,19 @@ public struct CLIOptions: Equatable, Sendable {
     public var fps: Double = 24
     public var startFrame: Int = 0
     public var endFrame: Int = 23
+    /// Look: `clay` (Sakerton claymation) or `toon` (original cel look).
+    public var style: RenderStyle = .clay
+    /// Stop-motion hold in frames: 2 = on twos (12 fps), 1 = on ones.
+    public var stepSize: Int = 2
+    /// Shifts the hold pattern by this many frames.
+    public var stepOffset: Int = 0
+    /// Lens f-stop for depth of field (clay style).
+    public var fstop: Float = 2.8
+    /// Focus distance in meters. nil focuses on the camera target.
+    public var focusDistance: Float? = nil
+    public var dofEnabled: Bool = true
+    /// Turns the built-in stop-motion idle motion on or off.
+    public var animationEnabled: Bool = true
     public var showHelp: Bool = false
 
     public init() {}
@@ -53,7 +66,7 @@ public struct CLIOptions: Equatable, Sendable {
 
     Options:
       --glb <path>          .glb file exported from Blender
-                            (default: samples/toon_sample.glb)
+                            (default: samples/sakerton_state_a_set01.glb)
       --out <path>          render one frame to this PNG file, then exit
       --frame <n>           frame number to show or render (default: 0)
       --width <px>          export width in pixels (default: 1920)
@@ -61,6 +74,15 @@ public struct CLIOptions: Equatable, Sendable {
       --fps <n>             timeline frame rate (default: 24)
       --start-frame <n>     first frame of the timeline (default: 0)
       --end-frame <n>       last frame of the timeline (default: 23)
+      --style <clay|toon>   clay = Sakerton claymation look (default)
+                            toon = cel shading + ink outlines
+      --step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
+                            1 = on ones for hero close-ups (default: 2)
+      --step-offset <n>     shift the hold pattern by n frames (default: 0)
+      --fstop <n>           lens f-stop for depth of field (default: 2.8)
+      --focus <meters>      focus distance (default: the camera target)
+      --no-dof              turn depth of field off
+      --no-animation        turn the built-in stop-motion idle motion off
       -h, --help            show this help
 
     Window controls:
@@ -127,6 +149,40 @@ public struct CLIOptions: Equatable, Sendable {
                     throw CLIOptionError.invalidValue(option: argument, value: value)
                 }
                 options.endFrame = number
+            case "--style":
+                let value = try nextValue(for: argument)
+                guard let style = RenderStyle(rawValue: value) else {
+                    throw CLIOptionError.invalidValue(option: argument, value: value)
+                }
+                options.style = style
+            case "--step":
+                let value = try nextValue(for: argument)
+                guard let number = Int(value), number >= 1, number <= 8 else {
+                    throw CLIOptionError.invalidValue(option: argument, value: value)
+                }
+                options.stepSize = number
+            case "--step-offset":
+                let value = try nextValue(for: argument)
+                guard let number = Int(value), number >= 0, number <= 8 else {
+                    throw CLIOptionError.invalidValue(option: argument, value: value)
+                }
+                options.stepOffset = number
+            case "--fstop":
+                let value = try nextValue(for: argument)
+                guard let number = Float(value), number.isFinite, number >= 0.5, number <= 64 else {
+                    throw CLIOptionError.invalidValue(option: argument, value: value)
+                }
+                options.fstop = number
+            case "--focus":
+                let value = try nextValue(for: argument)
+                guard let number = Float(value), number.isFinite, number > 0, number <= 10000 else {
+                    throw CLIOptionError.invalidValue(option: argument, value: value)
+                }
+                options.focusDistance = number
+            case "--no-dof":
+                options.dofEnabled = false
+            case "--no-animation":
+                options.animationEnabled = false
             case "-h", "--help":
                 options.showHelp = true
             default:

@@ -378,6 +378,20 @@ public struct Mat4: Equatable, Sendable {
         )
     }
 
+    /// Right-handed orthographic projection for Metal: looks down -Z, clip
+    /// depth 0...1. Used for the directional-light shadow map.
+    public static func orthographic(width: Float, height: Float, near: Float, far: Float) -> Mat4 {
+        let w = max(width, 1e-4)
+        let h = max(height, 1e-4)
+        let range = max(far - near, 1e-4)
+        return Mat4(
+            c0: SIMD4(2 / w, 0, 0, 0),
+            c1: SIMD4(0, 2 / h, 0, 0),
+            c2: SIMD4(0, 0, -1 / range, 0),
+            c3: SIMD4(0, 0, -near / range, 1)
+        )
+    }
+
     /// Right-handed perspective for Metal: looks down -Z, clip depth 0...1.
     public static func perspective(fovY: Float, aspect: Float, near: Float, far: Float) -> Mat4 {
         let f = 1 / tan(fovY / 2)

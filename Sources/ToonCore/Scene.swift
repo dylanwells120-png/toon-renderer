@@ -37,10 +37,16 @@ public struct AABB: Equatable, Sendable {
 public struct Material: Equatable, Sendable {
     public var name: String
     public var baseColor: Vec4
+    /// glTF `roughnessFactor`. The clay default is 0.62 (MAT_Sakerton_Clay).
+    public var roughness: Float
+    /// glTF `emissiveFactor` (linear RGB). Used for lamp glow and eyes.
+    public var emissive: Vec3
 
-    public init(name: String, baseColor: Vec4) {
+    public init(name: String, baseColor: Vec4, roughness: Float = 0.62, emissive: Vec3 = .zero) {
         self.name = name
         self.baseColor = baseColor
+        self.roughness = roughness
+        self.emissive = emissive
     }
 }
 
