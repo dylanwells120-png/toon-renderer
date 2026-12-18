@@ -630,3 +630,20 @@ keys in UserDefaults. Tutorial Lesson 23 + registry entries
 whole-frame (no character segmentation), masked segment rendering
 skips per-color grade inside segments (final look wash still
 applies), contact-sheet labels are bitmap digits.
+
+## Sheet 19 The Overheard Command (0.27.0, 2026-12-18)
+
+Sheet 19 The Overheard Command complete: 8 cels (4 keys + 4
+inbetweens, holds 16/8/16/8/16/12/16/24 = 116f) shipped as
+`samples/glass-lung-sheet19-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet19/`, Glass Lung look, Paint / fixes
+layer, slow push-in across the final desperate-resolve hold. Kai
+freezes behind the louvers listening; a technician calls to check
+feed fourteen; a CRT flashes SUBJECT 404B: STATUS UNVERIFIED; Mara
+enters and orders security to check access hatch 404-SUB ("we have
+a sync break"); a sweat drop falls; the tracking screen pinpoints
+GRID 26-E; Kai pulls back from terror to desperate resolve.
+Template manifest marks The Overheard Command "Cel artwork
+complete" with Open Scene; Assemble Episode renders 18 scenes in
+story order with Sheet 19 after Sheet 18. Guide/README updated.
+Version 0.26.0 -> 0.27.0 build 36.

@@ -143,7 +143,7 @@ public enum GlassLungCelScenes {
     /// Every scene that exists as cel artwork, in story order: the 7
     /// finished clips converted back into editable cel scenes (frames
     /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
-    /// so timing matches the clip), then catwalk + Sheets 10-18
+    /// so timing matches the clip), then catwalk + Sheets 10-19
     /// generated cel by cel. Holds come from their timing charts
     /// (Sheets 11/12 inbetweens landed with Sheet 17).
     public static let all: [GlassLungCelScene] =
@@ -354,6 +354,24 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_008_ping_eyes_snap_wide.jpg", holdFrames: 24, isKey: true),
             ],
             // Slow push-in across the final ping reaction hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
+        ),
+        GlassLungCelScene(
+            id: "overheard-command",
+            title: "Glass Lung EP01 - Sheet 19 The Overheard Command (cels)",
+            sampleFile: "glass-lung-sheet19-cels.toon2d",
+            folder: "glass-lung-cels/sheet19",
+            cels: [
+                .init(file: "cel_001_frozen_listening.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_check_feed_fourteen.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_status_unverified.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_mara_enters.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_005_mara_orders_security.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_006_sweat_drop.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_007_grid_26e.jpg", holdFrames: 16, isKey: false),
+                .init(file: "cel_008_desperate_resolve.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the final desperate-resolve hold.
             pushIn: (startFrame: 92, endZoom: 1.10)
         ),
     ]

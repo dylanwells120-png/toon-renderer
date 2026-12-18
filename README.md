@@ -352,16 +352,18 @@ The Vertical Climb (8 cels, 116f, JPEGs in
 `samples/glass-lung-cels/sheet16/`), Sheet 17 The Upper Mezzanine
 (8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet17/`), Sheet 18
 Peering Through the Louvers (8 cels, 116f, JPEGs in
-`samples/glass-lung-cels/sheet18/`).
+`samples/glass-lung-cels/sheet18/`), Sheet 19 The Overheard Command
+(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet19/`).
 Cel JPEGs live in
-`samples/glass-lung-cels/<scene>/` (~63MB total)
+`samples/glass-lung-cels/<scene>/` (~71MB total)
 and are referenced relative to the `.toon2d`, so keep them together.
 Each scene has a full-frame **Cels** layer with timing-chart holds, an
 empty **Paint / fixes** layer on top for brush work, the Glass Lung look
 on, and a gentle push-in on the catwalk discovery / Sheet 11 inspection /
 Sheet 12 slip-through hold / Sheet 14 sealed-inside hold / Sheet 15
 warm light-shaft hold / Sheet 16 half-out scanning hold / Sheet 17
-louver close-up hold / Sheet 18 final ping reaction hold.
+louver close-up hold / Sheet 18 final ping reaction hold /
+Sheet 19 desperate-resolve hold.
 Open one, press Play, retime holds on the exposure sheet, paint over,
 then **Export ▾ → Movie…**. The shape-drawn samples below are
 timing/blocking reference only. Regenerate cel scenes with
@@ -410,10 +412,10 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips; catwalk + Sheets 10–18 as cel artwork, status
+  (7 finished clips; catwalk + Sheets 10–19 as cel artwork, status
   `cels`, sampleFiles pointing at the `*-cels.toon2d` scenes above —
   catwalk rendered video still blocked on the video limit; Sheets
-  19–27 not started;
+  20–27 not started;
   plus the Kai/Mara character locks). Regenerate the shape samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
   `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
@@ -1411,6 +1413,19 @@ and builds do not verify runtime shader compilation or sustained performance):
     `studio_2d_references_list/add`. Keys: unset env keys and
     confirm generation uses the Keychain key; pass api_key once
     and confirm the deprecation warning (key never echoed).
+
+31. Sheet 19 cel scene (0.27.0): open
+    `samples/glass-lung-sheet19-cels.toon2d` — Kai freezes behind the
+    louvers listening, a technician calls to check feed fourteen, a
+    CRT flashes SUBJECT 404B: STATUS UNVERIFIED, Mara enters and
+    orders security to check access hatch 404-SUB ("we have a sync
+    break"), a sweat drop falls, the tracking screen pinpoints
+    GRID 26-E, and Kai pulls back from terror to desperate resolve
+    over 116 frames (8 cels, push-in on the final hold; Glass Lung
+    look on, Paint / fixes layer on top). In the template window
+    The Overheard Command shows "Cel artwork complete" with
+    **Open Scene**, and **Assemble Episode…** now renders 18 scenes
+    in story order.
 
 ## What was verified, and what was not
 

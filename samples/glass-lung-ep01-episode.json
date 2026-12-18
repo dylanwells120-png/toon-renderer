@@ -161,8 +161,10 @@
     },
     {
       "id" : "overheard-command",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet19-cels.toon2d (images in samples/glass-lung-cels/sheet19/): Kai freezes behind the louvers as a technician calls to check feed fourteen and a CRT flashes SUBJECT 404B: STATUS UNVERIFIED; Mara enters and orders security to check access hatch 404-SUB ('we have a sync break'), a sweat drop falls, the tracking screen pinpoints GRID 26-E, and Kai pulls back from terror to desperate resolve. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet19-cels.toon2d",
       "sheetFile" : "19_sheet_the_overheard_command.png",
-      "status" : "not-started",
+      "status" : "cels",
       "title" : "The Overheard Command"
     },
     {

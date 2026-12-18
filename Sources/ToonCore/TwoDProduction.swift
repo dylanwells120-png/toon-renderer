@@ -314,9 +314,9 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
     /// The Glass Lung Ep01 library: 7 finished clips (the 1:42
     /// cut-so-far), each ALSO set up as an editable cel scene extracted
     /// from the clip; cel artwork generated cel by cel for the catwalk
-    /// and Sheets 10-18 (keys + inbetweens throughout; the catwalk
+    /// and Sheets 10-19 (keys + inbetweens throughout; the catwalk
     /// rendered video still blocked on the video limit), and Sheets
-    /// 19-27 not yet started. Sheet filenames
+    /// 20-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
@@ -371,19 +371,21 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
             ("louvers", "Peering Through the Louvers", "18_sheet_peering_through_the_louvers.png",
              "glass-lung-sheet18-cels.toon2d",
              "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet18-cels.toon2d (images in samples/glass-lung-cels/sheet18/): Kai peers through the rusty louvers into the control room, sees duplicate monitors of himself asleep in Hab-Unit beds and a SUBJECT 404B - ITERATION 14 readout, operators react to the red anomaly alarm, and a final ping snaps his eyes wide. No rendered clip yet."),
+            ("overheard-command", "The Overheard Command", "19_sheet_the_overheard_command.png",
+             "glass-lung-sheet19-cels.toon2d",
+             "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet19-cels.toon2d (images in samples/glass-lung-cels/sheet19/): Kai freezes behind the louvers as a technician calls to check feed fourteen and a CRT flashes SUBJECT 404B: STATUS UNVERIFIED; Mara enters and orders security to check access hatch 404-SUB ('we have a sync break'), a sweat drop falls, the tracking screen pinpoints GRID 26-E, and Kai pulls back from terror to desperate resolve. No rendered clip yet."),
         ]
         scenes += celScenes.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .cels, notes: $0.4)
         }
-        // No shape-only scenes left: Sheets 10-18 all have cel artwork.
+        // No shape-only scenes left: Sheets 10-19 all have cel artwork.
         let drawn: [(String, String, String, String, String)] = []
         scenes += drawn.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .drawn, notes: $0.4)
         }
         let upcoming: [(String, String, String)] = [
-            ("overheard-command", "The Overheard Command", "19_sheet_the_overheard_command.png"),
             ("discovery-recoil", "The Discovery Recoil", "20_sheet_the_discovery_recoil.png"),
             ("system-core", "Into the System Core", "21_sheet_into_the_system_core.png"),
             ("central-core", "Reaching the Central Core", "22_sheet_reaching_the_central_core.png"),

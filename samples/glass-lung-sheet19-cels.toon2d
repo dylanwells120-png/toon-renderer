@@ -1,0 +1,405 @@
+{
+  "audioTimeline" : {
+    "assembleCrossfadeFrames" : 12,
+    "loopRecord" : false,
+    "loudnessTarget" : "none",
+    "markers" : [
+
+    ],
+    "masterEffects" : [
+
+    ],
+    "masterVolume" : 1,
+    "normalizeOnExport" : false,
+    "tracks" : [
+      {
+        "automation" : [
+
+        ],
+        "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000001",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "dialogue",
+        "name" : "Dialogue",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "automation" : [
+
+        ],
+        "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000002",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "music",
+        "name" : "Music",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "automation" : [
+
+        ],
+        "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000003",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "sfx",
+        "name" : "SFX",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "automation" : [
+
+        ],
+        "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000004",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "ambience",
+        "name" : "Ambience",
+        "pan" : 0,
+        "volume" : 1
+      }
+    ]
+  },
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 92,
+      "id" : "404B0000-0000-4000-8000-4D4358710190",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 115,
+      "id" : "404B0000-0000-4000-8000-4D4358710191",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1.1
+    }
+  ],
+  "endFrame" : 115,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-4D4358710064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_001_frozen_listening.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-4D4358710065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_002_check_feed_fourteen.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-4D4358710066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_003_status_unverified.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 40,
+          "id" : "404B0000-0000-4000-8000-4D4358710067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_004_mara_enters.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 48,
+          "id" : "404B0000-0000-4000-8000-4D4358710068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_005_mara_orders_security.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 64,
+          "id" : "404B0000-0000-4000-8000-4D4358710069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_006_sweat_drop.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 76,
+          "id" : "404B0000-0000-4000-8000-4D435871006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_007_grid_26e.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-4D435871006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet19/cel_008_desperate_resolve.jpg",
+              "id" : "404B0000-0000-4000-8000-4D43587100CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-4D4358710001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-4D435871012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-4D4358710002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Sheet 19 The Overheard Command (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}
