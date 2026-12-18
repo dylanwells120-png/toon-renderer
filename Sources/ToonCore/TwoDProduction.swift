@@ -314,9 +314,9 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
     /// The Glass Lung Ep01 library: 7 finished clips (the 1:42
     /// cut-so-far), each ALSO set up as an editable cel scene extracted
     /// from the clip; cel artwork generated cel by cel for the catwalk
-    /// and Sheets 10-16 (keys + inbetweens for catwalk/Sheet 10/13/14/15/16,
-    /// keys only for 11/12; the catwalk rendered video still blocked on
-    /// the video limit), and Sheets 17-27 not yet started. Sheet filenames
+    /// and Sheets 10-17 (keys + inbetweens throughout; the catwalk
+    /// rendered video still blocked on the video limit), and Sheets
+    /// 18-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
@@ -349,10 +349,10 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
              "Cel artwork complete: 4 keys + 3 inbetweens + exhale breakdown in samples/glass-lung-sheet10-cels.toon2d (images in samples/glass-lung-cels/sheet10-approaching-shadow/). Shape sample glass-lung-approaching-shadow.toon2d is timing reference only. No rendered clip yet."),
             ("inspection", "The Inspection", "11_sheet_the_inspection.png",
              "glass-lung-sheet11-cels.toon2d",
-             "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet."),
+             "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard arrives, raises his flashlight, leans in to inspect the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet."),
             ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png",
              "glass-lung-sheet12-cels.toon2d",
-             "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, latch close-up, door opens, slips into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet."),
+             "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, strains on the latch until the door cracks open, squeezes through the gap into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet."),
             ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
              "glass-lung-sheet13-cels.toon2d",
              "Cel artwork complete: 4 keys + 3 inbetweens + creep-step breakdown in samples/glass-lung-sheet13-cels.toon2d (images in samples/glass-lung-cels/sheet13-stairwell-flight/): Kai runs the stairs gripping the railing, pivots on the wet grate, stops at a whirring sound. Shape sample glass-lung-stairwell-flight.toon2d is timing reference only. No rendered clip yet."),
@@ -365,19 +365,21 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
             ("vertical-climb", "The Vertical Climb", "16_sheet_vertical_climb.png",
              "glass-lung-sheet16-cels.toon2d",
              "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet16-cels.toon2d (images in samples/glass-lung-cels/sheet16/): Kai grips the first rung and climbs the vertical shaft, boots creaking on metal, looks up to the grate, reaches the rim, pushes through the hatch and scans half-out. No rendered clip yet."),
+            ("upper-mezzanine", "The Upper Mezzanine", "17_sheet_the_upper_mezzanine.png",
+             "glass-lung-sheet17-cels.toon2d",
+             "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet17-cels.toon2d (images in samples/glass-lung-cels/sheet17/): Kai emerges from the hatch onto the upper mezzanine, closes it behind him, wipes his face, low-crawls the corridor and peers prone through the louvers. No rendered clip yet."),
         ]
         scenes += celScenes.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .cels, notes: $0.4)
         }
-        // No shape-only scenes left: Sheets 10-16 all have cel artwork.
+        // No shape-only scenes left: Sheets 10-17 all have cel artwork.
         let drawn: [(String, String, String, String, String)] = []
         scenes += drawn.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .drawn, notes: $0.4)
         }
         let upcoming: [(String, String, String)] = [
-            ("upper-mezzanine", "The Upper Mezzanine", "17_sheet_the_upper_mezzanine.png"),
             ("louvers", "Peering Through the Louvers", "18_sheet_peering_through_the_louvers.png"),
             ("overheard-command", "The Overheard Command", "19_sheet_the_overheard_command.png"),
             ("discovery-recoil", "The Discovery Recoil", "20_sheet_the_discovery_recoil.png"),

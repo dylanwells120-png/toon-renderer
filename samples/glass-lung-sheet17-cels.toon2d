@@ -1,0 +1,290 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 92,
+      "id" : "404B0000-0000-4000-8000-E9849E2F0190",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 115,
+      "id" : "404B0000-0000-4000-8000-E9849E2F0191",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1.1
+    }
+  ],
+  "endFrame" : 115,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_001_emerge_from_hatch.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_002_crawl_clear.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_003_close_hatch.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 40,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_004_wipe_face_recover.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 48,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_005_corridor_reveal.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 64,
+          "id" : "404B0000-0000-4000-8000-E9849E2F0069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_006_low_crawl_corridor.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 76,
+          "id" : "404B0000-0000-4000-8000-E9849E2F006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_007_prone_louver_approach.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-E9849E2F006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet17/cel_008_peer_through_louvers.jpg",
+              "id" : "404B0000-0000-4000-8000-E9849E2F00CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-E9849E2F0001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-E9849E2F012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-E9849E2F0002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Sheet 17 The Upper Mezzanine (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

@@ -161,10 +161,11 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertEqual(manifest.scenes(withStatus: .cels).map(\.id),
                        ["catwalk-discovery", "approaching-shadow",
                         "inspection", "escape-attempt", "stairwell-flight",
-                        "lower-hatch", "utility-crawl", "vertical-climb"])
+                        "lower-hatch", "utility-crawl", "vertical-climb",
+                        "upper-mezzanine"])
         XCTAssertEqual(manifest.scenes(withStatus: .drawn).map(\.id), [])
-        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 11)
-        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).first?.id, "upper-mezzanine")
+        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 10)
+        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).first?.id, "louvers")
         // Catwalk: cel artwork complete, rendered video still blocked.
         let catwalk = try XCTUnwrap(manifest.scenes.first { $0.id == "catwalk-discovery" })
         XCTAssertEqual(catwalk.status, .cels)
@@ -172,10 +173,11 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertNil(catwalk.clipFile)
         XCTAssertTrue(catwalk.notes?.contains("rendered video still blocked") ?? false)
         XCTAssertTrue(catwalk.notes?.contains("timing reference only") ?? false)
-        // Sheets 11/12: key cels only, inbetweens pending.
-        for id in ["inspection", "escape-attempt"] {
+        // Sheets 11/12/17: cel artwork complete (inbetweens landed).
+        for id in ["inspection", "escape-attempt", "upper-mezzanine"] {
             let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
-            XCTAssertTrue(scene.notes?.contains("inbetweens pending") ?? false, id)
+            XCTAssertTrue(scene.notes?.contains("Cel artwork complete") ?? false, id)
+            XCTAssertFalse(scene.notes?.contains("inbetweens pending") ?? true, id)
         }
         // Cel scenes: samples, no clips yet.
         for (id, sample) in [
@@ -186,6 +188,7 @@ final class TwoDProductionTests: XCTestCase {
             ("lower-hatch", "glass-lung-sheet14-cels.toon2d"),
             ("utility-crawl", "glass-lung-sheet15-cels.toon2d"),
             ("vertical-climb", "glass-lung-sheet16-cels.toon2d"),
+            ("upper-mezzanine", "glass-lung-sheet17-cels.toon2d"),
         ] {
             let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
             XCTAssertEqual(scene.sampleFile, sample, id)
@@ -234,14 +237,14 @@ final class TwoDProductionTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("samples")
-        // 7 finished clips as cel scenes + catwalk + Sheets 10-16.
-        XCTAssertEqual(GlassLungCelScenes.all.count, 15)
+        // 7 finished clips as cel scenes + catwalk + Sheets 10-17.
+        XCTAssertEqual(GlassLungCelScenes.all.count, 16)
         XCTAssertEqual(GlassLungCelScenes.clipScenes.count, 7)
-        XCTAssertEqual(GlassLungCelScenes.generatedScenes.count, 8)
+        XCTAssertEqual(GlassLungCelScenes.generatedScenes.count, 9)
         XCTAssertEqual(GlassLungCelScenes.all.map(\.cels.count),
-                       [60, 48, 60, 60, 60, 60, 60, 8, 8, 4, 4, 8, 8, 8, 8])
+                       [60, 48, 60, 60, 60, 60, 60, 8, 8, 8, 8, 8, 8, 8, 8, 8])
         XCTAssertEqual(GlassLungCelScenes.all.map(\.totalFrames),
-                       [360, 288, 360, 360, 360, 360, 360, 128, 116, 64, 64, 108, 116, 116, 116])
+                       [360, 288, 360, 360, 360, 360, 360, 128, 116, 116, 116, 108, 116, 116, 116, 116])
         XCTAssertTrue(GlassLungCelScenes.clipScenes.allSatisfy(\.extractedFromClip))
         XCTAssertTrue(GlassLungCelScenes.generatedScenes.allSatisfy { !$0.extractedFromClip })
 
@@ -312,6 +315,21 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertEqual(sheet16.keyCount, 4)
         XCTAssertGreaterThan(sheet16.document().camera(atFrame: 115).zoom,
                              sheet16.document().camera(atFrame: 92).zoom)
+        let sheet11 = try XCTUnwrap(GlassLungCelScenes.scene(id: "inspection"))
+        XCTAssertEqual(sheet11.cels.map(\.holdFrames), [16, 8, 8, 20, 12, 20, 8, 24])
+        XCTAssertEqual(sheet11.keyCount, 4)
+        XCTAssertGreaterThan(sheet11.document().camera(atFrame: 115).zoom,
+                             sheet11.document().camera(atFrame: 32).zoom)
+        let sheet12 = try XCTUnwrap(GlassLungCelScenes.scene(id: "escape-attempt"))
+        XCTAssertEqual(sheet12.cels.map(\.holdFrames), [16, 8, 16, 12, 12, 16, 12, 24])
+        XCTAssertEqual(sheet12.keyCount, 4)
+        XCTAssertGreaterThan(sheet12.document().camera(atFrame: 115).zoom,
+                             sheet12.document().camera(atFrame: 92).zoom)
+        let sheet17 = try XCTUnwrap(GlassLungCelScenes.scene(id: "upper-mezzanine"))
+        XCTAssertEqual(sheet17.cels.map(\.holdFrames), [16, 8, 16, 8, 16, 12, 16, 24])
+        XCTAssertEqual(sheet17.keyCount, 4)
+        XCTAssertGreaterThan(sheet17.document().camera(atFrame: 115).zoom,
+                             sheet17.document().camera(atFrame: 92).zoom)
     }
 
     // MARK: In-app guide (Help button)
@@ -325,6 +343,7 @@ final class TwoDProductionTests: XCTestCase {
             "glass-lung-sheet10-cels.toon2d", "glass-lung-sheet11-cels.toon2d",
             "glass-lung-sheet12-cels.toon2d", "glass-lung-sheet14-cels.toon2d",
             "glass-lung-sheet15-cels.toon2d", "glass-lung-sheet16-cels.toon2d",
+            "glass-lung-sheet17-cels.toon2d",
             "exposure sheet", "on twos",
             "Brush (B)", "Grease (G)", "Paint (P)", "Airbrush (A)",
             "Eraser (E)", "Option+Eraser", "Fill (F)", "Picker (I)",
@@ -370,15 +389,16 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertEqual(try label("cold-open"), "Finished clip · 15s · cel version in studio")
         XCTAssertEqual(try label("catwalk-discovery"), "Cel artwork complete")
         XCTAssertEqual(try label("approaching-shadow"), "Cel artwork complete")
-        XCTAssertEqual(try label("inspection"), "Key cels · inbetweens pending")
-        XCTAssertEqual(try label("escape-attempt"), "Key cels · inbetweens pending")
+        XCTAssertEqual(try label("inspection"), "Cel artwork complete")
+        XCTAssertEqual(try label("escape-attempt"), "Cel artwork complete")
         XCTAssertEqual(try label("stairwell-flight"), "Cel artwork complete")
         XCTAssertEqual(try label("lower-hatch"), "Cel artwork complete")
         XCTAssertEqual(try label("utility-crawl"), "Cel artwork complete")
         XCTAssertEqual(try label("vertical-climb"), "Cel artwork complete")
+        XCTAssertEqual(try label("upper-mezzanine"), "Cel artwork complete")
         XCTAssertEqual(try label("reset"), "Not started")
 
-        // Openable scenes: 7 finished-clip cel versions + 8 cel scenes,
+        // Openable scenes: 7 finished-clip cel versions + 9 cel scenes,
         // all shipped.
         let samplesDirectory = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -390,9 +410,9 @@ final class TwoDProductionTests: XCTestCase {
             "glass-slide", "archive", "tearing-wall",
             "catwalk-discovery", "approaching-shadow", "inspection",
             "escape-attempt", "stairwell-flight", "lower-hatch",
-            "utility-crawl", "vertical-climb",
+            "utility-crawl", "vertical-climb", "upper-mezzanine",
         ])
-        XCTAssertEqual(GlassLungTemplate.assemblyScenes.count, 15)
+        XCTAssertEqual(GlassLungTemplate.assemblyScenes.count, 16)
         XCTAssertGreaterThan(GlassLungTemplate.assemblyDurationSeconds, 120)
         for scene in GlassLungTemplate.openableScenes {
             let sampleFile = try XCTUnwrap(scene.sampleFile, scene.id)

@@ -254,20 +254,23 @@ plant-7,glass-slide,archive,tearing-wall}-cels.toon2d`, frames extracted
 at 4 drawings/sec (1280×720 JPEGs, 6-frame holds, timing matches the
 clip; labelled "cels from finished clip" so nobody mistakes extraction
 for hand keys). Generated cel-by-cel artwork: catwalk (8 cels, 128f),
-Sheet 10 (8 cels, 116f), Sheets 11/12 (4 key cels each, inbetweens
-pending), Sheet 13 Stairwell Flight (8 cels, 108f), Sheet 14 The
-Lower Hatch (8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet14/`),
-Sheet 15 The Utility Crawl (8 cels, 116f, JPEGs in
-`samples/glass-lung-cels/sheet15/`), Sheet 16 The Vertical Climb
-(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet16/`).
+Sheet 10 (8 cels, 116f), Sheet 11 The Inspection (8 cels, 116f),
+Sheet 12 The Escape Attempt (8 cels, 116f), Sheet 13 Stairwell Flight
+(8 cels, 108f), Sheet 14 The Lower Hatch (8 cels, 116f, JPEGs in
+`samples/glass-lung-cels/sheet14/`), Sheet 15 The Utility Crawl
+(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet15/`), Sheet 16
+The Vertical Climb (8 cels, 116f, JPEGs in
+`samples/glass-lung-cels/sheet16/`), Sheet 17 The Upper Mezzanine
+(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet17/`).
 Cel JPEGs live in
-`samples/glass-lung-cels/<scene>/` (~53MB total)
+`samples/glass-lung-cels/<scene>/` (~63MB total)
 and are referenced relative to the `.toon2d`, so keep them together.
 Each scene has a full-frame **Cels** layer with timing-chart holds, an
 empty **Paint / fixes** layer on top for brush work, the Glass Lung look
 on, and a gentle push-in on the catwalk discovery / Sheet 11 inspection /
-Sheet 14 sealed-inside hold / Sheet 15 warm light-shaft hold /
-Sheet 16 half-out scanning hold.
+Sheet 12 slip-through hold / Sheet 14 sealed-inside hold / Sheet 15
+warm light-shaft hold / Sheet 16 half-out scanning hold / Sheet 17
+louver close-up hold.
 Open one, press Play, retime holds on the exposure sheet, paint over,
 then **Export ▾ → Movie…**. The shape-drawn samples below are
 timing/blocking reference only. Regenerate cel scenes with
@@ -314,10 +317,10 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips; catwalk + Sheets 10–16 as cel artwork, status
+  (7 finished clips; catwalk + Sheets 10–17 as cel artwork, status
   `cels`, sampleFiles pointing at the `*-cels.toon2d` scenes above —
-  catwalk rendered video still blocked on the video limit, Sheets 11/12
-  key cels only with inbetweens pending; Sheets 17–27 not started;
+  catwalk rendered video still blocked on the video limit; Sheets
+  18–27 not started;
   plus the Kai/Mara character locks). Regenerate the shape samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
   `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
@@ -1201,6 +1204,21 @@ and builds do not verify runtime shader compilation or sustained performance):
     scene (drawing tools, cutout rig, switch/lip-sync, mirror lag, FX
     layers, camera/parallax) and Play it; tick a new lesson, close and
     reopen — progress persists.
+25. Sheets 11/12 completed + Sheet 17 cel scene (0.21.0): open
+    `samples/glass-lung-sheet11-cels.toon2d` — the masked guard raises
+    his flashlight, leans in to inspect the glass, radios and leaves
+    over 116 frames (8 cels now, push-in across the inspection);
+    `samples/glass-lung-sheet12-cels.toon2d` — Kai strains on the
+    latch, the door cracks open and he slips through over 116 frames
+    with a push-in on the final hold; and
+    `samples/glass-lung-sheet17-cels.toon2d` — Kai emerges from the
+    hatch, closes it, low-crawls the mezzanine corridor and peers
+    through the louvers over 116 frames with a slow push-in on the
+    louver close-up. All three: Glass Lung look on, Paint / fixes
+    layer on top. In the template window The Inspection, The Escape
+    Attempt and The Upper Mezzanine all show "Cel artwork complete"
+    with **Open Scene**, and **Assemble Episode…** now renders 16
+    scenes in story order.
 
 ## What was verified, and what was not
 

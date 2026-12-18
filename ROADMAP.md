@@ -500,3 +500,24 @@ lessons (9 copilot/MCP entries marked intentionally excluded with
 reason); template window shows a Feature coverage checklist with
 lesson links; `TutorialCoverageTests` fails if any required feature
 loses its lesson. Version 0.19.0 -> 0.20.0 build 29.
+
+## Sheets 11/12 completed + Sheet 17 The Upper Mezzanine (0.21.0, 2026-12-18)
+
+Sheet 11 The Inspection and Sheet 12 The Escape Attempt inbetweens
+landed: both scenes are now 8 cels (4 keys + 4 inbetweens) at their
+timing-chart holds (Sheet 11: 16/8/8/20/12/20/8/24; Sheet 12:
+16/8/16/12/12/16/12/24; both 116f, 4.83s), JPEGs renumbered to the
+full cel sequence in `samples/glass-lung-cels/sheet11-inspection/` and
+`sheet12-escape-attempt/`. Sheet 11 keeps its inspection push-in
+(now from frame 32); Sheet 12 gains a slow push-in across the
+slip-through hold. Sheet 17 The Upper Mezzanine complete: 8 cels
+(4 keys + 4 inbetweens, holds 16/8/16/8/16/12/16/24 = 116f) shipped
+as `samples/glass-lung-sheet17-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet17/`, Glass Lung look, Paint / fixes
+layer, slow push-in across the louver close-up hold. Template
+manifest now marks The Inspection, The Escape Attempt and The Upper
+Mezzanine "Cel artwork complete" with Open Scene (no key-cels-only
+scenes left); Assemble Episode renders 16 scenes in story order with
+Sheets 11/12 at their real 116f and Sheet 17 after Sheet 16.
+Guide/README updated (template lesson 3 no longer calls Sheets 11/12
+keys-only). Version 0.20.0 -> 0.21.0 build 30.

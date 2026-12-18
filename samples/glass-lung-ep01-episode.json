@@ -97,7 +97,7 @@
     },
     {
       "id" : "inspection",
-      "notes" : "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet.",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard arrives, raises his flashlight, leans in to inspect the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet.",
       "sampleFile" : "glass-lung-sheet11-cels.toon2d",
       "sheetFile" : "11_sheet_the_inspection.png",
       "status" : "cels",
@@ -105,7 +105,7 @@
     },
     {
       "id" : "escape-attempt",
-      "notes" : "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, latch close-up, door opens, slips into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet.",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, strains on the latch until the door cracks open, squeezes through the gap into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet.",
       "sampleFile" : "glass-lung-sheet12-cels.toon2d",
       "sheetFile" : "12_sheet_the_escape_attempt.png",
       "status" : "cels",
@@ -145,8 +145,10 @@
     },
     {
       "id" : "upper-mezzanine",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet17-cels.toon2d (images in samples/glass-lung-cels/sheet17/): Kai emerges from the hatch onto the upper mezzanine, closes it behind him, wipes his face, low-crawls the corridor and peers prone through the louvers. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet17-cels.toon2d",
       "sheetFile" : "17_sheet_the_upper_mezzanine.png",
-      "status" : "not-started",
+      "status" : "cels",
       "title" : "The Upper Mezzanine"
     },
     {

@@ -74,7 +74,7 @@ public enum GlassLungTemplate {
     }
 
     /// Progress summary, e.g. "7 finished clips (1:42), all with cel
-    /// versions · 8 cel scenes · 0 timing-reference scenes · 11 not
+    /// versions · 9 cel scenes · 0 timing-reference scenes · 10 not
     /// started".
     public static var progressSummary: String {
         let manifest = manifest
@@ -188,8 +188,9 @@ public enum GlassLungTemplate {
             detail: "Keys are the poses that tell the story: entrance, "
                 + "action, reaction, exit. Draw or generate just these "
                 + "first and the scene already works as a slideshow. "
-                + "Sheets 11 and 12 are at exactly this stage — open one "
-                + "and press Play to see keys-only animation.",
+                + "Sheets 11 and 12 started at exactly this stage — open "
+                + "Sheet 11 and press Play to see its finished keys + "
+                + "inbetweens, and spot which drawings are the keys.",
             actions: [
                 "Start from Template for a ready-made 1920×1080 / 24 fps scene.",
                 "Draw with Brush (B) for ink, Grease (G) for textured pencil, Paint (P) to build up color.",
@@ -197,7 +198,7 @@ public enum GlassLungTemplate {
             ],
             feature: "Drawing Tools card (Brush B, Grease G, Paint P)",
             exampleSceneID: "inspection",
-            tryIt: ["Play the keys-only scene", "Draw one key pose of your own"]
+            tryIt: ["Play Sheet 11 and spot the 4 keys", "Draw one key pose of your own"]
         ),
         Lesson(
             id: 4, title: "Inbetweens",
@@ -205,8 +206,8 @@ public enum GlassLungTemplate {
             detail: "Glass Lung is drawn on twos: 12 drawings per second "
                 + "on a 24 fps timeline. Inbetweens are the drawings "
                 + "between keys that make motion flow. You do not need a "
-                + "drawing for every frame — catwalk, Sheet 10 and Sheet "
-                + "13 each use just 8 drawings with holds.",
+                + "drawing for every frame — the catwalk and Sheets 10-17 "
+                + "each use just 8 drawings with holds.",
             actions: [
                 "Turn on Onion Skin to ghost the neighbouring cels while you draw.",
                 "Add a cel between two keys (New Cel) and draw the halfway pose.",

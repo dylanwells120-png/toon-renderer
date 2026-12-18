@@ -11,7 +11,7 @@
         "x" : 960,
         "y" : 540
       },
-      "frame" : 16,
+      "frame" : 32,
       "id" : "404B0000-0000-4000-8000-AD6314810190",
       "interpolation" : "ease",
       "rotationDegrees" : 0,
@@ -22,14 +22,14 @@
         "x" : 960,
         "y" : 540
       },
-      "frame" : 63,
+      "frame" : 115,
       "id" : "404B0000-0000-4000-8000-AD6314810191",
       "interpolation" : "ease",
       "rotationDegrees" : 0,
       "zoom" : 1.1
     }
   ],
-  "endFrame" : 63,
+  "endFrame" : 115,
   "fps" : 24,
   "height" : 1080,
   "layers" : [
@@ -68,7 +68,7 @@
           "id" : "404B0000-0000-4000-8000-AD6314810065",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet11-inspection/cel_002_inspect_glass.jpg",
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_002_raises_flashlight.jpg",
               "id" : "404B0000-0000-4000-8000-AD63148100C9",
               "opacity" : 1,
               "position" : {
@@ -89,11 +89,11 @@
           "fills" : [
 
           ],
-          "frame" : 32,
+          "frame" : 24,
           "id" : "404B0000-0000-4000-8000-AD6314810066",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet11-inspection/cel_003_radio_report.jpg",
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_003_leans_in_close.jpg",
               "id" : "404B0000-0000-4000-8000-AD63148100CA",
               "opacity" : 1,
               "position" : {
@@ -114,12 +114,112 @@
           "fills" : [
 
           ],
-          "frame" : 48,
+          "frame" : 32,
           "id" : "404B0000-0000-4000-8000-AD6314810067",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet11-inspection/cel_004_guard_leaves.jpg",
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_004_inspect_glass.jpg",
               "id" : "404B0000-0000-4000-8000-AD63148100CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 52,
+          "id" : "404B0000-0000-4000-8000-AD6314810068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_005_rises_hand_to_radio.jpg",
+              "id" : "404B0000-0000-4000-8000-AD63148100CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 64,
+          "id" : "404B0000-0000-4000-8000-AD6314810069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_006_radio_report.jpg",
+              "id" : "404B0000-0000-4000-8000-AD63148100CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 84,
+          "id" : "404B0000-0000-4000-8000-AD631481006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_007_turns_away_exits.jpg",
+              "id" : "404B0000-0000-4000-8000-AD63148100CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-AD631481006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet11-inspection/cel_008_guard_leaves.jpg",
+              "id" : "404B0000-0000-4000-8000-AD63148100CF",
               "opacity" : 1,
               "position" : {
                 "x" : 0,
@@ -183,7 +283,7 @@
     "saturation" : 0.92,
     "vignetteAmount" : 0.4
   },
-  "name" : "Glass Lung EP01 - Sheet 11 The Inspection (key cels)",
+  "name" : "Glass Lung EP01 - Sheet 11 The Inspection (cels)",
   "startFrame" : 0,
   "version" : 1,
   "width" : 1920

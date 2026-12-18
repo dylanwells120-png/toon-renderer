@@ -6,9 +6,30 @@
     "z" : 0.16862746
   },
   "cameraKeyframes" : [
-
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 92,
+      "id" : "404B0000-0000-4000-8000-0DCA0E220190",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 115,
+      "id" : "404B0000-0000-4000-8000-0DCA0E220191",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1.1
+    }
   ],
-  "endFrame" : 63,
+  "endFrame" : 115,
   "fps" : 24,
   "height" : 1080,
   "layers" : [
@@ -47,7 +68,7 @@
           "id" : "404B0000-0000-4000-8000-0DCA0E220065",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_002_latch_close.jpg",
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_002_reaching_for_latch.jpg",
               "id" : "404B0000-0000-4000-8000-0DCA0E2200C9",
               "opacity" : 1,
               "position" : {
@@ -68,11 +89,11 @@
           "fills" : [
 
           ],
-          "frame" : 32,
+          "frame" : 24,
           "id" : "404B0000-0000-4000-8000-0DCA0E220066",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_003_door_opens.jpg",
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_003_latch_close.jpg",
               "id" : "404B0000-0000-4000-8000-0DCA0E2200CA",
               "opacity" : 1,
               "position" : {
@@ -93,12 +114,112 @@
           "fills" : [
 
           ],
-          "frame" : 48,
+          "frame" : 40,
           "id" : "404B0000-0000-4000-8000-0DCA0E220067",
           "images" : [
             {
-              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_004_slip_through.jpg",
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_004_latch_turning_strain.jpg",
               "id" : "404B0000-0000-4000-8000-0DCA0E2200CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 52,
+          "id" : "404B0000-0000-4000-8000-0DCA0E220068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_005_door_cracks_open.jpg",
+              "id" : "404B0000-0000-4000-8000-0DCA0E2200CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 64,
+          "id" : "404B0000-0000-4000-8000-0DCA0E220069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_006_door_opens.jpg",
+              "id" : "404B0000-0000-4000-8000-0DCA0E2200CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 80,
+          "id" : "404B0000-0000-4000-8000-0DCA0E22006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_007_squeezing_through_gap.jpg",
+              "id" : "404B0000-0000-4000-8000-0DCA0E2200CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-0DCA0E22006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet12-escape-attempt/cel_008_slip_through.jpg",
+              "id" : "404B0000-0000-4000-8000-0DCA0E2200CF",
               "opacity" : 1,
               "position" : {
                 "x" : 0,
@@ -162,7 +283,7 @@
     "saturation" : 0.92,
     "vignetteAmount" : 0.4
   },
-  "name" : "Glass Lung EP01 - Sheet 12 The Escape Attempt (key cels)",
+  "name" : "Glass Lung EP01 - Sheet 12 The Escape Attempt (cels)",
   "startFrame" : 0,
   "version" : 1,
   "width" : 1920

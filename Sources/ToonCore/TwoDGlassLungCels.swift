@@ -143,10 +143,9 @@ public enum GlassLungCelScenes {
     /// Every scene that exists as cel artwork, in story order: the 7
     /// finished clips converted back into editable cel scenes (frames
     /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
-    /// so timing matches the clip), then catwalk + Sheets 10-16
-    /// generated cel by cel. Holds for catwalk/Sheet 10/13/14/15/16 come from
-    /// their timing charts; Sheets 11/12 are keys only (16f each) until
-    /// their inbetweens are generated.
+    /// so timing matches the clip), then catwalk + Sheets 10-17
+    /// generated cel by cel. Holds come from their timing charts
+    /// (Sheets 11/12 inbetweens landed with Sheet 17).
     public static let all: [GlassLungCelScene] =
         clipScenes + generatedScenes
 
@@ -217,29 +216,39 @@ public enum GlassLungCelScenes {
         ),
         GlassLungCelScene(
             id: "inspection",
-            title: "Glass Lung EP01 - Sheet 11 The Inspection (key cels)",
+            title: "Glass Lung EP01 - Sheet 11 The Inspection (cels)",
             sampleFile: "glass-lung-sheet11-cels.toon2d",
             folder: "glass-lung-cels/sheet11-inspection",
             cels: [
                 .init(file: "cel_001_guard_arrives.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_002_inspect_glass.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_003_radio_report.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_004_guard_leaves.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_raises_flashlight.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_leans_in_close.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_004_inspect_glass.jpg", holdFrames: 20, isKey: true),
+                .init(file: "cel_005_rises_hand_to_radio.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_006_radio_report.jpg", holdFrames: 20, isKey: true),
+                .init(file: "cel_007_turns_away_exits.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_008_guard_leaves.jpg", holdFrames: 24, isKey: true),
             ],
             // Gentle push-in while the guard inspects and radios.
-            pushIn: (startFrame: 16, endZoom: 1.10)
+            pushIn: (startFrame: 32, endZoom: 1.10)
         ),
         GlassLungCelScene(
             id: "escape-attempt",
-            title: "Glass Lung EP01 - Sheet 12 The Escape Attempt (key cels)",
+            title: "Glass Lung EP01 - Sheet 12 The Escape Attempt (cels)",
             sampleFile: "glass-lung-sheet12-cels.toon2d",
             folder: "glass-lung-cels/sheet12-escape-attempt",
             cels: [
                 .init(file: "cel_001_crawl_to_door.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_002_latch_close.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_003_door_opens.jpg", holdFrames: 16, isKey: true),
-                .init(file: "cel_004_slip_through.jpg", holdFrames: 16, isKey: true),
-            ]
+                .init(file: "cel_002_reaching_for_latch.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_latch_close.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_latch_turning_strain.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_005_door_cracks_open.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_006_door_opens.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_007_squeezing_through_gap.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_008_slip_through.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the slip-through hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
         ),
         GlassLungCelScene(
             id: "stairwell-flight",
@@ -309,6 +318,24 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_008_half_out_scanning.jpg", holdFrames: 24, isKey: true),
             ],
             // Slow push-in across the half-out scanning hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
+        ),
+        GlassLungCelScene(
+            id: "upper-mezzanine",
+            title: "Glass Lung EP01 - Sheet 17 The Upper Mezzanine (cels)",
+            sampleFile: "glass-lung-sheet17-cels.toon2d",
+            folder: "glass-lung-cels/sheet17",
+            cels: [
+                .init(file: "cel_001_emerge_from_hatch.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_crawl_clear.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_close_hatch.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_wipe_face_recover.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_005_corridor_reveal.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_006_low_crawl_corridor.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_007_prone_louver_approach.jpg", holdFrames: 16, isKey: false),
+                .init(file: "cel_008_peer_through_louvers.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the louver close-up hold.
             pushIn: (startFrame: 92, endZoom: 1.10)
         ),
     ]
