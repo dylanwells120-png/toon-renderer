@@ -53,9 +53,19 @@ per-frame status, can be cancelled, and use the same Metal pipelines as the
 preview. Finished shots get a thumbnail and a "Play result" preview in the
 window. PNG sequences and `.mp4` files go to `out/`.
 
-## Phase 5 — Episode project files
+## Phase 5 — Episode project files (in progress)
 
 One project file per episode (`.toonproj`, JSON) holds the scenes, shots,
 timelines, render settings, character poses and queue presets. Opening a
 project restores every shot, camera and setting; saving is atomic. Scenes and
 shots can be copied between episodes from the project menu.
+
+Implemented in `Sources/ToonCore/ProjectDocument.swift` and the app: `.toonproj`
+stores ordered shots with each shot's complete `SceneDocument`, saves
+atomically, and packages each shot's GLB dependencies in a neighboring
+`Assets/` folder. The File and Project menus create/open/save projects, import
+scenes as shots, and add/rename/duplicate/delete/navigate shots.
+
+Still to do: a visual shot browser and reordering, copying scenes/shots between
+projects, and queue presets. Project files and their `Assets/` folders must
+remain together when moved.

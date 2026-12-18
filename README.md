@@ -217,9 +217,11 @@ In Blender:
 What the loader reads today: meshes (positions, normals, triangles, u8/u16/u32
 indices), node hierarchy with matrix or translation/rotation/scale, material
 base color, roughness (`roughnessFactor`) and emissive color
-(`emissiveFactor`), and one perspective camera. It computes normals if a mesh
-has none. Not yet: textures, skinning, shape keys, animation clips, morph
-targets, multiple buffers, lights from the file.
+(`emissiveFactor`), skin joints and weights, inverse bind matrices, and the
+first perspective camera. It computes normals if a mesh has none. Not yet:
+textures, animation clips, morph targets, multiple buffers, or lights from the
+file. Rigged characters can be posed and their poses captured in the editor;
+animation clips authored in Blender are not imported.
 
 ### Rebuild the toon sample with Blender
 
@@ -246,9 +248,27 @@ swift run ToonRenderer --glb samples/toon_sample_blender.glb --style toon
   `frame_offset` for Arthur.
 - Rendering a frame never depends on wall-clock time. The same scene, camera,
   and frame give the same image.
-- There are no keyframes or file animation yet. The built-in stop-motion
-  animator moves the named Sakerton nodes with a pure function of the stepped
-  time, so the same frame always gives the same pose.
+- The editor supports keyframes for object transforms, camera transforms and
+  FOV, light color and intensity, and captured character joint poses. Keys and
+  poses are stored in the `.toonscene` file and support Constant/Hold, Linear
+  and Ease interpolation. The built-in stop-motion animator also moves the
+  named Sakerton nodes with a pure function of stepped time. Blender-authored
+  glTF animation clips are not imported.
+
+## Episode projects
+
+The core `.toonproj` format stores an ordered list of shots, with each shot's
+complete editable scene document embedded in the project. Use **File → New
+Project from Current Scene…** or **Open Project…**; **Save** and **Save As…**
+work with the active project. The **Project** menu imports a `.toonscene` or
+`.glb` as a shot, adds the current scene as a shot, renames/duplicates/deletes
+shots, and navigates to the previous or next shot.
+
+Saving copies each shot's source and imported `.glb` files into an `Assets/`
+folder next to the `.toonproj`; keep the project file and that folder together
+when moving or backing up an episode. Scene state is embedded and project saves
+are atomic. Shot order is insertion order; a visual shot browser, drag
+reordering, and copying shots between projects are not implemented yet.
 
 ## Project layout
 
@@ -259,6 +279,7 @@ Sources/
     Math.swift                   Vec3, Vec4, Quaternion, Mat4 (column-major, orthographic)
     Scene.swift                  materials (roughness, emissive), meshes, instances, camera
     GLBLoader.swift              .glb container + glTF scene reader
+    ProjectDocument.swift        episode project and ordered shot model
     Timeline.swift               frame-accurate timeline + stop-motion stepping
     StopMotion.swift             procedural stop-motion idle motion for Sakerton nodes
     Style.swift                  RenderStyle (clay/toon), ClayStyle, ToonStyle, RenderSettings
@@ -272,7 +293,7 @@ Sources/
     main.swift                   CLI parsing, frame export mode, window mode
     AppDelegate.swift            window, controls, timeline playback, MTKView drawing
     RenderView.swift             MTKView subclass with orbit/zoom mouse input
-Tests/ToonCoreTests/             XCTest: math, camera, timeline, styles, stop-motion, CLI, .glb loading
+Tests/ToonCoreTests/             XCTest: core, studio workflow, project persistence and .glb loading
 blender/make_sakerton_sample_scene.py  builds the Sakerton sample in Blender and exports .glb
 blender/make_sample_scene.py           builds the toon sample in Blender and exports .glb
 tools/generate_sakerton_sample_glb.py  writes samples/sakerton_state_a_set01.glb without Blender
@@ -335,7 +356,7 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-74 tests cover:
+146 tests cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -356,8 +377,15 @@ swift test
   and the starting orbit camera, default framing, focus distance and f-stop.
 - `CLIOptionsTests`: defaults, style/step/fstop/focus options, render mode,
   help, invalid and missing values.
+- `KeyframeTests`, `RiggingTests`, `SceneDocumentTests` and
+  `StudioWorkflowTests`: key evaluation, skeletal pose/skinning, document
+  persistence and validation, editor workflows, asset import, and viewport
+  picking/drag math.
+- `ProjectDocumentTests`: ordered shot persistence, duplicate/remove
+  operations, relative geometry resolution and invalid project rejection.
 
-On the M2 (cannot run on Linux):
+On the target MacBook Air M2, run these manual smoke checks (automated tests
+and builds do not verify runtime shader compilation or sustained performance):
 
 1. `swift test` passes.
 2. `swift run ToonRenderer` opens a window showing Sakerton (charcoal clay
@@ -376,25 +404,24 @@ On the M2 (cannot run on Linux):
 
 ## What was verified, and what was not
 
-Verified on the Linux build machine (Swift 6.0.3): `swift test` (74 tests, all
-pass), `swift build`, Python syntax checks of both generators, and syntax
-parsing of every macOS-only Swift file.
-
-Not verified here: compiling against Metal/AppKit, compiling the Metal shader
-source, running the app, and running the Blender scripts. Those need the Mac.
-If the M2 build reports an error, send me the exact compiler message and I
-will fix it.
+In the current macOS environment, `swift test` passes all 146 tests and
+`swift build` succeeds. These checks do not launch the app or exercise runtime
+Metal shader compilation. The app's visual output, Blender scripts, and
+sustained performance on the target MacBook Air M2 still need the manual
+checks above.
 
 ## Known limits (on purpose, for now)
 
-- Static `.glb` scenes plus the built-in procedural stop-motion idle motion;
-  no animation clips from the file yet.
+- Blender-authored glTF animation clips and morph targets are not imported.
+  Motion currently comes from editor keyframes/captured rig poses and the
+  built-in procedural stop-motion animator.
 - No textures, transparency, or screen-space outlines.
 - One shadow-casting key light in clay mode; no point lights from the file
   (lamp and stove glow come from emissive materials).
 - Depth of field is a single-pass disc blur, not a physically exact bokeh.
 - Inverted-hull outlines can show small breaks on hard edges of boxes; smooth
   shapes (spheres, organic sculpts) look best.
-- One camera: the first perspective camera found in the file.
-- PNG export only; no image sequence command yet (the timeline and export
-  are ready for it).
+- GLB import reads only the first perspective camera in the file (additional
+  cameras can be created in the editor).
+- PNG export is single-frame only; there is no image-sequence, render-queue,
+  video, or audio workflow yet.

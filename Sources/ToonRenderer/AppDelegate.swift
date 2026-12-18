@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var baseScene: Scene?
     private var document: SceneDocument?
     private var currentSceneURL: URL?
+    private var episodeProject: EpisodeProject?
+    private var activeShotID: UUID?
 
     private var renderer: MetalRenderer?
     private var commandQueue: MTLCommandQueue?
@@ -221,14 +223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard isDirty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Save changes before quitting?"
-        alert.informativeText = "Your scene has unsaved changes."
+        alert.informativeText = "Your scene or project has unsaved changes."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Don't Save")
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            return saveDocument(forceDialog: false) ? .terminateNow : .terminateCancel
+            return saveCurrentDocument(forceDialog: false) ? .terminateNow : .terminateCancel
         }
         if response == .alertSecondButtonReturn {
             return .terminateCancel
@@ -279,6 +281,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         saveAs.keyEquivalentModifierMask = [.command, .shift]
         saveAs.target = self
         fileMenu.addItem(saveAs)
+
+        let openProject = NSMenuItem(title: "Open Project…", action: #selector(openProject), keyEquivalent: "")
+        openProject.target = self
+        fileMenu.addItem(openProject)
+
+        let newProject = NSMenuItem(
+            title: "New Project from Current Scene…",
+            action: #selector(createProjectFromCurrentScene),
+            keyEquivalent: ""
+        )
+        newProject.target = self
+        fileMenu.addItem(newProject)
+
+        let projectItem = NSMenuItem()
+        mainMenu.addItem(projectItem)
+        let projectMenu = NSMenu(title: "Project")
+        projectItem.submenu = projectMenu
+
+        let importShot = NSMenuItem(title: "Import Scene as Shot…", action: #selector(importSceneAsShot), keyEquivalent: "")
+        importShot.target = self
+        projectMenu.addItem(importShot)
+
+        let addShot = NSMenuItem(title: "Add Current Scene as Shot", action: #selector(addCurrentShot), keyEquivalent: "")
+        addShot.target = self
+        projectMenu.addItem(addShot)
+
+        let renameShot = NSMenuItem(title: "Rename Current Shot…", action: #selector(renameCurrentShot), keyEquivalent: "")
+        renameShot.target = self
+        projectMenu.addItem(renameShot)
+
+        let duplicateShot = NSMenuItem(title: "Duplicate Current Shot", action: #selector(duplicateCurrentShot), keyEquivalent: "")
+        duplicateShot.target = self
+        projectMenu.addItem(duplicateShot)
+
+        let deleteShot = NSMenuItem(title: "Delete Current Shot…", action: #selector(deleteCurrentShot), keyEquivalent: "")
+        deleteShot.target = self
+        projectMenu.addItem(deleteShot)
+
+        projectMenu.addItem(.separator())
+
+        let previousShot = NSMenuItem(title: "Previous Shot", action: #selector(previousShot), keyEquivalent: "")
+        previousShot.target = self
+        projectMenu.addItem(previousShot)
+
+        let nextShot = NSMenuItem(title: "Next Shot", action: #selector(nextShot), keyEquivalent: "")
+        nextShot.target = self
+        projectMenu.addItem(nextShot)
 
         fileMenu.addItem(.separator())
 
@@ -832,10 +881,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func updateTitle() {
         guard let doc = document else { return }
         let fileName = URL(fileURLWithPath: doc.glbPath).lastPathComponent
+        let displayName: String
+        if let project = episodeProject,
+           let activeShotID = activeShotID,
+           let shot = project.shots.first(where: { $0.id == activeShotID }) {
+            displayName = "\(project.name) — \(shot.name)"
+        } else {
+            displayName = doc.name
+        }
         let dirtyMark = isDirty ? " •" : ""
-        window?.title = "Toon Studio \(ToonStudioVersion.version) — \(doc.name) [\(doc.style.rawValue)]\(dirtyMark)"
+        window?.title = "Toon Studio \(ToonStudioVersion.version) — \(displayName) [\(doc.style.rawValue)]\(dirtyMark)"
         window?.isDocumentEdited = isDirty
-        titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects\(dirtyMark)"
+        titleLabel?.stringValue = "\(displayName) · \(fileName) · \(doc.objects.count) objects\(dirtyMark)"
         versionLabel?.stringValue = "v\(ToonStudioVersion.version)"
     }
 
@@ -856,14 +913,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard isDirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Save changes before continuing?"
-        alert.informativeText = "Your scene has unsaved changes."
+        alert.informativeText = "Your scene or project has unsaved changes."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Don't Save")
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            return saveDocument(forceDialog: false)
+            return saveCurrentDocument(forceDialog: false)
         }
         if response == .alertSecondButtonReturn {
             return false
@@ -881,6 +938,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         do {
             let doc = try SceneDocument.load(from: url)
             let base = try doc.loadBaseScene(relativeTo: url)
+            episodeProject = nil
+            activeShotID = nil
             applyDocument(doc, base: base, url: url)
             statusMessage("Opened \(url.lastPathComponent)")
         } catch {
@@ -888,12 +947,327 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
+    @objc private func openProject() {
+        guard confirmDiscardIfNeeded() else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "toonproj") ?? .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let project = try EpisodeProject.load(from: url)
+            guard let firstShot = project.shots.first else {
+                throw EpisodeProjectError.invalidProject("project has no shots")
+            }
+            let base = try project.loadBaseScene(forShot: firstShot.id, relativeTo: url)
+            episodeProject = project
+            activeShotID = firstShot.id
+            applyDocument(firstShot.sceneDocument, base: base, url: url)
+            statusMessage("Opened project '\(project.name)' — \(firstShot.name)")
+        } catch {
+            presentError("Could not open project", error.localizedDescription)
+        }
+    }
+
+    @objc private func createProjectFromCurrentScene() {
+        guard confirmDiscardIfNeeded(), let doc = document else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "toonproj") ?? .json]
+        panel.nameFieldStringValue = "\(doc.name).toonproj"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let shot = EpisodeShot(name: "Shot 01", sceneDocument: doc)
+        let project = EpisodeProject(name: doc.name, shots: [shot])
+        do {
+            let packaged = try project.savePackaged(to: url, resolvingAssetsRelativeTo: currentSceneURL)
+            episodeProject = packaged
+            activeShotID = shot.id
+            if let packagedDocument = packaged.shots.first(where: { $0.id == shot.id })?.sceneDocument {
+                document = packagedDocument
+                editorPanel?.document = packagedDocument
+            }
+            currentSceneURL = url
+            isDirty = false
+            refreshLibrary()
+            updateTitle()
+            statusMessage("Created project '\(packaged.name)' with packaged shot assets")
+        } catch {
+            presentError("Could not create project", error.localizedDescription)
+        }
+    }
+
     @objc private func saveScene() {
-        _ = saveDocument(forceDialog: false)
+        _ = saveCurrentDocument(forceDialog: false)
     }
 
     @objc private func saveSceneAs() {
-        _ = saveDocument(forceDialog: true)
+        _ = saveCurrentDocument(forceDialog: true)
+    }
+
+    @discardableResult
+    private func saveCurrentDocument(forceDialog: Bool) -> Bool {
+        if episodeProject != nil {
+            return saveProject(forceDialog: forceDialog)
+        }
+        return saveDocument(forceDialog: forceDialog)
+    }
+
+    @discardableResult
+    private func saveProject(forceDialog: Bool) -> Bool {
+        guard var project = episodeProject,
+              let activeShotID = activeShotID,
+              let document = document,
+              let shotIndex = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
+            return false
+        }
+        project.shots[shotIndex].sceneDocument = document
+
+        var targetURL = currentSceneURL
+        if forceDialog || targetURL == nil {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [UTType(filenameExtension: "toonproj") ?? .json]
+            if let currentURL = currentSceneURL {
+                panel.directoryURL = currentURL.deletingLastPathComponent()
+                panel.nameFieldStringValue = currentURL.lastPathComponent
+            } else {
+                panel.nameFieldStringValue = "\(project.name).toonproj"
+            }
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            targetURL = url
+        }
+        guard let url = targetURL else { return false }
+
+        do {
+            let packaged = try project.savePackaged(to: url, resolvingAssetsRelativeTo: currentSceneURL)
+            episodeProject = packaged
+            if let packagedDocument = packaged.shots.first(where: { $0.id == activeShotID })?.sceneDocument {
+                self.document = packagedDocument
+                editorPanel?.document = packagedDocument
+            }
+            currentSceneURL = url
+            isDirty = false
+            refreshLibrary()
+            updateTitle()
+            statusMessage("Saved project '\(packaged.name)' to \(url.path)")
+            return true
+        } catch {
+            presentError("Could not save project", error.localizedDescription)
+            return false
+        }
+    }
+
+    private func storeActiveShotInProject() -> Bool {
+        guard var project = episodeProject,
+              let activeShotID = activeShotID,
+              let document = document,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
+            return false
+        }
+        project.shots[index].sceneDocument = document
+        episodeProject = project
+        return true
+    }
+
+    private func switchToShot(_ shotID: UUID) {
+        guard shotID != activeShotID,
+              let project = episodeProject,
+              let projectURL = currentSceneURL,
+              let shot = project.shots.first(where: { $0.id == shotID }) else {
+            return
+        }
+        _ = storeActiveShotInProject()
+        guard let updatedProject = episodeProject else { return }
+        do {
+            let base = try updatedProject.loadBaseScene(forShot: shotID, relativeTo: projectURL)
+            activeShotID = shotID
+            applyDocument(shot.sceneDocument, base: base, url: projectURL)
+            isDirty = true
+            updateTitle()
+            statusMessage("Switched to shot '\(shot.name)'")
+        } catch {
+            isDirty = true
+            updateTitle()
+            presentError("Could not open shot", error.localizedDescription)
+        }
+    }
+
+    @objc private func addCurrentShot() {
+        guard storeActiveShotInProject(), var project = episodeProject, let document = document else {
+            statusMessage("Open or create an episode project first.", isError: true)
+            return
+        }
+        let shot = project.addShot(
+            name: String(format: "Shot %02d", project.shots.count + 1),
+            sceneDocument: document
+        )
+        episodeProject = project
+        activeShotID = shot.id
+        isDirty = true
+        updateTitle()
+        statusMessage("Added shot '\(shot.name)'")
+    }
+
+    @objc private func importSceneAsShot() {
+        guard storeActiveShotInProject(),
+              var project = episodeProject,
+              let projectURL = currentSceneURL else {
+            statusMessage("Save or open an episode project before importing a shot.", isError: true)
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "toonscene") ?? .json,
+            UTType(filenameExtension: "glb") ?? .data,
+        ]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let importedDocument: SceneDocument
+            let importedBase: Scene
+            if url.pathExtension.lowercased() == "toonscene" {
+                let sourceDocument = try SceneDocument.load(from: url)
+                importedBase = try sourceDocument.loadBaseScene(relativeTo: url)
+                importedDocument = absoluteResourceReferences(in: sourceDocument, relativeTo: url)
+            } else {
+                importedBase = try GLBLoader.load(contentsOf: url)
+                importedDocument = SceneDocument(
+                    importing: importedBase,
+                    name: importedBase.name,
+                    glbPath: url.standardizedFileURL.path
+                )
+            }
+
+            let shotName = importedDocument.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? url.deletingPathExtension().lastPathComponent
+                : importedDocument.name
+            let shot = project.addShot(name: shotName, sceneDocument: importedDocument)
+            episodeProject = project
+            activeShotID = shot.id
+            applyDocument(importedDocument, base: importedBase, url: projectURL)
+            isDirty = true
+            updateTitle()
+            statusMessage("Imported '\(shot.name)' as a new shot")
+        } catch {
+            presentError("Could not import shot", error.localizedDescription)
+        }
+    }
+
+    private func absoluteResourceReferences(in source: SceneDocument, relativeTo url: URL) -> SceneDocument {
+        var result = source
+        result.glbPath = source.resolveGLBURL(relativeTo: url).standardizedFileURL.path
+        if var assets = source.assets {
+            for index in assets.indices {
+                assets[index].glbPath = source
+                    .resolveResourceURL(assets[index].glbPath, relativeTo: url)
+                    .standardizedFileURL.path
+            }
+            result.assets = assets
+        }
+        return result
+    }
+
+    @objc private func renameCurrentShot() {
+        guard var project = episodeProject,
+              let activeShotID = activeShotID,
+              let shot = project.shots.first(where: { $0.id == activeShotID }) else {
+            statusMessage("Open a project and select a shot first.", isError: true)
+            return
+        }
+
+        let nameField = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        nameField.stringValue = shot.name
+        let alert = NSAlert()
+        alert.messageText = "Rename Shot"
+        alert.accessoryView = nameField
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard project.renameShot(activeShotID, to: nameField.stringValue) else {
+            statusMessage("Shot name cannot be empty.", isError: true)
+            return
+        }
+        episodeProject = project
+        isDirty = true
+        updateTitle()
+        statusMessage("Renamed shot to '\(nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))'")
+    }
+
+    @objc private func duplicateCurrentShot() {
+        guard storeActiveShotInProject(), var project = episodeProject,
+              let activeShotID = activeShotID,
+              let copy = project.duplicateShot(activeShotID) else {
+            statusMessage("Open a project and select a shot first.", isError: true)
+            return
+        }
+        episodeProject = project
+        self.activeShotID = copy.id
+        isDirty = true
+        updateTitle()
+        statusMessage("Duplicated shot as '\(copy.name)'")
+    }
+
+    @objc private func deleteCurrentShot() {
+        guard var project = episodeProject,
+              let activeShotID = activeShotID,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
+            statusMessage("Open a project and select a shot first.", isError: true)
+            return
+        }
+        guard project.shots.count > 1 else {
+            statusMessage("A project must keep at least one shot.", isError: true)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Delete shot '\(project.shots[index].name)'?"
+        alert.informativeText = "This removes the shot from the project. Its GLB files are left untouched."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete Shot")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let replacementIndex = index == 0 ? 1 : index - 1
+        let replacement = project.shots[replacementIndex]
+        guard let projectURL = currentSceneURL else { return }
+        let base: Scene
+        do {
+            base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+        } catch {
+            presentError("Could not open replacement shot", error.localizedDescription)
+            return
+        }
+
+        _ = project.removeShot(activeShotID)
+        episodeProject = project
+        self.activeShotID = replacement.id
+        applyDocument(replacement.sceneDocument, base: base, url: projectURL)
+        isDirty = true
+        updateTitle()
+        statusMessage("Deleted shot; now viewing '\(replacement.name)'")
+    }
+
+    @objc private func previousShot() {
+        guard let project = episodeProject, let activeShotID = activeShotID,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }),
+              index > 0 else {
+            statusMessage("There is no previous shot.", isError: true)
+            return
+        }
+        switchToShot(project.shots[index - 1].id)
+    }
+
+    @objc private func nextShot() {
+        guard let project = episodeProject, let activeShotID = activeShotID,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }),
+              index + 1 < project.shots.count else {
+            statusMessage("There is no next shot.", isError: true)
+            return
+        }
+        switchToShot(project.shots[index + 1].id)
     }
 
     /// Saves to the current `.toonscene` when there is one, otherwise shows

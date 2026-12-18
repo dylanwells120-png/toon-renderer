@@ -43,9 +43,10 @@ public enum GLBError: Error, Equatable, CustomStringConvertible, LocalizedError 
 ///
 /// Supported: the embedded binary buffer, triangle lists, positions, normals
 /// (computed if missing), indices (u8/u16/u32), node matrices and TRS
-/// transforms, pbrMetallicRoughness base color, and one perspective camera.
-/// Not supported yet: textures, skinning, morph targets, animation, multiple
-/// buffers, and non-triangle primitives.
+/// transforms, pbrMetallicRoughness base color, roughness and emissive
+/// factors, skin joints/weights/inverse bind matrices, and the first
+/// perspective camera. Not supported yet: textures, morph targets, animation
+/// clips, multiple buffers, and non-triangle primitives.
 public enum GLBLoader {
     public static func load(contentsOf url: URL) throws -> Scene {
         let data = try Data(contentsOf: url)
