@@ -131,9 +131,19 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "Pro animation: sculpt, bucket, smudge, motion, FX",
+            body: """
+            - Sculpt (S): drag near drawn strokes to push their points with a soft falloff — Size is the radius, Density the strength. Shift+S smooths wobbly points toward their neighbors; Option+S pinches points toward the cursor (taper a limb, sharpen a silhouette). One undo per drag. Sculpting a held cel keys a new cel at the playhead so earlier frames keep the old drawing. Sculpt moves stroke points; imported raster cels do not bend.
+            - Fill bucket (F) now flood-fills inside ink outlines: click inside a closed (or nearly closed — small gaps are sealed automatically) outline and the region fills under the lines with the current color. Clicking an existing fill recolors it; clicking empty stage paints the background, as before.
+            - Smudge (M): drag through wet paint to pick it up and smear it along the drag — Size is the brush, Density the strength. The smear is stored as a patch over the cel, so the original strokes stay underneath and undo removes the smear.
+            - Motion with easing: select a layer, set Position/Rotation/Scale/Pivot in the Layer Transform card, pick an Easing (Hold, Linear, Ease In, Ease Out, Ease In-Out), and Set Transform Key at the playhead. Key another pose later and the layer moves between them with that easing — ease-out for landings, ease-in for take-offs. With two or more keys the motion path draws on the canvas (amber dashed line, diamond keys, white dot = playhead). Delete Key removes the key at the playhead.
+            - Effects layers: Add FX Layer (sparkles icon in the toolbar, or the Effects card) adds a procedural layer — Rain, Steam/Fog, Flicker, Glow, Shadow Wipe — rendered the same in canvas and export, frame by frame, no drawings needed. Select the FX layer and tune Effect / Amount / Speed in the Effects card (color comes from the color well); Key Amount keys the amount at the playhead so rain can fade in or a flicker can die out. FX layers stack like any layer — put rain above the character, steam behind.
+            """
+        ),
+        Section(
             title: "AI control (MCP)",
             body: """
-            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Copilot requests are studio_2d_copilot_list_requests, studio_2d_copilot_get_request and studio_2d_copilot_fulfill. Live edits apply to the open 2D window with undo.
+            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Copilot requests are studio_2d_copilot_list_requests, studio_2d_copilot_get_request and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing). Live edits apply to the open 2D window with undo.
             """
         ),
         Section(
@@ -152,8 +162,10 @@ public enum StudioGuide {
             P — Paint
             A — Airbrush
             E — Eraser (Option+E deletes whole strokes)
-            F — Fill bucket
+            F — Fill bucket (flood-fills inside ink outlines)
             I — Picker (eyedropper)
+            S — Sculpt (push stroke points; Shift+S smooth, Option+S pinch)
+            M — Smudge (smear wet paint)
             [ — Smaller brush
             ] — Bigger brush
             Cmd+Z — Undo

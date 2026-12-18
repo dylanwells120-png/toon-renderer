@@ -277,12 +277,7 @@ extension TwoDAnimationDocument {
             guard frame >= start.frame, frame <= end.frame else { continue }
             if frame == end.frame || end.frame == start.frame { return state(end) }
             let t = Float(frame - start.frame) / Float(end.frame - start.frame)
-            let amount: Float
-            switch start.interpolation {
-            case .constant: amount = 0
-            case .linear: amount = t
-            case .ease: amount = t * t * (3 - 2 * t)
-            }
+            let amount = start.interpolation.amount(at: t)
             return TwoDCameraState(
                 center: TwoDPoint(
                     start.center.x + (end.center.x - start.center.x) * amount,

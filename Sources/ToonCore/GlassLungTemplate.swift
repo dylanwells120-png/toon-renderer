@@ -236,10 +236,12 @@ public enum GlassLungTemplate {
                 + "swap per frame.",
             actions: [
                 "Select the Paint / fixes layer before painting over cels.",
-                "Eraser (E) removes paint; Option+Eraser deletes whole strokes. Fill (F) and Picker (I) match colors.",
+                "Eraser (E) removes paint; Option+Eraser deletes whole strokes. Fill (F) flood-fills inside ink outlines; Picker (I) matches colors.",
+                "Sculpt (S) pushes drawn lines into shape (Shift+S smooths, Option+S pinches); Smudge (M) smears wet paint.",
                 "Add a Switch Layer for mouths/blinks you swap on the exposure sheet.",
+                "Add an FX Layer (rain, steam, flicker, glow, shadow wipe) and tune Amount/Speed in the Effects card; Key Amount fades it over time.",
             ],
-            feature: "Paint / fixes layer + brushes, Eraser (E), Fill (F), Picker (I), Switch layers",
+            feature: "Paint / fixes layer + brushes, Eraser (E), Fill bucket (F) flood-fills inside ink, Sculpt (S), Smudge (M), Picker (I), Switch layers, FX layers (rain/steam/flicker/glow/shadow wipe)",
             exampleSceneID: "catwalk-discovery"
         ),
         Lesson(
@@ -254,8 +256,9 @@ public enum GlassLungTemplate {
                 "Open the Catwalk Discovery cel scene and Play the push-in.",
                 "Set camera keyframes for push-ins and pans.",
                 "Set per-layer parallax (background ~0.5, foreground 1).",
+                "Key a layer's transform with easing (Layer Transform card): Set Transform Key at two poses and watch the motion path on canvas.",
             ],
-            feature: "Camera keyframes + per-layer parallaxFactor",
+            feature: "Camera keyframes + per-layer parallaxFactor + layer transform keys with easing (Hold/Linear/Ease In/Out/In-Out) and motion-path preview",
             exampleSceneID: "catwalk-discovery"
         ),
         Lesson(

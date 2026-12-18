@@ -184,13 +184,20 @@ public enum TwoDLookMedia {
 
         let background = look.graded(document.backgroundColor)
         context.setFillColor(red: CGFloat(background.x), green: CGFloat(background.y),
-                             blue: CGFloat(background.z), alpha: 1)
+                             blue: CGFloat(background.z),
+                             alpha: CGFloat(document.backgroundColor.w))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setLineCap(.round)
         context.setLineJoin(.round)
 
         for entry in document.flattenedLayers where document.isLayerVisible(entry.layer.id, atFrame: frame) {
             let layer = entry.layer
+            if layer.kind == .fx, let fx = layer.fx {
+                drawFX(
+                    fx, frame: frame, layer: layer, document: document,
+                    output: output, context: context)
+                continue
+            }
             guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: frame)
             else { continue }
             // Full point mapping for this layer: local -> world (cutout
@@ -260,6 +267,23 @@ public enum TwoDLookMedia {
                     opacity: opacity, map: map, context: context)
             }
 
+            // Flood-fill mask regions (bucket), shade copy first.
+            for maskFill in cel.maskFills {
+                if let shade = maskFill.shadeColor {
+                    drawMaskFill(maskFill, offset: maskFill.shadeOffset,
+                                 color: look.graded(shade), opacity: opacity,
+                                 map: map, context: context)
+                }
+                drawMaskFill(maskFill, offset: .zero,
+                             color: look.graded(maskFill.color), opacity: opacity,
+                             map: map, context: context)
+            }
+
+            // Smudge patches over fills, under ink.
+            for patch in cel.patches {
+                drawPatch(patch, opacity: opacity, map: map, context: context)
+            }
+
             // Ink strokes on top. Brush strokes stamp the same dabs
             // the canvas draws (shared core math in TwoDBrush.swift).
             for stroke in cel.strokes where !stroke.points.isEmpty {
@@ -312,6 +336,168 @@ public enum TwoDLookMedia {
 
         guard let scene = context.makeImage() else { return nil }
         return applyLook(scene, look: look, frame: frame, width: width, height: height)
+    }
+
+    private static func drawMaskFill(
+        _ fill: TwoDMaskFill, offset: TwoDPoint, color: Vec4,
+        opacity: CGFloat, map: (TwoDPoint) -> CGPoint, context: CGContext
+    ) {
+        context.setFillColor(
+            red: CGFloat(color.x), green: CGFloat(color.y),
+            blue: CGFloat(color.z), alpha: CGFloat(color.w) * opacity)
+        for rect in fill.rects(offset: offset) {
+            let a = map(TwoDPoint(rect.x, rect.y))
+            let b = map(TwoDPoint(rect.x + rect.width, rect.y + rect.height))
+            context.fill(CGRect(
+                x: min(a.x, b.x), y: min(a.y, b.y),
+                width: abs(b.x - a.x), height: abs(b.y - a.y)))
+        }
+    }
+
+    private static func drawPatch(
+        _ patch: TwoDRasterPatch, opacity: CGFloat,
+        map: (TwoDPoint) -> CGPoint, context: CGContext
+    ) {
+        guard let image = cgImage(from: patch.buffer) else { return }
+        let origin = map(.zero)
+        let xAxis = map(TwoDPoint(1, 0))
+        let yAxis = map(TwoDPoint(0, 1))
+        let affine = CGAffineTransform(
+            a: xAxis.x - origin.x, b: xAxis.y - origin.y,
+            c: yAxis.x - origin.x, d: yAxis.y - origin.y,
+            tx: origin.x, ty: origin.y)
+        context.saveGState()
+        context.concatenate(affine)
+        context.setAlpha(opacity)
+        context.translateBy(
+            x: CGFloat(patch.x),
+            y: CGFloat(patch.y + Float(patch.height) * patch.scale))
+        context.scaleBy(x: CGFloat(patch.scale), y: -CGFloat(patch.scale))
+        context.draw(image, in: CGRect(
+            x: 0, y: 0, width: CGFloat(patch.width), height: CGFloat(patch.height)))
+        context.restoreGState()
+    }
+
+    public static func cgImage(from buffer: TwoDRGBABuffer) -> CGImage? {
+        guard buffer.isValid,
+              let provider = CGDataProvider(data: Data(buffer.pixels) as CFData)
+        else { return nil }
+        return CGImage(
+            width: buffer.width, height: buffer.height,
+            bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: buffer.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(
+                rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true,
+            intent: .defaultIntent)
+    }
+
+    /// Renders one layer's exposed cel alone on transparency, in
+    /// cel-local stage coordinates — the bucket/smudge working image.
+    public static func renderCelBuffer(
+        document: TwoDAnimationDocument, layerID: UUID, frame: Int,
+        scale: Float = 0.5, documentDirectory: URL?
+    ) -> TwoDRGBABuffer? {
+        guard let layer = document.layers.first(where: { $0.id == layerID })
+        else { return nil }
+        var solo = document
+        var soloLayer = layer
+        soloLayer.parentID = nil
+        soloLayer.transformKeyframes = []
+        soloLayer.parallaxFactor = 1
+        soloLayer.opacity = 1
+        solo.layers = [soloLayer]
+        solo.cameraKeyframes = []
+        solo.look = .none
+        solo.backgroundColor = Vec4(0, 0, 0, 0)
+        let width = max(Int(Float(document.width) * scale), 1)
+        let height = max(Int(Float(document.height) * scale), 1)
+        var cache: [String: CGImage] = [:]
+        guard let image = renderFrame(
+            document: solo, frame: frame, width: width, height: height,
+            documentDirectory: documentDirectory, imageCache: &cache)
+        else { return nil }
+        return rgbaBuffer(from: image)
+    }
+
+    public static func rgbaBuffer(from image: CGImage) -> TwoDRGBABuffer? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        // CG y-up vs buffer y-down: flip while drawing.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return nil }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        return TwoDRGBABuffer(
+            width: width, height: height,
+            pixels: Array(UnsafeBufferPointer(start: bytes, count: width * height * 4)))
+    }
+
+    private static func drawFX(
+        _ fx: TwoDFXSettings, frame: Int, layer: TwoDLayer,
+        document: TwoDAnimationDocument,
+        output: (TwoDPoint) -> CGPoint, context: CGContext
+    ) {
+        func map(_ point: TwoDPoint) -> CGPoint {
+            let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame)
+                ?? point
+            let camera = document.cameraPoint(
+                world, parallaxFactor: layer.parallaxFactor, atFrame: frame)
+            return output(camera)
+        }
+        let unit = hypot(map(TwoDPoint(1, 0)).x - map(.zero).x,
+                         map(TwoDPoint(1, 0)).y - map(.zero).y)
+        let opacity = CGFloat(layer.opacity)
+        for primitive in TwoDFXGenerator.primitives(
+            settings: fx, frame: frame,
+            stageWidth: document.width, stageHeight: document.height) {
+            context.saveGState()
+            if primitive.screenBlend { context.setBlendMode(.screen) }
+            let color = document.look.graded(primitive.color)
+            let alpha = CGFloat(primitive.alpha * color.w) * opacity
+            context.setFillColor(
+                red: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: alpha)
+            context.setStrokeColor(
+                red: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: alpha)
+            switch primitive.shape {
+            case .line(let from, let to, let width):
+                context.setLineWidth(max(CGFloat(width) * unit, 0.5))
+                context.beginPath()
+                context.move(to: map(from))
+                context.addLine(to: map(to))
+                context.strokePath()
+            case .ellipse(let center, let radiusX, let radiusY):
+                let a = map(TwoDPoint(center.x - radiusX, center.y - radiusY))
+                let b = map(TwoDPoint(center.x + radiusX, center.y + radiusY))
+                context.fillEllipse(in: CGRect(
+                    x: min(a.x, b.x), y: min(a.y, b.y),
+                    width: abs(b.x - a.x), height: abs(b.y - a.y)))
+            case .rect(let x, let y, let width, let height):
+                let a = map(TwoDPoint(x, y))
+                let b = map(TwoDPoint(x + width, y + height))
+                context.fill(CGRect(
+                    x: min(a.x, b.x), y: min(a.y, b.y),
+                    width: abs(b.x - a.x), height: abs(b.y - a.y)))
+            case .polygon(let points):
+                guard points.count >= 3 else { break }
+                context.beginPath()
+                context.move(to: map(points[0]))
+                for point in points.dropFirst() { context.addLine(to: map(point)) }
+                context.closePath()
+                context.fillPath()
+            }
+            context.restoreGState()
+        }
     }
 
     private static func drawPolygon(

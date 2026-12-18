@@ -8,12 +8,21 @@ public enum KeyInterpolation: String, Codable, Sendable, CaseIterable {
     case linear
     /// Smooth ease in and out (smoothstep) between the two keys.
     case ease
+    /// Slow start, fast finish.
+    case easeIn = "ease_in"
+    /// Fast start, slow finish (settles into the pose).
+    case easeOut = "ease_out"
+    /// Smoothstep ease in and out (explicit name for `ease`).
+    case easeInOut = "ease_in_out"
 
     public var displayName: String {
         switch self {
         case .constant: return "Constant (Hold)"
         case .linear: return "Linear"
         case .ease: return "Ease"
+        case .easeIn: return "Ease In"
+        case .easeOut: return "Ease Out"
+        case .easeInOut: return "Ease In-Out"
         }
     }
 }
@@ -102,15 +111,7 @@ public struct KeyframeTrack: Codable, Equatable, Sendable {
             guard frame >= a.frame, frame <= b.frame else { continue }
             if b.frame == a.frame || frame == b.frame { return b.value }
             let t = Float(frame - a.frame) / Float(b.frame - a.frame)
-            let curved: Float
-            switch a.interpolation {
-            case .constant:
-                curved = 0
-            case .linear:
-                curved = t
-            case .ease:
-                curved = t * t * (3 - 2 * t)
-            }
+            let curved = a.interpolation.amount(at: t)
             return a.value + (b.value - a.value) * curved
         }
         return last.value

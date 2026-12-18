@@ -640,6 +640,9 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
     public var cels: [TwoDCelSpec]
     /// Switch-selection keys for a `switch` layer (children are alternatives).
     public var switchKeys: [TwoDSwitchKeySpec]?
+    /// Effect settings for an `fx` layer, e.g.
+    /// `"fx": {"kind": "rain", "amount": 0.8, "speed": 1.2}`.
+    public var fx: TwoDFXSpec?
 
     public init(
         name: String,
@@ -650,7 +653,8 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         follow: TwoDLagSpec? = nil,
         parallax: Float? = nil,
         cels: [TwoDCelSpec] = [],
-        switchKeys: [TwoDSwitchKeySpec]? = nil
+        switchKeys: [TwoDSwitchKeySpec]? = nil,
+        fx: TwoDFXSpec? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -661,10 +665,11 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         self.parallax = parallax
         self.cels = cels
         self.switchKeys = switchKeys
+        self.fx = fx
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, kind, parent, opacity, visible, follow, parallax, cels
+        case name, kind, parent, opacity, visible, follow, parallax, cels, fx
         case switchKeys = "switch_keys"
     }
 
@@ -679,6 +684,65 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         parallax = try container.decodeIfPresent(Float.self, forKey: .parallax)
         cels = try container.decodeIfPresent([TwoDCelSpec].self, forKey: .cels) ?? []
         switchKeys = try container.decodeIfPresent([TwoDSwitchKeySpec].self, forKey: .switchKeys)
+        fx = try container.decodeIfPresent(TwoDFXSpec.self, forKey: .fx)
+    }
+}
+
+/// Effect layer settings as written by an AI caller.
+public struct TwoDFXSpec: Codable, Equatable, Sendable {
+    public var kind: String
+    public var amount: Float?
+    public var speed: Float?
+    public var color: TwoDColorValue?
+    public var amountKeys: [TwoDFXAmountKeySpec]?
+
+    public init(kind: String, amount: Float? = nil, speed: Float? = nil,
+                color: TwoDColorValue? = nil,
+                amountKeys: [TwoDFXAmountKeySpec]? = nil) {
+        self.kind = kind; self.amount = amount; self.speed = speed
+        self.color = color; self.amountKeys = amountKeys
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, amount, speed, color
+        case amountKeys = "amount_keys"
+    }
+
+    public func settings() throws -> TwoDFXSettings {
+        guard let fxKind = TwoDFXKind.named(kind) else {
+            throw TwoDSceneBuilderError.invalid(
+                "fx kind \"\(kind)\" is not rain, steam, flicker, glow or shadow_wipe")
+        }
+        var keys: [TwoDFXAmountKeyframe] = []
+        for key in amountKeys ?? [] {
+            guard let interpolation = KeyInterpolation.named(
+                key.interpolation ?? "ease_in_out") else {
+                throw TwoDSceneBuilderError.invalid(
+                    "fx amount key interpolation must be hold, linear, ease_in, ease_out or ease_in_out")
+            }
+            keys.append(TwoDFXAmountKeyframe(
+                frame: key.frame, amount: key.amount,
+                interpolation: interpolation))
+        }
+        let settings = TwoDFXSettings(
+            kind: fxKind, amount: amount ?? 0.6, speed: speed ?? 1,
+            color: try color?.vec4(), amountKeyframes: keys)
+        guard settings.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "fx amount must be 0...1 and speed 0.05...8")
+        }
+        return settings
+    }
+}
+
+public struct TwoDFXAmountKeySpec: Codable, Equatable, Sendable {
+    public var frame: Int
+    public var amount: Float
+    public var interpolation: String?
+
+    public init(frame: Int, amount: Float, interpolation: String? = nil) {
+        self.frame = frame; self.amount = amount
+        self.interpolation = interpolation
     }
 }
 
@@ -705,14 +769,9 @@ public struct TwoDCameraKeySpec: Codable, Equatable, Sendable {
         } else {
             centerPoint = TwoDPoint(Float(stageWidth) / 2, Float(stageHeight) / 2)
         }
-        let mode: KeyInterpolation
-        switch interpolation?.lowercased() ?? "ease" {
-        case "constant": mode = .constant
-        case "linear": mode = .linear
-        case "ease": mode = .ease
-        default:
+        guard let mode = KeyInterpolation.named(interpolation ?? "ease") else {
             throw TwoDSceneBuilderError.invalid(
-                "camera interpolation must be constant, linear or ease")
+                "camera interpolation must be hold, linear, ease_in, ease_out or ease_in_out")
         }
         let key = TwoDCameraKeyframe(
             frame: frame, center: centerPoint, zoom: zoom ?? 1,
@@ -887,6 +946,10 @@ public enum TwoDSceneBuilder {
                     "mirror layer \"\(layer.name)\" follows another layer and cannot have its own cels"
                 )
             }
+            if layer.kind == .fx, !layer.cels.isEmpty {
+                throw TwoDSceneBuilderError.invalid(
+                    "fx layer \"\(layer.name)\" cannot have cels; it renders procedurally")
+            }
             if layer.kind == .switchGroup, !layer.cels.isEmpty {
                 throw TwoDSceneBuilderError.invalid(
                     "switch layer \"\(layer.name)\" cannot have its own cels; give the cels to its child layers"
@@ -940,12 +1003,21 @@ public enum TwoDSceneBuilder {
         // regardless of list order, then fill in cels.
         var idsByName: [String: UUID] = [:]
         for layerSpec in spec.layers {
+            var fxSettings: TwoDFXSettings?
+            if layerSpec.kind == .fx {
+                fxSettings = try (layerSpec.fx
+                    ?? TwoDFXSpec(kind: "rain")).settings()
+            } else if layerSpec.fx != nil {
+                throw TwoDSceneBuilderError.invalid(
+                    "layer \"\(layerSpec.name)\" has fx settings but kind is not \"fx\"")
+            }
             let layer = TwoDLayer(
                 name: layerSpec.name,
                 kind: layerSpec.kind,
                 isVisible: layerSpec.visible ?? true,
                 opacity: layerSpec.opacity ?? 1,
-                parallaxFactor: layerSpec.parallax ?? 1
+                parallaxFactor: layerSpec.parallax ?? 1,
+                fx: fxSettings
             )
             idsByName[layerSpec.name] = layer.id
             document.layers.append(layer)

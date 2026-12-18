@@ -332,3 +332,24 @@ cel splitting the hold, Palette Cleanup quantize/contrast/ink pass on
 a new layer, Director Check plain-language timing/camera/look notes.
 Guide section + template lessons 3-4 updated. Version 0.10.0 ->
 0.11.0 build 19.
+
+## Pro animation batch (0.12.0, 2026-12-18)
+
+Dylan: "ok do pro animation next" after the AI copilot. Built:
+Sculpt tool (S push / Shift+S smooth / Option+S pinch, falloff radius
+from Size, one undo per drag, held cels key at playhead); real
+flood-fill bucket (F renders cel at half res, tolerance + gap-closing
+dilation, mask fill under lines, old recolor/background fallback);
+Smudge tool (M, picks up and smears paint, cropped raster patch over
+cel, Density = strength); easing curves Hold/Linear/Ease In/Out/In-Out
+on layer transform keys + camera keys, motion-path preview on canvas,
+Easing picker + Delete Key in Layer Transform card; FX layers (rain,
+steam/fog, flicker, glow, shadow wipe) deterministic per frame in
+canvas + exporter, Effects card (preset/amount/speed/color/Key Amount
+with eased amount keys). MCP: studio_2d_sculpt, studio_2d_flood_fill,
+studio_2d_add_fx, studio_2d_set_transform_key; build_scene fx layers.
+Guide section + template lessons 7-8 updated; README manual check 21.
+Limits: sculpt bends stroke points only (not raster cels); smudge
+stacks patches (file growth); headless flood-fill cannot decode raster
+images; glow is procedural ellipses, not true halation. Version
+0.11.0 -> 0.12.0 build 20.

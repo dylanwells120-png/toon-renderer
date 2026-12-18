@@ -1,0 +1,985 @@
+import Foundation
+
+// MARK: - Pro animation batch (core model + math)
+//
+// Stroke sculpting, gap-closing flood fill, smudge, easing curves,
+// motion paths and procedural FX layers. Everything here is
+// platform-independent and unit-tested on Linux; the canvas and the
+// movie exporter render the same primitives/masks so what Dylan sees
+// is what exports.
+
+// MARK: Easing
+
+extension KeyInterpolation {
+    /// Eased amount for normalized time `t` (0...1) between two keys.
+    public func amount(at t: Float) -> Float {
+        let t = min(max(t, 0), 1)
+        switch self {
+        case .constant: return 0
+        case .linear: return t
+        case .easeIn: return t * t
+        case .easeOut: return 1 - (1 - t) * (1 - t)
+        case .ease, .easeInOut: return t * t * (3 - 2 * t)
+        }
+    }
+
+    /// Accepts "ease-in", "ease_out", "hold", "smooth", ...
+    public static func named(_ raw: String) -> KeyInterpolation? {
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_") {
+        case "constant", "hold", "step": .constant
+        case "linear": .linear
+        case "ease", "smooth", "ease_in_out", "easeinout": .easeInOut
+        case "ease_in", "easein", "in": .easeIn
+        case "ease_out", "easeout", "out": .easeOut
+        default: nil
+        }
+    }
+}
+
+// MARK: Mask fills + raster patches (bucket / smudge results)
+
+/// A flood-filled region stored as run-length rows, so the bucket can
+/// fill inside ink outlines without baking a whole-stage image.
+/// Coordinates are cel-local stage pixels; `scale` is stage pixels per
+/// mask pixel (2 = half resolution). `runs` is a flat list of
+/// (row, startX, length) triples in mask pixels, relative to (x, y).
+public struct TwoDMaskFill: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var x: Float
+    public var y: Float
+    public var scale: Float
+    public var color: Vec4
+    public var shadeColor: Vec4?
+    public var shadeOffset: TwoDPoint
+    public var runs: [Int]
+
+    public init(
+        id: UUID = UUID(), x: Float, y: Float, scale: Float = 1,
+        color: Vec4, shadeColor: Vec4? = nil,
+        shadeOffset: TwoDPoint = TwoDPoint(14, 18), runs: [Int]
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.scale = scale
+        self.color = color
+        self.shadeColor = shadeColor
+        self.shadeOffset = shadeOffset
+        self.runs = runs
+    }
+
+    public var isValid: Bool {
+        x.isFinite && y.isFinite && scale.isFinite && scale > 0 && scale <= 64
+            && runs.count % 3 == 0 && !runs.isEmpty && runs.count <= 3_000_000
+            && TwoDFill.isValidColor(color)
+            && (shadeColor.map(TwoDFill.isValidColor) ?? true)
+    }
+
+    /// Mask pixel count covered by the runs.
+    public var pixelCount: Int {
+        stride(from: 2, to: runs.count, by: 3).reduce(0) { $0 + max(runs[$1], 0) }
+    }
+
+    /// Builds a mask fill from a boolean mask (row-major, w×h).
+    public static func fromMask(
+        _ mask: [Bool], width: Int, height: Int,
+        originX: Float, originY: Float, scale: Float,
+        color: Vec4, shadeColor: Vec4? = nil
+    ) -> TwoDMaskFill? {
+        guard width > 0, height > 0, mask.count == width * height else { return nil }
+        var runs: [Int] = []
+        var minRow = height, maxRow = -1, minX = width
+        for row in 0..<height {
+            var column = 0
+            while column < width {
+                if mask[row * width + column] {
+                    let start = column
+                    while column < width, mask[row * width + column] { column += 1 }
+                    runs.append(contentsOf: [row, start, column - start])
+                    minRow = min(minRow, row)
+                    maxRow = max(maxRow, row)
+                    minX = min(minX, start)
+                } else {
+                    column += 1
+                }
+            }
+        }
+        guard maxRow >= 0 else { return nil }
+        // Rebase runs to the bounding box so stored coords stay small.
+        var rebased: [Int] = []
+        rebased.reserveCapacity(runs.count)
+        for index in stride(from: 0, to: runs.count, by: 3) {
+            rebased.append(contentsOf: [runs[index] - minRow, runs[index + 1] - minX, runs[index + 2]])
+        }
+        return TwoDMaskFill(
+            x: originX + Float(minX) * scale,
+            y: originY + Float(minRow) * scale,
+            scale: scale, color: color, shadeColor: shadeColor, runs: rebased)
+    }
+
+    /// Stage-space rects (x, y, width, height) for renderers. Adjacent
+    /// rows with identical spans merge into taller rects.
+    public func rects(offset: TwoDPoint = .zero) -> [(x: Float, y: Float, width: Float, height: Float)] {
+        var result: [(Float, Float, Float, Float)] = []
+        var open: [String: Int] = [:] // "start,length" -> result index
+        var lastRow = -2
+        for index in stride(from: 0, to: runs.count, by: 3) {
+            let row = runs[index], start = runs[index + 1], length = runs[index + 2]
+            guard length > 0 else { continue }
+            if row != lastRow + 1 { open.removeAll() }
+            lastRow = row
+            let key = "\(start),\(length)"
+            if let existing = open[key] {
+                result[existing].3 += scale
+            } else {
+                open[key] = result.count
+                result.append((
+                    x + Float(start) * scale + offset.x,
+                    y + Float(row) * scale + offset.y,
+                    Float(length) * scale, scale))
+            }
+        }
+        return result
+    }
+}
+
+/// A baked RGBA patch on a cel — the smudge tool's result. Stored
+/// inline (base64 via Codable Data) so it travels with the .toon2d;
+/// cropped to the smudged area, half resolution by default.
+public struct TwoDRasterPatch: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var x: Float
+    public var y: Float
+    public var scale: Float
+    public var width: Int
+    public var height: Int
+    public var pixels: Data
+
+    public init(
+        id: UUID = UUID(), x: Float, y: Float, scale: Float = 2,
+        width: Int, height: Int, pixels: Data
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.scale = scale
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+    }
+
+    public var isValid: Bool {
+        x.isFinite && y.isFinite && scale.isFinite && scale > 0 && scale <= 64
+            && width > 0 && height > 0 && width <= 8192 && height <= 8192
+            && pixels.count == width * height * 4
+    }
+
+    public var buffer: TwoDRGBABuffer {
+        TwoDRGBABuffer(width: width, height: height, pixels: [UInt8](pixels))
+    }
+}
+
+// MARK: Sculpt
+
+public enum TwoDSculptMode: String, Codable, Sendable, CaseIterable {
+    case push
+    case smooth
+    case pinch
+
+    public var displayName: String {
+        switch self {
+        case .push: "Sculpt Push (S)"
+        case .smooth: "Sculpt Smooth (Shift+S)"
+        case .pinch: "Sculpt Pinch (Option+S)"
+        }
+    }
+
+    public static func named(_ raw: String) -> TwoDSculptMode? {
+        switch raw.lowercased() {
+        case "push", "grab", "move": .push
+        case "smooth": .smooth
+        case "pinch", "taper": .pinch
+        default: nil
+        }
+    }
+}
+
+public enum TwoDSculpt {
+    /// Smooth falloff: 1 at the brush center, 0 at the radius edge.
+    public static func falloff(distance: Float, radius: Float) -> Float {
+        guard radius > 0, distance < radius else { return 0 }
+        let t = 1 - distance / radius
+        return t * t * (3 - 2 * t)
+    }
+
+    /// Applies one sculpt dab to stroke points in place. Push moves
+    /// points by `delta` weighted by falloff; pinch pulls them toward
+    /// `center`; smooth averages each point with its neighbours.
+    /// Returns how many points moved.
+    @discardableResult
+    public static func apply(
+        to strokes: inout [TwoDStroke],
+        center: TwoDPoint, delta: TwoDPoint,
+        radius: Float, strength: Float = 1,
+        mode: TwoDSculptMode = .push
+    ) -> Int {
+        guard radius > 0, strength > 0 else { return 0 }
+        let strength = min(strength, 1)
+        var moved = 0
+        for strokeIndex in strokes.indices where !strokes[strokeIndex].isEraser {
+            let original = strokes[strokeIndex].points
+            for pointIndex in original.indices {
+                let point = original[pointIndex]
+                let distance = hypot(point.x - center.x, point.y - center.y)
+                let weight = falloff(distance: distance, radius: radius) * strength
+                guard weight > 0.001 else { continue }
+                var next = point
+                switch mode {
+                case .push:
+                    next = TwoDPoint(point.x + delta.x * weight,
+                                     point.y + delta.y * weight)
+                case .pinch:
+                    next = TwoDPoint(point.x + (center.x - point.x) * weight * 0.5,
+                                     point.y + (center.y - point.y) * weight * 0.5)
+                case .smooth:
+                    let prev = original[max(pointIndex - 1, 0)]
+                    let following = original[min(pointIndex + 1, original.count - 1)]
+                    let average = TwoDPoint(
+                        (prev.x + point.x * 2 + following.x) / 4,
+                        (prev.y + point.y * 2 + following.y) / 4)
+                    next = TwoDPoint(point.x + (average.x - point.x) * weight,
+                                     point.y + (average.y - point.y) * weight)
+                }
+                if next != point {
+                    strokes[strokeIndex].points[pointIndex] = next
+                    moved += 1
+                }
+            }
+        }
+        return moved
+    }
+}
+
+// MARK: Gap-closing flood fill
+
+public enum TwoDFloodFill {
+    /// Connected region around the seed matching the seed color within
+    /// `tolerance` (per channel), with ink-gap closing: barrier pixels
+    /// are dilated by `gapClose` px before flooding so small gaps in
+    /// the outline don't leak, then the region expands back under the
+    /// lines by the same amount. Returns nil for a bad seed/buffer.
+    public static func region(
+        in buffer: TwoDRGBABuffer, seedX: Int, seedY: Int,
+        tolerance: Int = 32, gapClose: Int = 3
+    ) -> [Bool]? {
+        guard buffer.isValid,
+              let seed = buffer.pixel(x: seedX, y: seedY) else { return nil }
+        let width = buffer.width, height = buffer.height
+        let tol = max(tolerance, 0)
+        var matching = [Bool](repeating: false, count: width * height)
+        for index in 0..<(width * height) {
+            let i = index * 4
+            matching[index] =
+                abs(Int(buffer.pixels[i]) - Int(seed.0)) <= tol
+                && abs(Int(buffer.pixels[i + 1]) - Int(seed.1)) <= tol
+                && abs(Int(buffer.pixels[i + 2]) - Int(seed.2)) <= tol
+                && abs(Int(buffer.pixels[i + 3]) - Int(seed.3)) <= tol
+        }
+        let gap = min(max(gapClose, 0), 32)
+        // Dilate the barrier (non-matching) to seal gaps, but never
+        // seal over the seed itself.
+        var blocked = matching.map { !$0 }
+        if gap > 0 {
+            blocked = dilate(blocked, width: width, height: height, radius: gap)
+            blocked[seedY * width + seedX] = false
+        }
+        var region = flood(blocked: blocked, width: width, height: height,
+                           seedX: seedX, seedY: seedY)
+        if gap > 0 {
+            // Expand back under the ink so no unfilled halo remains.
+            region = dilate(region, width: width, height: height, radius: gap)
+            // ...but don't spill far outside the original matching area:
+            // keep expansion within gap px of matching pixels.
+            let nearMatching = dilate(matching, width: width, height: height, radius: gap)
+            for index in region.indices where region[index] && !nearMatching[index] {
+                region[index] = false
+            }
+        }
+        return region
+    }
+
+    static func flood(
+        blocked: [Bool], width: Int, height: Int, seedX: Int, seedY: Int
+    ) -> [Bool] {
+        var region = [Bool](repeating: false, count: width * height)
+        guard (0..<width).contains(seedX), (0..<height).contains(seedY),
+              !blocked[seedY * width + seedX] else { return region }
+        var stack = [(seedX, seedY)]
+        region[seedY * width + seedX] = true
+        while let (x, y) = stack.popLast() {
+            for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                guard (0..<width).contains(nx), (0..<height).contains(ny) else { continue }
+                let index = ny * width + nx
+                if !region[index], !blocked[index] {
+                    region[index] = true
+                    stack.append((nx, ny))
+                }
+            }
+        }
+        return region
+    }
+
+    /// Chebyshev dilation by `radius` (square kernel), two passes.
+    static func dilate(_ mask: [Bool], width: Int, height: Int, radius: Int) -> [Bool] {
+        guard radius > 0 else { return mask }
+        var horizontal = [Bool](repeating: false, count: width * height)
+        for y in 0..<height {
+            // Sliding window count for O(w) per row.
+            var count = 0
+            for x in 0..<width {
+                if x == 0 {
+                    for k in 0...min(radius, width - 1) where mask[y * width + k] { count += 1 }
+                } else {
+                    if x + radius < width, mask[y * width + x + radius] { count += 1 }
+                    if x - radius - 1 >= 0, mask[y * width + x - radius - 1] { count -= 1 }
+                }
+                horizontal[y * width + x] = count > 0
+            }
+        }
+        var result = [Bool](repeating: false, count: width * height)
+        for x in 0..<width {
+            var count = 0
+            for y in 0..<height {
+                if y == 0 {
+                    for k in 0...min(radius, height - 1) where horizontal[k * width + x] { count += 1 }
+                } else {
+                    if y + radius < height, horizontal[(y + radius) * width + x] { count += 1 }
+                    if y - radius - 1 >= 0, horizontal[(y - radius - 1) * width + x] { count -= 1 }
+                }
+                result[y * width + x] = count > 0
+            }
+        }
+        return result
+    }
+}
+
+// MARK: Smudge
+
+public enum TwoDSmudge {
+    /// Smears paint along `path` (buffer pixels): the brush picks up
+    /// the color under it and deposits it as it moves, like dragging a
+    /// finger through wet paint. `radius` in buffer pixels, `strength`
+    /// 0...1 from the density slider. Returns pixels touched.
+    @discardableResult
+    public static func apply(
+        to buffer: inout TwoDRGBABuffer,
+        path: [TwoDPoint], radius: Float, strength: Float
+    ) -> Int {
+        guard buffer.isValid, path.count >= 1, radius > 0, strength > 0 else { return 0 }
+        let strength = min(strength, 1)
+        // Resample the path so dabs overlap.
+        var samples: [TwoDPoint] = []
+        if path.count == 1 {
+            samples = path
+        } else {
+            let step = max(radius * 0.35, 1)
+            for index in 1..<path.count {
+                let a = path[index - 1], b = path[index]
+                let length = hypot(b.x - a.x, b.y - a.y)
+                let steps = max(Int(length / step), 1)
+                for s in 0..<steps {
+                    let t = Float(s) / Float(steps)
+                    samples.append(TwoDPoint(a.x + (b.x - a.x) * t,
+                                             a.y + (b.y - a.y) * t))
+                }
+            }
+            if let last = path.last { samples.append(last) }
+        }
+        var touched = Set<Int>()
+        // Carried paint starts as whatever is under the first dab.
+        var carry: (Float, Float, Float, Float)?
+        let r = Int(radius.rounded())
+        for sample in samples {
+            let cx = Int(sample.x.rounded()), cy = Int(sample.y.rounded())
+            // Pick up: average the disc, blend into the carry.
+            var sum = (Float(0), Float(0), Float(0), Float(0))
+            var count: Float = 0
+            for y in (cy - r)...(cy + r) {
+                for x in (cx - r)...(cx + r) {
+                    guard hypot(Float(x - cx), Float(y - cy)) <= radius,
+                          let p = buffer.pixel(x: x, y: y) else { continue }
+                    sum.0 += Float(p.0); sum.1 += Float(p.1)
+                    sum.2 += Float(p.2); sum.3 += Float(p.3)
+                    count += 1
+                }
+            }
+            guard count > 0 else { continue }
+            let picked = (sum.0 / count, sum.1 / count, sum.2 / count, sum.3 / count)
+            if let existing = carry {
+                let mix = 0.35 * strength
+                carry = (existing.0 + (picked.0 - existing.0) * mix,
+                         existing.1 + (picked.1 - existing.1) * mix,
+                         existing.2 + (picked.2 - existing.2) * mix,
+                         existing.3 + (picked.3 - existing.3) * mix)
+            } else {
+                carry = picked
+            }
+            guard let paint = carry else { continue }
+            // Deposit: pull disc pixels toward the carried paint.
+            for y in (cy - r)...(cy + r) {
+                for x in (cx - r)...(cx + r) {
+                    let distance = hypot(Float(x - cx), Float(y - cy))
+                    guard distance <= radius,
+                          (0..<buffer.width).contains(x),
+                          (0..<buffer.height).contains(y) else { continue }
+                    let weight = TwoDSculpt.falloff(distance: distance, radius: radius)
+                        * strength * 0.85
+                    guard weight > 0.01 else { continue }
+                    let i = (y * buffer.width + x) * 4
+                    buffer.pixels[i] = UInt8(min(max(
+                        Float(buffer.pixels[i]) + (paint.0 - Float(buffer.pixels[i])) * weight, 0), 255))
+                    buffer.pixels[i + 1] = UInt8(min(max(
+                        Float(buffer.pixels[i + 1]) + (paint.1 - Float(buffer.pixels[i + 1])) * weight, 0), 255))
+                    buffer.pixels[i + 2] = UInt8(min(max(
+                        Float(buffer.pixels[i + 2]) + (paint.2 - Float(buffer.pixels[i + 2])) * weight, 0), 255))
+                    buffer.pixels[i + 3] = UInt8(min(max(
+                        Float(buffer.pixels[i + 3]) + (paint.3 - Float(buffer.pixels[i + 3])) * weight, 0), 255))
+                    touched.insert(y * buffer.width + x)
+                }
+            }
+        }
+        return touched.count
+    }
+}
+
+// MARK: FX layers
+
+public enum TwoDFXKind: String, Codable, Sendable, CaseIterable {
+    case rain
+    case steam
+    case flicker
+    case glow
+    case shadowWipe = "shadow_wipe"
+
+    public var displayName: String {
+        switch self {
+        case .rain: "Rain"
+        case .steam: "Steam / Fog"
+        case .flicker: "Flicker"
+        case .glow: "Glow"
+        case .shadowWipe: "Shadow Wipe"
+        }
+    }
+
+    public static func named(_ raw: String) -> TwoDFXKind? {
+        switch raw.lowercased().replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_") {
+        case "rain": .rain
+        case "steam", "fog", "smoke": .steam
+        case "flicker": .flicker
+        case "glow", "halation": .glow
+        case "shadow_wipe", "shadow", "wipe": .shadowWipe
+        default: nil
+        }
+    }
+
+    public var defaultColor: Vec4 {
+        switch self {
+        case .rain: Vec4(0.62, 0.78, 0.85, 1)
+        case .steam: Vec4(0.85, 0.88, 0.88, 1)
+        case .flicker: Vec4(1, 0.95, 0.85, 1)
+        case .glow: Vec4(0.85, 0.62, 0.28, 1)
+        case .shadowWipe: Vec4(0.02, 0.03, 0.04, 1)
+        }
+    }
+}
+
+public struct TwoDFXAmountKeyframe: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var frame: Int
+    public var amount: Float
+    public var interpolation: KeyInterpolation
+
+    public init(
+        id: UUID = UUID(), frame: Int, amount: Float,
+        interpolation: KeyInterpolation = .easeInOut
+    ) {
+        self.id = id
+        self.frame = frame
+        self.amount = amount
+        self.interpolation = interpolation
+    }
+}
+
+/// Procedural effect settings stored on an FX layer. Deterministic:
+/// the same frame always renders the same rain/steam/flicker, in the
+/// canvas and in the export.
+public struct TwoDFXSettings: Codable, Equatable, Sendable {
+    public var kind: TwoDFXKind
+    /// Density/strength 0...1 (keyframable via amountKeyframes).
+    public var amount: Float
+    /// Animation speed multiplier.
+    public var speed: Float
+    public var color: Vec4
+    public var seed: UInt32
+    public var amountKeyframes: [TwoDFXAmountKeyframe]
+
+    public init(
+        kind: TwoDFXKind, amount: Float = 0.6, speed: Float = 1,
+        color: Vec4? = nil, seed: UInt32 = 7,
+        amountKeyframes: [TwoDFXAmountKeyframe] = []
+    ) {
+        self.kind = kind
+        self.amount = amount
+        self.speed = speed
+        self.color = color ?? kind.defaultColor
+        self.seed = seed
+        self.amountKeyframes = amountKeyframes
+    }
+
+    public var isValid: Bool {
+        amount.isFinite && (0...1).contains(amount)
+            && speed.isFinite && speed > 0 && speed <= 20
+            && TwoDFill.isValidColor(color)
+            && amountKeyframes.allSatisfy {
+                $0.amount.isFinite && (0...1).contains($0.amount)
+            }
+            && Set(amountKeyframes.map(\.frame)).count == amountKeyframes.count
+    }
+
+    public func amount(atFrame frame: Int) -> Float {
+        let keys = amountKeyframes.sorted { $0.frame < $1.frame }
+        guard let first = keys.first, let last = keys.last else { return amount }
+        if frame <= first.frame { return first.amount }
+        if frame >= last.frame { return last.amount }
+        for index in 0..<(keys.count - 1) {
+            let start = keys[index], end = keys[index + 1]
+            guard frame >= start.frame, frame <= end.frame else { continue }
+            if frame == end.frame || end.frame == start.frame { return end.amount }
+            let t = Float(frame - start.frame) / Float(end.frame - start.frame)
+            return start.amount
+                + (end.amount - start.amount) * start.interpolation.amount(at: t)
+        }
+        return last.amount
+    }
+}
+
+/// One drawable FX shape in stage coordinates. Renderers draw these in
+/// order; `blend` hints screen-blend for glow/flicker.
+public struct TwoDFXPrimitive: Equatable, Sendable {
+    public enum Shape: Equatable, Sendable {
+        case line(from: TwoDPoint, to: TwoDPoint, width: Float)
+        case ellipse(center: TwoDPoint, radiusX: Float, radiusY: Float)
+        case rect(x: Float, y: Float, width: Float, height: Float)
+        case polygon([TwoDPoint])
+    }
+
+    public var shape: Shape
+    public var color: Vec4
+    public var alpha: Float
+    public var screenBlend: Bool
+
+    public init(shape: Shape, color: Vec4, alpha: Float, screenBlend: Bool = false) {
+        self.shape = shape
+        self.color = color
+        self.alpha = alpha
+        self.screenBlend = screenBlend
+    }
+}
+
+public enum TwoDFXGenerator {
+    public static let maximumPrimitives = 900
+
+    public static func primitives(
+        settings: TwoDFXSettings, frame: Int,
+        stageWidth: Int, stageHeight: Int
+    ) -> [TwoDFXPrimitive] {
+        let amount = settings.amount(atFrame: frame)
+        guard amount > 0.001, stageWidth > 0, stageHeight > 0 else { return [] }
+        let w = Float(stageWidth), h = Float(stageHeight)
+        let time = Float(frame) * settings.speed
+        func hash(_ index: Int, _ salt: Int) -> Float {
+            TwoDBrushEngine.hash01(seed: settings.seed, index: index, salt: salt)
+        }
+        switch settings.kind {
+        case .rain:
+            let count = min(Int(420 * amount), maximumPrimitives)
+            return (0..<count).map { index in
+                let speed = 26 + hash(index, 3) * 30
+                let x = hash(index, 1) * (w + 200) - 100
+                    + time * 4 * settings.speed
+                let wrappedX = x.truncatingRemainder(dividingBy: w + 200)
+                let startX = (wrappedX < 0 ? wrappedX + w + 200 : wrappedX) - 100
+                let y = (hash(index, 2) * (h + 160) + time * speed)
+                    .truncatingRemainder(dividingBy: h + 160) - 80
+                let length = 26 + hash(index, 4) * 44
+                return TwoDFXPrimitive(
+                    shape: .line(
+                        from: TwoDPoint(startX, y),
+                        to: TwoDPoint(startX - length * 0.18, y + length),
+                        width: 1.6 + hash(index, 5) * 1.8),
+                    color: settings.color,
+                    alpha: (0.16 + hash(index, 6) * 0.4) * amount)
+            }
+        case .steam:
+            let count = min(Int(90 * amount) + 6, maximumPrimitives)
+            return (0..<count).map { index in
+                let cycle: Float = 240
+                let phase = (hash(index, 1) * cycle + time * (0.7 + hash(index, 2)))
+                    .truncatingRemainder(dividingBy: cycle) / cycle
+                let x = hash(index, 3) * w
+                    + sin(phase * 6.28 + hash(index, 4) * 6.28) * 46
+                let y = h - phase * h * 0.92
+                let radius = (36 + hash(index, 5) * 90) * (0.5 + phase)
+                let fade = sin(phase * .pi)
+                return TwoDFXPrimitive(
+                    shape: .ellipse(
+                        center: TwoDPoint(x, y),
+                        radiusX: radius, radiusY: radius * 0.55),
+                    color: settings.color,
+                    alpha: 0.10 * fade * amount)
+            }
+        case .flicker:
+            // Deterministic stepped flicker, like a dying fluorescent.
+            let step = Int(time / 2)
+            let value = hash(step, 11)
+            let dip = value < 0.22 ? (0.25 + value) : 1
+            let alpha = (1 - dip) * 0.55 * amount
+            guard alpha > 0.004 else { return [] }
+            return [TwoDFXPrimitive(
+                shape: .rect(x: 0, y: 0, width: w, height: h),
+                color: Vec4(0, 0, 0, 1), alpha: alpha)]
+        case .glow:
+            let pulse = 0.82 + 0.18 * sin(time * 0.11)
+            return (0..<3).map { ring in
+                let scale = 0.34 + Float(ring) * 0.24
+                return TwoDFXPrimitive(
+                    shape: .ellipse(
+                        center: TwoDPoint(w / 2, h / 2),
+                        radiusX: w * scale, radiusY: h * scale),
+                    color: settings.color,
+                    alpha: 0.16 * amount * pulse / Float(ring + 1),
+                    screenBlend: true)
+            }
+        case .shadowWipe:
+            // A shadow edge sweeping across the stage over ~4 seconds,
+            // then holding off-frame; amount keys control the reveal.
+            let cycle: Float = 192
+            let phase = (time.truncatingRemainder(dividingBy: cycle)) / cycle
+            let edge = -w * 0.35 + phase * w * 1.7
+            let slant = h * 0.22
+            return [TwoDFXPrimitive(
+                shape: .polygon([
+                    TwoDPoint(edge - w * 0.9, 0),
+                    TwoDPoint(edge, 0),
+                    TwoDPoint(edge - slant, h),
+                    TwoDPoint(edge - slant - w * 0.9, h),
+                ]),
+                color: settings.color,
+                alpha: 0.72 * amount)]
+        }
+    }
+}
+
+// MARK: Motion path
+
+extension TwoDLayer {
+    /// Sampled pivot positions across the transform keys, for the
+    /// canvas motion-path preview. Empty with fewer than two keys.
+    public func motionPathPoints(
+        document: TwoDAnimationDocument, samplesPerSegment: Int = 16
+    ) -> [TwoDPoint] {
+        let keys = transformKeyframes.sorted { $0.frame < $1.frame }
+        guard keys.count >= 2 else { return [] }
+        var points: [TwoDPoint] = []
+        for index in 0..<(keys.count - 1) {
+            let start = keys[index], end = keys[index + 1]
+            let steps = max(samplesPerSegment, 1)
+            for step in 0..<steps {
+                let frame = start.frame
+                    + Int((Float(end.frame - start.frame) * Float(step) / Float(steps)).rounded())
+                let transform = transform(atFrame: frame)
+                let world = document.worldPoint(transform.pivot, onLayer: id, atFrame: frame)
+                    ?? transform.pivot
+                if points.last != world { points.append(world) }
+            }
+        }
+        if let last = keys.last {
+            let transform = transform(atFrame: last.frame)
+            let world = document.worldPoint(transform.pivot, onLayer: id, atFrame: last.frame)
+                ?? transform.pivot
+            if points.last != world { points.append(world) }
+        }
+        return points
+    }
+}
+
+// MARK: Document helpers (sculpt / bucket / smudge / FX / keys)
+
+extension TwoDAnimationDocument {
+    /// Ensures a cel exists at `frame` on the layer, copying the
+    /// exposed drawing when creating one (so editing a held cel does
+    /// not blank it). Returns the cel index, or nil when not editable.
+    public mutating func ensureCelIndex(onLayer id: UUID, atFrame frame: Int) -> Int? {
+        guard (startFrame...endFrame).contains(frame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              layers[layerIndex].kind != .switchGroup,
+              layers[layerIndex].kind != .fx,
+              layers[layerIndex].follow == nil else { return nil }
+        if let index = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
+            return index
+        }
+        let exposed = layers[layerIndex].exposedCel(atFrame: frame)
+        layers[layerIndex].cels.append(TwoDCel(
+            frame: frame,
+            strokes: exposed?.strokes ?? [],
+            images: exposed?.images ?? [],
+            fills: exposed?.fills ?? [],
+            maskFills: exposed?.maskFills ?? [],
+            patches: exposed?.patches ?? []))
+        layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        return layers[layerIndex].cels.firstIndex { $0.frame == frame }
+    }
+
+    private func layerIndexForEditing(_ id: UUID) -> Int? {
+        layers.firstIndex { $0.id == id }
+    }
+
+    /// One sculpt dab on the cel exposed at `frame`. Returns points moved.
+    @discardableResult
+    public mutating func sculpt(
+        onLayer id: UUID, atFrame frame: Int,
+        center: TwoDPoint, delta: TwoDPoint,
+        radius: Float, strength: Float = 1,
+        mode: TwoDSculptMode = .push
+    ) -> Int? {
+        guard let layerIndex = layerIndexForEditing(id),
+              let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
+        else { return nil }
+        return TwoDSculpt.apply(
+            to: &layers[layerIndex].cels[celIndex].strokes,
+            center: center, delta: delta,
+            radius: radius, strength: strength, mode: mode)
+    }
+
+    /// Adds a flood-fill mask region to the cel at `frame`.
+    @discardableResult
+    public mutating func addMaskFill(
+        _ fill: TwoDMaskFill, onLayer id: UUID, atFrame frame: Int
+    ) -> Bool {
+        guard fill.isValid,
+              let layerIndex = layerIndexForEditing(id),
+              let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
+        else { return false }
+        layers[layerIndex].cels[celIndex].maskFills.append(fill)
+        return true
+    }
+
+    /// Adds a smudge patch to the cel at `frame`.
+    @discardableResult
+    public mutating func addPatch(
+        _ patch: TwoDRasterPatch, onLayer id: UUID, atFrame frame: Int
+    ) -> Bool {
+        guard patch.isValid,
+              let layerIndex = layerIndexForEditing(id),
+              let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
+        else { return false }
+        layers[layerIndex].cels[celIndex].patches.append(patch)
+        return true
+    }
+
+    /// Adds an FX layer on top with the given preset.
+    @discardableResult
+    public mutating func addFXLayer(
+        name: String, settings: TwoDFXSettings, parentID: UUID? = nil
+    ) -> UUID? {
+        guard settings.isValid,
+              parentID == nil || layers.contains(where: { $0.id == parentID })
+        else { return nil }
+        let layer = TwoDLayer(
+            name: name, kind: .fx, parentID: parentID, fx: settings)
+        layers.append(layer)
+        return layer.id
+    }
+
+    @discardableResult
+    public mutating func setFXSettings(
+        _ settings: TwoDFXSettings, forLayer id: UUID
+    ) -> Bool {
+        guard settings.isValid,
+              settings.amountKeyframes.allSatisfy({
+                  (startFrame...endFrame).contains($0.frame)
+              }),
+              let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .fx else { return false }
+        layers[index].fx = settings
+        return true
+    }
+
+    /// Keys FX amount at `frame` (creating the key track on first use).
+    @discardableResult
+    public mutating func setFXAmountKey(
+        amount: Float, forLayer id: UUID, atFrame frame: Int,
+        interpolation: KeyInterpolation = .easeInOut
+    ) -> Bool {
+        guard (startFrame...endFrame).contains(frame),
+              amount.isFinite, (0...1).contains(amount),
+              let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .fx, layers[index].fx != nil else { return false }
+        if let keyIndex = layers[index].fx?.amountKeyframes
+            .firstIndex(where: { $0.frame == frame }) {
+            layers[index].fx?.amountKeyframes[keyIndex] = TwoDFXAmountKeyframe(
+                frame: frame, amount: amount, interpolation: interpolation)
+        } else {
+            layers[index].fx?.amountKeyframes.append(TwoDFXAmountKeyframe(
+                frame: frame, amount: amount, interpolation: interpolation))
+        }
+        layers[index].fx?.amountKeyframes.sort { $0.frame < $1.frame }
+        return true
+    }
+
+    @discardableResult
+    public mutating func removeTransformKey(forLayer id: UUID, atFrame frame: Int) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return false }
+        let before = layers[index].transformKeyframes.count
+        layers[index].transformKeyframes.removeAll { $0.frame == frame }
+        return layers[index].transformKeyframes.count != before
+    }
+
+    /// Sets the easing on the transform key at `frame` (the curve from
+    /// that key to the next).
+    @discardableResult
+    public mutating func setTransformKeyInterpolation(
+        _ interpolation: KeyInterpolation, forLayer id: UUID, atFrame frame: Int
+    ) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }),
+              let keyIndex = layers[index].transformKeyframes
+                .firstIndex(where: { $0.frame == frame }) else { return false }
+        layers[index].transformKeyframes[keyIndex].interpolation = interpolation
+        return true
+    }
+}
+
+// MARK: Cel rasterization (core, for MCP bucket / tests)
+
+extension TwoDCel {
+    /// Rasterizes fills, mask fills, patches and strokes into an RGBA
+    /// buffer at `scale` (stage px → buffer px). Raster images are not
+    /// decoded in core, so image cels rasterize without them — the app
+    /// bucket uses the full renderer instead.
+    public func rasterBuffer(
+        stageWidth: Int, stageHeight: Int, scale: Float = 0.5
+    ) -> TwoDRGBABuffer {
+        let width = max(Int(Float(stageWidth) * scale), 1)
+        let height = max(Int(Float(stageHeight) * scale), 1)
+        var buffer = TwoDRGBABuffer(width: width, height: height, fill: (0, 0, 0, 0))
+        func blend(x: Int, y: Int, color: Vec4, alpha: Float) {
+            guard (0..<width).contains(x), (0..<height).contains(y) else { return }
+            let a = min(max(alpha * color.w, 0), 1)
+            guard a > 0 else { return }
+            let i = (y * width + x) * 4
+            buffer.pixels[i] = UInt8(min(max(
+                Float(buffer.pixels[i]) * (1 - a) + color.x * 255 * a, 0), 255))
+            buffer.pixels[i + 1] = UInt8(min(max(
+                Float(buffer.pixels[i + 1]) * (1 - a) + color.y * 255 * a, 0), 255))
+            buffer.pixels[i + 2] = UInt8(min(max(
+                Float(buffer.pixels[i + 2]) * (1 - a) + color.z * 255 * a, 0), 255))
+            buffer.pixels[i + 3] = UInt8(min(max(
+                Float(buffer.pixels[i + 3]) + (255 - Float(buffer.pixels[i + 3])) * a, 0), 255))
+        }
+        for fill in fills {
+            let points = fill.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
+            guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+                  let minY = points.map(\.y).min(), let maxY = points.map(\.y).max()
+            else { continue }
+            for y in max(Int(minY), 0)...min(Int(maxY), height - 1) {
+                for x in max(Int(minX), 0)...min(Int(maxX), width - 1)
+                where TwoDGeometry.pointInPolygon(
+                    TwoDPoint(Float(x), Float(y)), points) {
+                    blend(x: x, y: y, color: fill.color, alpha: 1)
+                }
+            }
+        }
+        for maskFill in maskFills {
+            for rect in maskFill.rects() {
+                let x0 = max(Int(rect.x * scale), 0)
+                let y0 = max(Int(rect.y * scale), 0)
+                let x1 = min(Int((rect.x + rect.width) * scale), width - 1)
+                let y1 = min(Int((rect.y + rect.height) * scale), height - 1)
+                guard x1 >= x0, y1 >= y0 else { continue }
+                for y in y0...y1 {
+                    for x in x0...x1 {
+                        blend(x: x, y: y, color: maskFill.color, alpha: 1)
+                    }
+                }
+            }
+        }
+        for patch in patches {
+            let source = patch.buffer
+            for y in 0..<patch.height {
+                for x in 0..<patch.width {
+                    let stageX = patch.x + Float(x) * patch.scale
+                    let stageY = patch.y + Float(y) * patch.scale
+                    guard let p = source.pixel(x: x, y: y), p.3 > 0 else { continue }
+                    blend(
+                        x: Int(stageX * scale), y: Int(stageY * scale),
+                        color: Vec4(Float(p.0) / 255, Float(p.1) / 255,
+                                    Float(p.2) / 255, Float(p.3) / 255),
+                        alpha: 1)
+                }
+            }
+        }
+        for stroke in strokes {
+            if stroke.brush != nil {
+                for dab in stroke.brushDabs() {
+                    let cx = dab.center.x * scale, cy = dab.center.y * scale
+                    let radius = max(dab.radius * scale, 0.6)
+                    let r = Int(radius.rounded())
+                    for y in (Int(cy) - r)...(Int(cy) + r) {
+                        for x in (Int(cx) - r)...(Int(cx) + r)
+                        where hypot(Float(x) - cx, Float(y) - cy) <= radius {
+                            if stroke.isEraser {
+                                guard (0..<width).contains(x),
+                                      (0..<height).contains(y) else { continue }
+                                let i = (y * width + x) * 4
+                                let keep = 1 - min(dab.alpha, 1)
+                                for channel in 0..<4 {
+                                    buffer.pixels[i + channel] = UInt8(
+                                        Float(buffer.pixels[i + channel]) * keep)
+                                }
+                            } else {
+                                blend(x: x, y: y, color: stroke.color, alpha: dab.alpha)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Plain path: stamp discs along segments.
+                let radius = max(stroke.width * scale / 2, 0.6)
+                let points = stroke.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
+                let segments = points.count == 1
+                    ? [(points[0], points[0])]
+                    : Array(zip(points, points.dropFirst()))
+                for (a, b) in segments {
+                    let length = hypot(b.x - a.x, b.y - a.y)
+                    let steps = max(Int(length / max(radius * 0.5, 0.5)), 1)
+                    for step in 0...steps {
+                        let t = Float(step) / Float(steps)
+                        let cx = a.x + (b.x - a.x) * t
+                        let cy = a.y + (b.y - a.y) * t
+                        let r = Int(radius.rounded())
+                        for y in (Int(cy) - r)...(Int(cy) + r) {
+                            for x in (Int(cx) - r)...(Int(cx) + r)
+                            where hypot(Float(x) - cx, Float(y) - cy) <= radius {
+                                blend(x: x, y: y, color: stroke.color, alpha: 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return buffer
+    }
+}

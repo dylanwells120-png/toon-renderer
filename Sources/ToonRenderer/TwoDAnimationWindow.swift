@@ -63,6 +63,13 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
     private let switchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let easingPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxKindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxAmountSlider = NSSlider(value: 60, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let fxSpeedSlider = NSSlider(value: 100, minValue: 10, maxValue: 400, target: nil, action: nil)
+    private let fxAmountLabel = NSTextField(labelWithString: "60%")
+    private let fxSpeedLabel = NSTextField(labelWithString: "1.0×")
+    private var sculptUndoSnapshot: TwoDAnimationDocument?
     private var switchChildIDs: [UUID] = []
     private var drawingTool: TwoDDrawingTool = .greasePencil
     private var toolSettings: [TwoDBrushKind: TwoDBrushSettings] = Dictionary(
@@ -325,6 +332,69 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         addLayer(kind: .cutout, parentID: nil)
     }
 
+    @objc private func addFXLayer() {
+        let kind = TwoDFXKind.allCases[
+            min(max(fxKindPopup.indexOfSelectedItem, 0), TwoDFXKind.allCases.count - 1)]
+        let number = document.layers.filter { $0.kind == .fx }.count + 1
+        var name = "\(kind.displayName) FX"
+        if document.layers.contains(where: { $0.name == name }) {
+            name = "\(kind.displayName) FX \(number)"
+        }
+        let previous = document
+        guard let id = document.addFXLayer(
+            name: name,
+            settings: TwoDFXSettings(
+                kind: kind,
+                amount: Float(fxAmountSlider.doubleValue) / 100,
+                speed: Float(fxSpeedSlider.doubleValue) / 100,
+                color: vec4(from: colorWell.color))
+        ) else {
+            showError("Could Not Add FX Layer", "The effect settings are invalid.")
+            return
+        }
+        recordUndo(previous)
+        selectedLayerID = id
+        markChanged()
+    }
+
+    @objc private func fxSettingsChanged() {
+        fxAmountLabel.stringValue = "\(Int(fxAmountSlider.doubleValue.rounded()))%"
+        fxSpeedLabel.stringValue = String(
+            format: "%.1f×", fxSpeedSlider.doubleValue / 100)
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              layer.kind == .fx, var settings = layer.fx else { return }
+        settings.kind = TwoDFXKind.allCases[
+            min(max(fxKindPopup.indexOfSelectedItem, 0), TwoDFXKind.allCases.count - 1)]
+        settings.amount = Float(fxAmountSlider.doubleValue) / 100
+        settings.speed = Float(fxSpeedSlider.doubleValue) / 100
+        settings.color = vec4(from: colorWell.color)
+        if document.setFXSettings(settings, forLayer: selectedLayerID) {
+            isDirty = true
+            canvasView.document = document
+            updateTitle()
+        }
+    }
+
+    @objc private func keyFXAmount() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              layer.kind == .fx else {
+            showError("No FX Layer Selected", "Select an FX layer, set Amount, then key it at the playhead.")
+            return
+        }
+        let previous = document
+        guard document.setFXAmountKey(
+            amount: Float(fxAmountSlider.doubleValue) / 100,
+            forLayer: selectedLayerID, atFrame: currentFrame
+        ) else {
+            showError("Could Not Key FX Amount", "The frame is outside the document range.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
     @objc private func addChildLayer() {
         guard let selectedLayerID else {
             showError("No Parent Layer", "Select a layer before adding a child layer.")
@@ -341,6 +411,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         case .drawing: name = "Drawing \(number)"
         case .cutout: name = "Cutout \(number)"
         case .switchGroup: name = "Switch \(number)"
+        case .fx: name = "FX \(number)"
         }
         let previous = document
         guard let id = document.addLayer(name: name, kind: kind, parentID: parentID) else {
@@ -532,6 +603,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
               let layer = document.layers.first(where: { $0.id == selectedLayerID }) else { return nil }
         if layer.kind == .switchGroup {
             showError("Switch Layer Not Drawable", "Select a child drawing of the switch layer, not the switch layer itself.")
+            return nil
+        }
+        if layer.kind == .fx {
+            showError("FX Layer Not Drawable", "FX layers render procedurally. Adjust them in the Effects card, or select a drawing layer.")
             return nil
         }
         if layer.follow != nil {
@@ -959,9 +1034,23 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             transform,
             forLayer: selectedLayerID,
             atFrame: currentFrame,
-            interpolation: .linear
+            interpolation: KeyInterpolation.allCases[
+                min(max(easingPopup.indexOfSelectedItem, 0),
+                    KeyInterpolation.allCases.count - 1)]
         ) else {
             showError("Invalid Transform", "Transform keys require finite values and non-zero scales.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func deleteTransformKey() {
+        guard let selectedLayerID else { return }
+        let previous = document
+        guard document.removeTransformKey(
+            forLayer: selectedLayerID, atFrame: currentFrame) else {
+            showError("No Transform Key Here", "Move the playhead onto a transform key to delete it.")
             return
         }
         recordUndo(previous)
@@ -1131,6 +1220,19 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         transformFields["scaleY"]?.stringValue = String(format: "%.2f", transform.scale.y)
         transformFields["pivotX"]?.stringValue = String(format: "%.1f", transform.pivot.x)
         transformFields["pivotY"]?.stringValue = String(format: "%.1f", transform.pivot.y)
+        if let key = layer.transformKeyframes.first(where: { $0.frame == currentFrame }),
+           let index = KeyInterpolation.allCases.firstIndex(of: key.interpolation) {
+            easingPopup.selectItem(at: index)
+        }
+        if layer.kind == .fx, let fx = layer.fx {
+            if let index = TwoDFXKind.allCases.firstIndex(of: fx.kind) {
+                fxKindPopup.selectItem(at: index)
+            }
+            fxAmountSlider.doubleValue = Double(fx.amount(atFrame: currentFrame)) * 100
+            fxSpeedSlider.doubleValue = Double(fx.speed) * 100
+            fxAmountLabel.stringValue = "\(Int((fx.amount(atFrame: currentFrame) * 100).rounded()))%"
+            fxSpeedLabel.stringValue = String(format: "%.1f×", fx.speed)
+        }
     }
 
     private func updateTitle() {
@@ -1244,6 +1346,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Add Drawing Layer", symbol: "square.3.layers.3d", #selector(addDrawingLayer)),
             makeButton("Add Cutout Layer", symbol: "scissors", #selector(addCutoutLayer)),
             makeButton("Add Switch Layer", symbol: "arrow.left.arrow.right", #selector(addSwitchLayer)),
+            makeButton("Add FX Layer — rain, steam, flicker, glow, shadow wipe", symbol: "sparkles", #selector(addFXLayer)),
             makeButton("Add Child Layer", symbol: "arrow.turn.down.right", #selector(addChildLayer)),
             makeButton("Delete Layer", symbol: "trash", #selector(removeLayer)),
             makeButton("Show/Hide Layer", symbol: "eye", #selector(toggleLayerVisibility)),
@@ -1328,9 +1431,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         for column in 0..<transformGrid.numberOfColumns {
             transformGrid.column(at: column).xPlacement = column % 2 == 0 ? .trailing : .fill
         }
+        StudioTheme.stylePopup(easingPopup)
+        easingPopup.removeAllItems()
+        easingPopup.addItems(withTitles: KeyInterpolation.allCases.map(\.displayName))
+        easingPopup.selectItem(at: KeyInterpolation.allCases.firstIndex(of: .easeInOut) ?? 0)
+        easingPopup.toolTip = "Easing from the key you set to the next key"
+        easingPopup.setAccessibilityLabel("Transform key easing")
+        easingPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
         let transformStack = NSStackView(views: [
             transformGrid,
-            makeButton("Set Transform Key", symbol: "diamond", #selector(setTransformKey), iconOnly: false),
+            labeledControl("Easing", easingPopup),
+            makeToolbarRow([
+                makeButton("Set Transform Key", symbol: "diamond", #selector(setTransformKey), iconOnly: false),
+                makeButton("Delete Key", symbol: "diamond.fill", #selector(deleteTransformKey), iconOnly: false),
+            ]),
+            StudioTheme.caption("Motion path shows on canvas with 2+ keys"),
         ])
         transformStack.orientation = .vertical
         transformStack.alignment = .leading
@@ -1350,7 +1465,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             [makeToolButton(.ink, "Brush B"), makeToolButton(.greasePencil, "Grease G")],
             [makeToolButton(.paint, "Paint P"), makeToolButton(.airbrush, "Airbrush A")],
             [makeToolButton(.eraser, "Eraser E"), makeToolButton(.fill, "Fill F")],
-            [makeToolButton(.eyedropper, "Picker I"), NSView()],
+            [makeToolButton(.eyedropper, "Picker I"), makeToolButton(.sculpt, "Sculpt S")],
+            [makeToolButton(.smudge, "Smudge M"), NSView()],
         ])
         toolGrid.rowSpacing = StudioTheme.spacingXS
         toolGrid.columnSpacing = StudioTheme.spacingXS
@@ -1359,7 +1475,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             slider.action = #selector(brushSlidersChanged)
             StudioTheme.styleSlider(slider)
         }
-        let toolHint = StudioTheme.caption("[ ] size · ⌥+Eraser deletes strokes")
+        let toolHint = StudioTheme.caption("[ ] size · ⌥+Eraser deletes · Shift+S smooth · ⌥+S pinch")
         let toolsStack = NSStackView(views: [
             toolGrid,
             sliderRow("Size", sizeSlider, sizeValueLabel),
@@ -1373,6 +1489,32 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolsStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Drawing Tools", content: toolsStack))
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Glass Lung Palette", content: makePaletteGrid()))
+        StudioTheme.stylePopup(fxKindPopup)
+        fxKindPopup.removeAllItems()
+        fxKindPopup.addItems(withTitles: TwoDFXKind.allCases.map(\.displayName))
+        fxKindPopup.target = self
+        fxKindPopup.action = #selector(fxSettingsChanged)
+        fxKindPopup.toolTip = "Effect preset for the selected FX layer (color comes from the color well)"
+        fxKindPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        for slider in [fxAmountSlider, fxSpeedSlider] {
+            slider.target = self
+            slider.action = #selector(fxSettingsChanged)
+            StudioTheme.styleSlider(slider)
+        }
+        let fxStack = NSStackView(views: [
+            labeledControl("Effect", fxKindPopup),
+            sliderRow("Amount", fxAmountSlider, fxAmountLabel),
+            sliderRow("Speed", fxSpeedSlider, fxSpeedLabel),
+            makeToolbarRow([
+                makeButton("Add FX Layer", symbol: "sparkles", #selector(addFXLayer), iconOnly: false),
+                makeButton("Key Amount", symbol: "diamond", #selector(keyFXAmount), iconOnly: false),
+            ]),
+            StudioTheme.caption("Select an FX layer to edit it live"),
+        ])
+        fxStack.orientation = .vertical
+        fxStack.alignment = .leading
+        fxStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Effects", content: fxStack))
 
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true
@@ -1406,14 +1548,34 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             self.markChanged()
         }
         canvasView.onFill = { [weak self] point in
-            guard let self, let layerID = self.editableLayerForDrawing() else { return }
-            let previous = self.document
-            guard self.document.bucketFill(
-                at: point, color: self.canvasView.brushColor,
-                onLayer: layerID, atFrame: self.currentFrame) != nil else { return }
-            self.autoKeySelectedSwitchChild()
-            self.recordUndo(previous)
-            self.markChanged()
+            self?.bucketFill(at: point)
+        }
+        canvasView.onSculptBegan = { [weak self] in
+            guard let self, self.editableLayerForDrawing() != nil else { return }
+            self.sculptUndoSnapshot = self.document
+        }
+        canvasView.onSculpt = { [weak self] center, delta, mode in
+            guard let self, let layerID = self.selectedLayerID else { return }
+            // Live drag without undo spam; one undo entry on mouse-up.
+            _ = self.document.sculpt(
+                onLayer: layerID, atFrame: self.currentFrame,
+                center: center, delta: delta,
+                radius: Float(self.sizeSlider.doubleValue),
+                strength: Float(self.densitySlider.doubleValue) / 100,
+                mode: mode)
+            self.canvasView.document = self.document
+        }
+        canvasView.onSculptEnded = { [weak self] in
+            guard let self, let snapshot = self.sculptUndoSnapshot else { return }
+            self.sculptUndoSnapshot = nil
+            if snapshot != self.document {
+                self.autoKeySelectedSwitchChild()
+                self.recordUndo(snapshot)
+                self.markChanged()
+            }
+        }
+        canvasView.onSmudge = { [weak self] path in
+            self?.smudge(path: path)
         }
         canvasView.onEyedropper = { [weak self] point in
             guard let self, let layerID = self.selectedLayerID else { return }
@@ -1577,6 +1739,86 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         updateTitle()
     }
 
+    /// Bucket: flood-fill inside ink outlines on the rendered cel
+    /// (gap-closing), falling back to recolor/background behavior when
+    /// the cel has no enclosed region at the click.
+    private func bucketFill(at point: TwoDPoint) {
+        guard let layerID = editableLayerForDrawing() else { return }
+        let color = canvasView.brushColor
+        let scale: Float = 0.5
+        if let buffer = TwoDLookMedia.renderCelBuffer(
+            document: document, layerID: layerID, frame: currentFrame,
+            scale: scale,
+            documentDirectory: documentURL?.deletingLastPathComponent()) {
+            let seedX = Int(point.x * scale), seedY = Int(point.y * scale)
+            if let region = TwoDFloodFill.region(
+                in: buffer, seedX: seedX, seedY: seedY,
+                tolerance: 40, gapClose: 2),
+               let maskFill = TwoDMaskFill.fromMask(
+                region, width: buffer.width, height: buffer.height,
+                originX: 0, originY: 0, scale: 1 / scale, color: color),
+               maskFill.pixelCount < buffer.width * buffer.height * 9 / 10 {
+                let previous = document
+                guard document.addMaskFill(
+                    maskFill, onLayer: layerID, atFrame: currentFrame) else { return }
+                autoKeySelectedSwitchChild()
+                recordUndo(previous)
+                markChanged()
+                return
+            }
+        }
+        // Fallback: recolor an existing fill / paint the background.
+        let previous = document
+        guard document.bucketFill(
+            at: point, color: color,
+            onLayer: layerID, atFrame: currentFrame) != nil else { return }
+        autoKeySelectedSwitchChild()
+        recordUndo(previous)
+        markChanged()
+    }
+
+    /// Smudge: render the cel, smear it along the drag path, store the
+    /// cropped result as a patch over the original paint.
+    private func smudge(path: [TwoDPoint]) {
+        guard let layerID = editableLayerForDrawing(), path.count >= 2 else { return }
+        let scale: Float = 0.5
+        guard var buffer = TwoDLookMedia.renderCelBuffer(
+            document: document, layerID: layerID, frame: currentFrame,
+            scale: scale,
+            documentDirectory: documentURL?.deletingLastPathComponent())
+        else {
+            showError("Could Not Smudge", "The cel could not be rendered for smudging.")
+            return
+        }
+        let radius = Float(sizeSlider.doubleValue) * scale
+        let scaledPath = path.map { TwoDPoint($0.x * scale, $0.y * scale) }
+        guard TwoDSmudge.apply(
+            to: &buffer, path: scaledPath, radius: max(radius, 2),
+            strength: Float(densitySlider.doubleValue) / 100) > 0 else { return }
+        // Crop to the path bounds + radius so the patch stays small.
+        let minX = max(Int((scaledPath.map(\.x).min() ?? 0) - radius - 2), 0)
+        let minY = max(Int((scaledPath.map(\.y).min() ?? 0) - radius - 2), 0)
+        let maxX = min(Int((scaledPath.map(\.x).max() ?? 0) + radius + 2), buffer.width - 1)
+        let maxY = min(Int((scaledPath.map(\.y).max() ?? 0) + radius + 2), buffer.height - 1)
+        guard maxX >= minX, maxY >= minY else { return }
+        var pixels: [UInt8] = []
+        pixels.reserveCapacity((maxX - minX + 1) * (maxY - minY + 1) * 4)
+        for y in minY...maxY {
+            let start = (y * buffer.width + minX) * 4
+            pixels.append(contentsOf: buffer.pixels[start..<(start + (maxX - minX + 1) * 4)])
+        }
+        let patch = TwoDRasterPatch(
+            x: Float(minX) / scale, y: Float(minY) / scale, scale: 1 / scale,
+            width: maxX - minX + 1, height: maxY - minY + 1,
+            pixels: Data(pixels))
+        let previous = document
+        guard document.addPatch(patch, onLayer: layerID, atFrame: currentFrame)
+        else { return }
+        autoKeySelectedSwitchChild()
+        recordUndo(previous)
+        markChanged()
+    }
+
     @objc private func onionSkinChanged() {
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
     }
@@ -1604,6 +1846,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         case .eraser: symbol = "eraser"
         case .fill: symbol = "drop.fill"
         case .eyedropper: symbol = "eyedropper"
+        case .sculpt: symbol = "hand.draw"
+        case .smudge: symbol = "hand.point.up.left"
         }
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         button.imagePosition = .imageLeading
@@ -1685,6 +1929,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         for (candidate, button) in toolButtons {
             StudioTheme.setSelected(candidate == tool, on: button)
         }
+        if tool == .sculpt || tool == .smudge {
+            // Size = sculpt/smudge radius, Density = strength.
+            if sizeSlider.doubleValue < 20 { sizeSlider.doubleValue = 80 }
+        }
         if let kind = tool.brushKind, let settings = toolSettings[kind] {
             sizeSlider.doubleValue = Double(settings.size)
             densitySlider.doubleValue = Double(settings.density) * 100
@@ -1708,6 +1956,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             settings.hardness = Float(hardnessSlider.doubleValue) / 100
             toolSettings[kind] = settings
             canvasView.brushSettings = settings
+        } else {
+            canvasView.brushSettings.size = Float(sizeSlider.doubleValue)
+            canvasView.sculptRadius = Float(sizeSlider.doubleValue)
         }
         canvasView.needsDisplay = true
     }
@@ -1838,7 +2089,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 }
 
 enum TwoDDrawingTool: Int, CaseIterable {
-    case ink, greasePencil, paint, airbrush, eraser, fill, eyedropper
+    case ink, greasePencil, paint, airbrush, eraser, fill, eyedropper, sculpt, smudge
 
     var brushKind: TwoDBrushKind? {
         switch self {
@@ -1847,7 +2098,7 @@ enum TwoDDrawingTool: Int, CaseIterable {
         case .paint: .paint
         case .airbrush: .airbrush
         case .eraser: .eraser
-        case .fill, .eyedropper: nil
+        case .fill, .eyedropper, .sculpt, .smudge: nil
         }
     }
 
@@ -1855,6 +2106,8 @@ enum TwoDDrawingTool: Int, CaseIterable {
         switch self {
         case .fill: "Paint Bucket (F) — recolor a fill, or paint the background"
         case .eyedropper: "Eyedropper (I)"
+        case .sculpt: "Sculpt (S) — drag to push line points; Shift smooths, Option pinches"
+        case .smudge: "Smudge (M) — drag to smear wet paint; density is strength"
         default: brushKind?.displayName ?? ""
         }
     }
@@ -1874,12 +2127,21 @@ private final class TwoDCanvasView: NSView {
     var onFill: ((TwoDPoint) -> Void)?
     var onEyedropper: ((TwoDPoint) -> Void)?
     var onEraseStroke: ((TwoDStroke) -> Void)?
+    /// Sculpt drag: (center, delta, mode). Radius = brush size.
+    var onSculpt: ((TwoDPoint, TwoDPoint, TwoDSculptMode) -> Void)?
+    var onSculptBegan: (() -> Void)?
+    var onSculptEnded: (() -> Void)?
+    /// Smudge drag finished: full path in cel-local stage points.
+    var onSmudge: (([TwoDPoint]) -> Void)?
+    var sculptRadius: Float = 60
     var onToolKey: ((TwoDDrawingTool) -> Void)?
     var onSizeKey: ((Double) -> Void)?
     /// Folder relative raster paths resolve against (the .toon2d folder).
     var documentBaseURL: URL? { didSet { imageCache.removeAll(); needsDisplay = true } }
     private var imageCache: [String: NSImage] = [:]
     private var activePoints: [TwoDPoint] = []
+    private var lastSculptPoint: TwoDPoint?
+    private var smudgePoints: [TwoDPoint] = []
     private var activePressures: [Float] = []
     private var hoverPoint: NSPoint?
 
@@ -1920,11 +2182,17 @@ private final class TwoDCanvasView: NSView {
 
         for entry in document.flattenedLayers {
             guard isEffectivelyVisible(entry.layer.id),
-                  let layer = document.layers.first(where: { $0.id == entry.layer.id }),
-                  let cel = document.resolvedCel(forLayer: layer.id, atFrame: currentFrame)
+                  let layer = document.layers.first(where: { $0.id == entry.layer.id })
+            else { continue }
+            if layer.kind == .fx, let fx = layer.fx {
+                drawFX(fx, layer: layer)
+                continue
+            }
+            guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: currentFrame)
             else { continue }
             drawCel(cel, layer: layer, frame: currentFrame, tint: nil)
         }
+        drawMotionPath()
 
         if let selectedLayerID, !activePoints.isEmpty,
            let layer = document.layers.first(where: { $0.id == selectedLayerID }) {
@@ -2027,6 +2295,11 @@ private final class TwoDCanvasView: NSView {
             onFill?(point)
         case .eyedropper:
             onEyedropper?(point)
+        case .sculpt:
+            lastSculptPoint = point
+            onSculptBegan?()
+        case .smudge:
+            smudgePoints = [point]
         default:
             activeSeed = UInt32.random(in: 1...UInt32.max)
             activePoints = [point]
@@ -2037,6 +2310,22 @@ private final class TwoDCanvasView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         hoverPoint = convert(event.locationInWindow, from: nil)
+        if tool == .sculpt, let last = lastSculptPoint,
+           let point = localStagePoint(from: event) {
+            let mode: TwoDSculptMode = event.modifierFlags.contains(.shift)
+                ? .smooth
+                : (event.modifierFlags.contains(.option) ? .pinch : .push)
+            onSculpt?(point, TwoDPoint(point.x - last.x, point.y - last.y), mode)
+            lastSculptPoint = point
+            needsDisplay = true
+            return
+        }
+        if tool == .smudge, !smudgePoints.isEmpty,
+           let point = localStagePoint(from: event) {
+            smudgePoints.append(point)
+            needsDisplay = true
+            return
+        }
         guard !activePoints.isEmpty, let point = localStagePoint(from: event) else {
             needsDisplay = true
             return
@@ -2051,6 +2340,21 @@ private final class TwoDCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if tool == .sculpt, lastSculptPoint != nil {
+            lastSculptPoint = nil
+            onSculptEnded?()
+            needsDisplay = true
+            return
+        }
+        if tool == .smudge, !smudgePoints.isEmpty {
+            if let point = localStagePoint(from: event) {
+                smudgePoints.append(point)
+            }
+            onSmudge?(smudgePoints)
+            smudgePoints = []
+            needsDisplay = true
+            return
+        }
         guard !activePoints.isEmpty else { return }
         if let point = localStagePoint(from: event),
            let last = activePoints.last,
@@ -2099,6 +2403,8 @@ private final class TwoDCanvasView: NSView {
         case "e": onToolKey?(.eraser)
         case "f": onToolKey?(.fill)
         case "i": onToolKey?(.eyedropper)
+        case "s": onToolKey?(.sculpt)
+        case "m": onToolKey?(.smudge)
         case "[": onSizeKey?(0.8)
         case "]": onSizeKey?(1.25)
         default: super.keyDown(with: event)
@@ -2207,9 +2513,165 @@ private final class TwoDCanvasView: NSView {
                 color: tint ?? document.look.graded(fill.color),
                 layer: layer, frame: frame, opacity: opacity)
         }
+        if tint == nil {
+            for maskFill in cel.maskFills {
+                if let shade = maskFill.shadeColor {
+                    drawMaskFill(maskFill, offset: maskFill.shadeOffset,
+                                 color: document.look.graded(shade),
+                                 layer: layer, frame: frame, opacity: opacity)
+                }
+                drawMaskFill(maskFill, offset: .zero,
+                             color: document.look.graded(maskFill.color),
+                             layer: layer, frame: frame, opacity: opacity)
+            }
+            for patch in cel.patches {
+                drawPatch(patch, layer: layer, frame: frame, opacity: opacity)
+            }
+        }
         for stroke in cel.strokes {
             drawStroke(stroke, layer: layer, frame: frame, tint: tint, opacity: opacity)
         }
+    }
+
+    private func drawMaskFill(
+        _ fill: TwoDMaskFill, offset: TwoDPoint, color: Vec4,
+        layer: TwoDLayer, frame: Int, opacity: Float
+    ) {
+        NSColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z),
+                alpha: CGFloat(color.w * opacity)).setFill()
+        for rect in fill.rects(offset: offset) {
+            guard let a = document.worldPoint(
+                    TwoDPoint(rect.x, rect.y), onLayer: layer.id, atFrame: frame),
+                  let b = document.worldPoint(
+                    TwoDPoint(rect.x + rect.width, rect.y + rect.height),
+                    onLayer: layer.id, atFrame: frame) else { continue }
+            let va = viewPoint(world: a, layer: layer, frame: frame)
+            let vb = viewPoint(world: b, layer: layer, frame: frame)
+            NSRect(x: min(va.x, vb.x), y: min(va.y, vb.y),
+                   width: abs(vb.x - va.x), height: abs(vb.y - va.y)).fill()
+        }
+    }
+
+    private func drawPatch(
+        _ patch: TwoDRasterPatch, layer: TwoDLayer, frame: Int, opacity: Float
+    ) {
+        guard let cg = TwoDLookMedia.cgImage(from: patch.buffer) else { return }
+        let image = NSImage(cgImage: cg, size: NSSize(
+            width: patch.width, height: patch.height))
+        guard let origin = document.worldPoint(
+                TwoDPoint(patch.x, patch.y), onLayer: layer.id, atFrame: frame),
+              let corner = document.worldPoint(
+                TwoDPoint(patch.x + Float(patch.width) * patch.scale,
+                          patch.y + Float(patch.height) * patch.scale),
+                onLayer: layer.id, atFrame: frame) else { return }
+        let vo = viewPoint(world: origin, layer: layer, frame: frame)
+        let vc = viewPoint(world: corner, layer: layer, frame: frame)
+        let mapped = NSRect(
+            x: min(vo.x, vc.x), y: min(vo.y, vc.y),
+            width: abs(vc.x - vo.x), height: abs(vc.y - vo.y))
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: 0, yBy: mapped.maxY)
+        transform.scaleX(by: 1, yBy: -1)
+        transform.concat()
+        image.draw(
+            in: NSRect(x: mapped.minX, y: 0, width: mapped.width, height: mapped.height),
+            from: .zero, operation: .sourceOver, fraction: CGFloat(opacity))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func drawFX(_ fx: TwoDFXSettings, layer: TwoDLayer) {
+        let opacity = effectiveOpacity(for: layer.id)
+        for primitive in TwoDFXGenerator.primitives(
+            settings: fx, frame: currentFrame,
+            stageWidth: document.width, stageHeight: document.height) {
+            NSGraphicsContext.saveGraphicsState()
+            if primitive.screenBlend {
+                NSGraphicsContext.current?.compositingOperation = .screen
+            }
+            let color = document.look.graded(primitive.color)
+            let alpha = CGFloat(primitive.alpha * color.w * opacity)
+            let nsColor = NSColor(
+                srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: alpha)
+            nsColor.setFill()
+            nsColor.setStroke()
+            func mapped(_ point: TwoDPoint) -> NSPoint {
+                let world = document.worldPoint(point, onLayer: layer.id, atFrame: currentFrame)
+                    ?? point
+                return viewPoint(world: world, layer: layer, frame: currentFrame)
+            }
+            switch primitive.shape {
+            case .line(let from, let to, let width):
+                let path = NSBezierPath()
+                path.lineWidth = max(
+                    CGFloat(width) * artboardRect.width / CGFloat(document.width), 0.5)
+                path.lineCapStyle = .round
+                path.move(to: mapped(from))
+                path.line(to: mapped(to))
+                path.stroke()
+            case .ellipse(let center, let radiusX, let radiusY):
+                let a = mapped(TwoDPoint(center.x - radiusX, center.y - radiusY))
+                let b = mapped(TwoDPoint(center.x + radiusX, center.y + radiusY))
+                NSBezierPath(ovalIn: NSRect(
+                    x: min(a.x, b.x), y: min(a.y, b.y),
+                    width: abs(b.x - a.x), height: abs(b.y - a.y))).fill()
+            case .rect(let x, let y, let width, let height):
+                let a = mapped(TwoDPoint(x, y))
+                let b = mapped(TwoDPoint(x + width, y + height))
+                NSRect(x: min(a.x, b.x), y: min(a.y, b.y),
+                       width: abs(b.x - a.x), height: abs(b.y - a.y)).fill()
+            case .polygon(let points):
+                guard points.count >= 3 else { break }
+                let path = NSBezierPath()
+                path.move(to: mapped(points[0]))
+                for point in points.dropFirst() { path.line(to: mapped(point)) }
+                path.close()
+                path.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    /// Motion-path preview for the selected layer's transform keys:
+    /// amber path, keyframe diamonds, playhead dot.
+    private func drawMotionPath() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              layer.transformKeyframes.count >= 2 else { return }
+        let points = layer.motionPathPoints(document: document)
+        guard points.count >= 2 else { return }
+        StudioTheme.accent.withAlphaComponent(0.85).setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = 1.5
+        path.setLineDash([5, 4], count: 2, phase: 0)
+        for (index, point) in points.enumerated() {
+            let mapped = viewPoint(world: point, layer: layer, frame: currentFrame)
+            if index == 0 { path.move(to: mapped) } else { path.line(to: mapped) }
+        }
+        path.stroke()
+        for key in layer.transformKeyframes {
+            let world = document.worldPoint(
+                key.transform.pivot, onLayer: layer.id, atFrame: key.frame)
+                ?? key.transform.pivot
+            let center = viewPoint(world: world, layer: layer, frame: currentFrame)
+            let diamond = NSBezierPath()
+            diamond.move(to: NSPoint(x: center.x, y: center.y - 6))
+            diamond.line(to: NSPoint(x: center.x + 6, y: center.y))
+            diamond.line(to: NSPoint(x: center.x, y: center.y + 6))
+            diamond.line(to: NSPoint(x: center.x - 6, y: center.y))
+            diamond.close()
+            StudioTheme.accent.setFill()
+            diamond.fill()
+        }
+        let transform = layer.transform(atFrame: currentFrame)
+        let world = document.worldPoint(
+            transform.pivot, onLayer: layer.id, atFrame: currentFrame) ?? transform.pivot
+        let center = viewPoint(world: world, layer: layer, frame: currentFrame)
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: NSRect(
+            x: center.x - 4, y: center.y - 4, width: 8, height: 8)).fill()
     }
 
     private func drawFill(

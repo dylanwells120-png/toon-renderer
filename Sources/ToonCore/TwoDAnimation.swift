@@ -125,22 +125,31 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
     public var images: [TwoDRasterImage]
     /// True filled paint regions, drawn over raster images, under strokes.
     public var fills: [TwoDFill]
+    /// Flood-fill regions (bucket inside ink outlines), over images,
+    /// under strokes.
+    public var maskFills: [TwoDMaskFill]
+    /// Baked RGBA patches (smudge results), over mask fills, under strokes.
+    public var patches: [TwoDRasterPatch]
 
     public init(
         id: UUID = UUID(),
         frame: Int,
         strokes: [TwoDStroke] = [],
         images: [TwoDRasterImage] = [],
-        fills: [TwoDFill] = []
+        fills: [TwoDFill] = [],
+        maskFills: [TwoDMaskFill] = [],
+        patches: [TwoDRasterPatch] = []
     ) {
         self.id = id
         self.frame = frame
         self.strokes = strokes
         self.images = images
         self.fills = fills
+        self.maskFills = maskFills
+        self.patches = patches
     }
 
-    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images, fills }
+    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images, fills, maskFills, patches }
 
     // Custom decoding so `.toon2d` files written before raster import
     // (no `images` key) still load.
@@ -151,6 +160,8 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         strokes = try container.decodeIfPresent([TwoDStroke].self, forKey: .strokes) ?? []
         images = try container.decodeIfPresent([TwoDRasterImage].self, forKey: .images) ?? []
         fills = try container.decodeIfPresent([TwoDFill].self, forKey: .fills) ?? []
+        maskFills = try container.decodeIfPresent([TwoDMaskFill].self, forKey: .maskFills) ?? []
+        patches = try container.decodeIfPresent([TwoDRasterPatch].self, forKey: .patches) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -160,6 +171,8 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         try container.encode(strokes, forKey: .strokes)
         try container.encode(images, forKey: .images)
         try container.encode(fills, forKey: .fills)
+        if !maskFills.isEmpty { try container.encode(maskFills, forKey: .maskFills) }
+        if !patches.isEmpty { try container.encode(patches, forKey: .patches) }
     }
 }
 
@@ -184,12 +197,16 @@ public enum TwoDLayerKind: String, Codable, Sendable, CaseIterable {
     /// A Moho-style switch layer: its child layers are alternatives and
     /// only the child chosen by a switch key shows at a frame.
     case switchGroup = "switch"
+    /// Procedural effects (rain, steam, flicker, glow, shadow wipe).
+    /// Rendered from `fx` settings every frame; no cels of its own.
+    case fx
 
     public var displayName: String {
         switch self {
         case .drawing: "Drawing"
         case .cutout: "Cutout"
         case .switchGroup: "Switch"
+        case .fx: "FX"
         }
     }
 }
@@ -287,6 +304,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     public var parallaxFactor: Float
     /// Switch-selection keys for a `.switchGroup` layer. Empty for other kinds.
     public var switchKeyframes: [TwoDSwitchKeyframe]
+    /// Effect settings for an `.fx` layer. Nil for other kinds.
+    public var fx: TwoDFXSettings?
 
     public init(
         id: UUID = UUID(),
@@ -299,7 +318,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         transformKeyframes: [TwoDTransformKeyframe] = [],
         follow: TwoDLagFollow? = nil,
         parallaxFactor: Float = 1,
-        switchKeyframes: [TwoDSwitchKeyframe] = []
+        switchKeyframes: [TwoDSwitchKeyframe] = [],
+        fx: TwoDFXSettings? = nil
     ) {
         self.id = id
         self.name = name
@@ -312,11 +332,12 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.follow = follow
         self.parallaxFactor = parallaxFactor
         self.switchKeyframes = switchKeyframes
+        self.fx = fx
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow, parallaxFactor
-        case switchKeyframes
+        case switchKeyframes, fx
     }
 
     // Custom decoding so `.toon2d` files written before lag-follow layers
@@ -338,6 +359,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         switchKeyframes = try container.decodeIfPresent(
             [TwoDSwitchKeyframe].self, forKey: .switchKeyframes
         ) ?? []
+        fx = try container.decodeIfPresent(TwoDFXSettings.self, forKey: .fx)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -355,6 +377,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         if !switchKeyframes.isEmpty {
             try container.encode(switchKeyframes, forKey: .switchKeyframes)
         }
+        try container.encodeIfPresent(fx, forKey: .fx)
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -377,12 +400,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
             guard frame >= start.frame, frame <= end.frame else { continue }
             if frame == end.frame || end.frame == start.frame { return end.transform }
             let t = Float(frame - start.frame) / Float(end.frame - start.frame)
-            let amount: Float
-            switch start.interpolation {
-            case .constant: amount = 0
-            case .linear: amount = t
-            case .ease: amount = t * t * (3 - 2 * t)
-            }
+            let amount = start.interpolation.amount(at: t)
             return TwoDTransform(
                 position: TwoDPoint(
                     start.transform.position.x + (end.transform.position.x - start.transform.position.x) * amount,
@@ -708,9 +726,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         guard (startFrame...endFrame).contains(cel.frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
               layers[layerIndex].kind != .switchGroup,
+              layers[layerIndex].kind != .fx,
               cel.strokes.allSatisfy(\.isValid),
               cel.images.allSatisfy(\.isValid),
-              cel.fills.allSatisfy(\.isValid) else {
+              cel.fills.allSatisfy(\.isValid),
+              cel.maskFills.allSatisfy(\.isValid),
+              cel.patches.allSatisfy(\.isValid) else {
             return false
         }
         if let index = layers[layerIndex].cels.firstIndex(where: { $0.frame == cel.frame }) {
@@ -761,7 +782,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                 frame: frame,
                 strokes: exposed?.strokes ?? [],
                 images: exposed?.images ?? [],
-                fills: exposed?.fills ?? []))
+                fills: exposed?.fills ?? [],
+                maskFills: exposed?.maskFills ?? [],
+                patches: exposed?.patches ?? []))
             layers[layerIndex].cels.sort { $0.frame < $1.frame }
         }
         guard let celIndex = layers[layerIndex].cels.firstIndex(
@@ -837,7 +860,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         layers[layerIndex].cels.append(
-            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images, fills: source.fills)
+            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images, fills: source.fills, maskFills: source.maskFills, patches: source.patches)
         )
         layers[layerIndex].cels.sort { $0.frame < $1.frame }
         return true
@@ -1013,13 +1036,30 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                   layer.cels.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
                   layer.cels.allSatisfy({ $0.strokes.allSatisfy(\.isValid) }),
                   layer.cels.allSatisfy({ $0.images.allSatisfy(\.isValid) }),
-                  layer.cels.allSatisfy({ $0.fills.allSatisfy(\.isValid) }) else {
+                  layer.cels.allSatisfy({ $0.fills.allSatisfy(\.isValid) }),
+                  layer.cels.allSatisfy({ $0.maskFills.allSatisfy(\.isValid) }),
+                  layer.cels.allSatisfy({ $0.patches.allSatisfy(\.isValid) }) else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames, strokes or images")
             }
             if layer.kind == .switchGroup {
                 guard layer.cels.isEmpty, layer.follow == nil else {
                     throw TwoDAnimationDocumentError.invalidDocument(
                         "switch layer must not have cels or a follow source")
+                }
+            }
+            if layer.kind == .fx {
+                guard layer.cels.isEmpty, layer.follow == nil,
+                      layer.fx?.isValid == true,
+                      layer.fx?.amountKeyframes.allSatisfy({
+                          (startFrame...endFrame).contains($0.frame)
+                      }) == true else {
+                    throw TwoDAnimationDocumentError.invalidDocument(
+                        "fx layer needs valid effect settings and no cels")
+                }
+            } else {
+                guard layer.fx == nil else {
+                    throw TwoDAnimationDocumentError.invalidDocument(
+                        "only fx layers can have effect settings")
                 }
             }
             guard layer.switchKeyframes.isEmpty || layer.kind == .switchGroup else {

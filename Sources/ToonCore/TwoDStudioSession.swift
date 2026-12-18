@@ -33,6 +33,8 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_set_camera", "studio_2d_set_look", "studio_2d_export_movie",
         "studio_2d_copilot_list_requests", "studio_2d_copilot_get_request",
         "studio_2d_copilot_fulfill",
+        "studio_2d_sculpt", "studio_2d_flood_fill",
+        "studio_2d_add_fx", "studio_2d_set_transform_key",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -96,6 +98,14 @@ public struct TwoDStudioSession: Sendable {
             return try copilotGetRequest(arguments)
         case "studio_2d_copilot_fulfill":
             return try copilotFulfill(arguments)
+        case "studio_2d_sculpt":
+            return try sculpt(arguments)
+        case "studio_2d_flood_fill":
+            return try floodFill(arguments)
+        case "studio_2d_add_fx":
+            return try addFX(arguments)
+        case "studio_2d_set_transform_key":
+            return try setTransformKey(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -137,6 +147,28 @@ public struct TwoDStudioSession: Sendable {
                         .first { $0.id == follow.sourceLayerID }?.name as Any? ?? NSNull(),
                     "delay_frames": follow.delayFrames,
                 ]
+            }
+            if layer.kind == .fx, let fx = layer.fx {
+                summary["fx"] = [
+                    "kind": fx.kind.rawValue,
+                    "amount": Double(fx.amount),
+                    "speed": Double(fx.speed),
+                    "amount_keys": fx.amountKeyframes.map {
+                        ["frame": $0.frame, "amount": Double($0.amount),
+                         "interpolation": $0.interpolation.rawValue]
+                    },
+                ] as [String: Any]
+            }
+            if !layer.transformKeyframes.isEmpty {
+                summary["transform_keys"] = layer.transformKeyframes
+                    .sorted { $0.frame < $1.frame }
+                    .map { key in
+                        ["frame": key.frame,
+                         "position": [Double(key.transform.position.x),
+                                      Double(key.transform.position.y)],
+                         "rotation": Double(key.transform.rotationDegrees),
+                         "interpolation": key.interpolation.rawValue] as [String: Any]
+                    }
             }
             if layer.kind == .switchGroup {
                 let children = document.switchChildren(of: layer.id)
@@ -299,7 +331,7 @@ public struct TwoDStudioSession: Sendable {
         }
         let kindName = Self.string(arguments, "kind") ?? "drawing"
         guard let kind = TwoDLayerKind(rawValue: kindName) else {
-            throw TwoDSceneBuilderError.invalid("kind must be \"drawing\", \"cutout\" or \"switch\"")
+            throw TwoDSceneBuilderError.invalid("kind must be \"drawing\", \"cutout\", \"switch\" or \"fx\" (use studio_2d_add_fx for effect settings)")
         }
         var parentID: UUID?
         if let parent = Self.string(arguments, "parent") {
@@ -323,6 +355,11 @@ public struct TwoDStudioSession: Sendable {
             }
             if kind == .switchGroup {
                 document.layers[index].cels = []
+            } else if kind == .fx {
+                document.layers[index].cels = []
+                let fxKind = Self.string(arguments, "fx_kind")
+                    .flatMap(TwoDFXKind.named) ?? .rain
+                document.layers[index].fx = TwoDFXSettings(kind: fxKind)
             } else if Self.bool(arguments, "with_cel") ?? true {
                 document.layers[index].cels = [TwoDCel(frame: document.startFrame)]
             }
@@ -1100,6 +1137,198 @@ public struct TwoDStudioSession: Sendable {
             "saved": savedPath as Any? ?? NSNull(),
             "request_path": packageFolder?.path as Any? ?? NSNull(),
         ]
+    }
+
+    // MARK: Pro animation (sculpt / flood fill / FX / easing keys)
+
+    private func layerIDArgument(
+        _ arguments: [String: Any], in document: TwoDAnimationDocument
+    ) throws -> UUID {
+        guard let reference = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id") else {
+            throw TwoDSceneBuilderError.invalid(
+                "pass layer (exact name) or layer_id")
+        }
+        return try document.layerID(namedOrID: reference)
+    }
+
+    private static func pointArgument(
+        _ arguments: [String: Any], _ key: String
+    ) -> TwoDPoint? {
+        guard let values = arguments[key] as? [Any], values.count == 2,
+              let x = (values[0] as? NSNumber)?.doubleValue,
+              let y = (values[1] as? NSNumber)?.doubleValue,
+              x.isFinite, y.isFinite else { return nil }
+        return TwoDPoint(Float(x), Float(y))
+    }
+
+    private mutating func sculpt(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try layerIDArgument(arguments, in: document)
+        guard let center = Self.pointArgument(arguments, "center") else {
+            throw TwoDSceneBuilderError.invalid("pass center: [x, y] in stage pixels")
+        }
+        let delta = Self.pointArgument(arguments, "delta") ?? .zero
+        let mode = Self.string(arguments, "mode")
+            .flatMap(TwoDSculptMode.named) ?? .push
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        guard let moved = document.sculpt(
+            onLayer: layerID, atFrame: frame, center: center, delta: delta,
+            radius: Self.double(arguments, "radius").map(Float.init) ?? 80,
+            strength: Self.double(arguments, "strength").map(Float.init) ?? 1,
+            mode: mode) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not sculpt; check layer (not switch/fx/mirror) and frame")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["layer_id": layerID.uuidString, "frame": frame,
+                "mode": mode.rawValue, "points_moved": moved]
+    }
+
+    private mutating func floodFill(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try layerIDArgument(arguments, in: document)
+        guard let point = Self.pointArgument(arguments, "point") else {
+            throw TwoDSceneBuilderError.invalid("pass point: [x, y] inside the outline")
+        }
+        guard let colorValue = arguments["color"] else {
+            throw TwoDSceneBuilderError.invalid(
+                "pass color (hex, palette name, or [r,g,b,a])")
+        }
+        let color = try Self.decodeColor(colorValue)
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        guard let layer = document.layers.first(where: { $0.id == layerID }),
+              let cel = layer.exposedCel(atFrame: frame) else {
+            throw TwoDSceneBuilderError.invalid(
+                "no cel exposed at frame \(frame) on that layer")
+        }
+        let scale: Float = 0.5
+        let buffer = cel.rasterBuffer(
+            stageWidth: document.width, stageHeight: document.height, scale: scale)
+        guard let region = TwoDFloodFill.region(
+            in: buffer,
+            seedX: Int(point.x * scale), seedY: Int(point.y * scale),
+            tolerance: Self.int(arguments, "tolerance") ?? 40,
+            gapClose: Self.int(arguments, "gap_close") ?? 2),
+              let maskFill = TwoDMaskFill.fromMask(
+                region, width: buffer.width, height: buffer.height,
+                originX: 0, originY: 0, scale: 1 / scale, color: color)
+        else {
+            throw TwoDSceneBuilderError.invalid(
+                "flood fill found no region at that point")
+        }
+        guard document.addMaskFill(maskFill, onLayer: layerID, atFrame: frame)
+        else {
+            throw TwoDSceneBuilderError.invalid("could not add the fill to the cel")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["layer_id": layerID.uuidString, "frame": frame,
+                "filled_pixels": maskFill.pixelCount]
+    }
+
+    private mutating func addFX(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let kindName = Self.string(arguments, "kind") ?? "rain"
+        guard let kind = TwoDFXKind.named(kindName) else {
+            throw TwoDSceneBuilderError.invalid(
+                "kind must be rain, steam, flicker, glow or shadow_wipe")
+        }
+        let name = Self.string(arguments, "name") ?? "\(kind.displayName) FX"
+        guard !document.layers.contains(where: { $0.name == name }) else {
+            throw TwoDSceneBuilderError.invalid(
+                "a layer named \"\(name)\" already exists")
+        }
+        var color: Vec4?
+        if let colorValue = arguments["color"] {
+            color = try Self.decodeColor(colorValue)
+        }
+        var settings = TwoDFXSettings(
+            kind: kind,
+            amount: Self.double(arguments, "amount").map(Float.init) ?? 0.6,
+            speed: Self.double(arguments, "speed").map(Float.init) ?? 1,
+            color: color)
+        if let keysValue = arguments["amount_keys"] as? [Any] {
+            for entry in keysValue {
+                guard let dict = entry as? [String: Any],
+                      let frame = Self.int(dict, "frame"),
+                      let amount = Self.double(dict, "amount") else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "amount_keys entries need frame and amount")
+                }
+                settings.amountKeyframes.append(TwoDFXAmountKeyframe(
+                    frame: frame, amount: Float(amount),
+                    interpolation: Self.string(dict, "interpolation")
+                        .flatMap(KeyInterpolation.named) ?? .easeInOut))
+            }
+        }
+        var parentID: UUID?
+        if let parent = Self.string(arguments, "parent") {
+            parentID = try document.layerID(namedOrID: parent)
+        }
+        guard let id = document.addFXLayer(
+            name: name, settings: settings, parentID: parentID) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not add FX layer; check amount 0...1, speed, parent")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["layer_id": id.uuidString, "name": name, "kind": "fx",
+                "fx_kind": kind.rawValue]
+    }
+
+    private mutating func setTransformKey(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try layerIDArgument(arguments, in: document)
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        if Self.bool(arguments, "delete") == true {
+            guard document.removeTransformKey(forLayer: layerID, atFrame: frame)
+            else {
+                throw TwoDSceneBuilderError.invalid(
+                    "no transform key at frame \(frame) on that layer")
+            }
+            self.document = document
+            isDirty = true
+            return ["layer_id": layerID.uuidString, "frame": frame, "deleted": true]
+        }
+        guard let layer = document.layers.first(where: { $0.id == layerID })
+        else {
+            throw TwoDSceneBuilderError.invalid("layer not found")
+        }
+        var transform = layer.transform(atFrame: frame)
+        if let position = Self.pointArgument(arguments, "position") {
+            transform.position = position
+        }
+        if let rotation = Self.double(arguments, "rotation") {
+            transform.rotationDegrees = Float(rotation)
+        }
+        if let scale = Self.pointArgument(arguments, "scale") {
+            transform.scale = scale
+        }
+        if let pivot = Self.pointArgument(arguments, "pivot") {
+            transform.pivot = pivot
+        }
+        let interpolation = Self.string(arguments, "interpolation")
+            .flatMap(KeyInterpolation.named) ?? .easeInOut
+        guard document.setTransformKey(
+            transform, forLayer: layerID, atFrame: frame,
+            interpolation: interpolation) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not set transform key; check frame and values")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["layer_id": layerID.uuidString, "frame": frame,
+                "interpolation": interpolation.rawValue,
+                "position": [Double(transform.position.x),
+                             Double(transform.position.y)]]
     }
 
     // MARK: Helpers

@@ -327,12 +327,7 @@ public struct RigDefinition: Codable, Equatable, Sendable {
             let b = keys[index + 1]
             guard frame >= a.frame, frame <= b.frame else { continue }
             let t = Float(frame - a.frame) / Float(b.frame - a.frame)
-            let blend: Float
-            switch a.interpolation {
-            case .constant: blend = 0
-            case .linear: blend = t
-            case .ease: blend = t * t * (3 - 2 * t)
-            }
+            let blend = a.interpolation.amount(at: t)
             return bones.indices.map { joint in
                 let start = a.jointRotations.indices.contains(joint) ? a.jointRotations[joint] : .zero
                 let end = b.jointRotations.indices.contains(joint) ? b.jointRotations[joint] : start
@@ -435,12 +430,7 @@ public struct RigCharacter: Codable, Equatable, Sendable, Identifiable {
             guard frame >= a.frame, frame <= b.frame else { continue }
             if b.frame == a.frame || frame == b.frame { return b.jointRotations }
             let t = Float(frame - a.frame) / Float(b.frame - a.frame)
-            let curved: Float
-            switch a.interpolation {
-            case .constant: curved = 0
-            case .linear: curved = t
-            case .ease: curved = t * t * (3 - 2 * t)
-            }
+            let curved = a.interpolation.amount(at: t)
             let count = max(a.jointRotations.count, b.jointRotations.count)
             var result: [Vec3] = []
             result.reserveCapacity(count)

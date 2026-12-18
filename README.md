@@ -91,7 +91,9 @@ imported video/sheet frames or from scratch:
 - **Brush (B)** ink with pressure taper, **Grease (G)** textured grease
   pencil (jittered grain dabs, like Blender Grease Pencil / charcoal),
   **Paint (P)** opaque-ish build-up paint, **Airbrush (A)** soft spray,
-  **Eraser (E)**, **Fill (F)** paint bucket, **Picker (I)** eyedropper.
+  **Eraser (E)**, **Fill (F)** paint bucket, **Picker (I)** eyedropper,
+  **Sculpt (S)** push/smooth/pinch stroke points, **Smudge (M)** smear
+  wet paint (pro animation, 0.12.0 — see below).
 - **Size** (1–240 px, `[` / `]` keys), **Density** (how much medium each
   dab lays down), **Hardness** (edge falloff), and **Stabilizer** (stroke
   smoothing) sliders; each tool remembers its own settings. The brush
@@ -108,10 +110,41 @@ imported video/sheet frames or from scratch:
   palette** swatches set the color in one click; the color well beside
   the transport still works for custom colors. Undo covers all tools.
 
-Honest limits: no blend/smudge tool, no brush-tip shapes beyond round
-textured dabs, bucket does not flood-fill inside ink outlines on raster
-cels yet (it recolors fill regions / paints background), and very long
-paint strokes can be slow to redraw until dab caching lands.
+Honest limits: no brush-tip shapes beyond round textured dabs, and very
+long paint strokes can be slow to redraw until dab caching lands.
+
+### Pro animation (0.12.0)
+
+- **Sculpt (S):** drag near drawn strokes to push their points with
+  smooth falloff (Size = radius, Density = strength); **Shift+S**
+  smooths points toward their neighbors, **Option+S** pinches them
+  toward the cursor. One undo per drag; sculpting a held cel keys a new
+  cel at the playhead. Strokes are path + settings, so canvas and export
+  match exactly. Raster-image cels do not bend.
+- **Flood-fill bucket (F):** clicking inside ink outlines flood-fills the
+  enclosed region (rendered cel at half resolution, tolerance + gap
+  closing so small line gaps do not leak) and stores it as a mask fill
+  under the lines. Clicking an existing fill recolors it; clicking empty
+  stage paints the background (previous behavior kept as fallback).
+- **Smudge (M):** drag through paint to pick it up and smear it along
+  the path (Size = brush, Density = strength). The result is a cropped
+  raster patch over the cel — original strokes stay underneath, undo
+  removes the smear. Repeated smudges stack patches, so file size grows.
+- **Motion with easing:** layer transform keys now ease — Hold, Linear,
+  Ease In, Ease Out, Ease In-Out — picked in the Layer Transform card
+  (Set Transform Key / Delete Key at the playhead). With 2+ keys the
+  motion path previews on canvas (dashed amber, diamond keys, white
+  playhead dot). Camera keys accept the same easing names.
+- **FX layers:** Add FX Layer (toolbar sparkles icon / Effects card)
+  adds a procedural layer — **Rain, Steam/Fog, Flicker, Glow, Shadow
+  Wipe** — deterministic per frame, identical in canvas and exporter.
+  Effects card: preset, Amount, Speed, color from the color well,
+  **Key Amount** keyframes the amount with easing.
+- MCP: `studio_2d_sculpt`, `studio_2d_flood_fill` (drawn cels; raster
+  images are not decoded headless), `studio_2d_add_fx`,
+  `studio_2d_set_transform_key`; `build_scene` layers accept
+  `kind: "fx"` + `fx: {kind, amount, speed, color, amount_keys}`.
+  Core: `Sources/ToonCore/TwoDProAnimation.swift`.
 
 ### Glass Lung production workflow (2D)
 
@@ -1018,11 +1051,21 @@ and builds do not verify runtime shader compilation or sustained performance):
     the look off). From Muse, `studio_2d_copilot_list_requests`
     shows the pending request and `studio_2d_copilot_fulfill` imports
     results headless/live.
+21. Pro animation (0.12.0): draw a closed grease-pencil blob, Fill (F)
+    inside it — region fills under the lines; leave a small gap in the
+    outline and fill again — still contained. Sculpt (S) drag bends the
+    outline (Shift+S smooths, Option+S pinches; Cmd+Z once undoes the
+    whole drag). Smudge (M) drag smears the fill edge. Select a layer,
+    Set Transform Key at frame 0 (Ease Out), move playhead +24 frames,
+    change Position X, Set Transform Key — motion path shows on canvas
+    and Play eases out. Add FX Layer → Rain: rain falls over the scene;
+    Effects card Amount/Speed change it live, Key Amount at two frames
+    fades it; Export ▾ Movie… shows the same rain/fill/smudge in the MP4.
 
 ## What was verified, and what was not
 
-The 244 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
-tests, 6 Metal tests and 2 bridge tests (255 total). They cover the 2D
+The 259 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
+tests, 6 Metal tests and 2 bridge tests (270 total). They cover the 2D
 scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
 look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The
