@@ -188,7 +188,11 @@ public struct TwoDImportTiming: Codable, Equatable, Sendable {
 
 public enum EpisodeSceneStatus: String, Codable, Sendable, CaseIterable {
     case done
-    /// Drawn as a .toon2d scene in the studio; no rendered clip yet.
+    /// Real cel artwork in the studio (generated keys/inbetweens as
+    /// raster cels in a .toon2d scene); no rendered clip yet.
+    case cels
+    /// Drawn as a shape/blocking .toon2d scene in the studio (timing
+    /// reference only); no cel artwork or rendered clip yet.
     case drawn
     case blocked
     case notStarted = "not-started"
@@ -307,9 +311,11 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
     }
 
     /// The Glass Lung Ep01 library as of 2026-12-18: 7 finished clips (the
-    /// 1:42 cut-so-far), the catwalk scene drawn in the studio but its
-    /// rendered video still blocked on the video limit, Sheets 10-15 drawn
-    /// in the studio, and Sheets 16-27 not yet started. Sheet filenames
+    /// 1:42 cut-so-far), cel artwork for the catwalk and Sheets 10-12
+    /// (keys + inbetweens for catwalk/Sheet 10, keys only for 11/12; the
+    /// catwalk rendered video still blocked on the video limit), Sheets
+    /// 13-15 shape-drawn in the studio as timing reference, and Sheets
+    /// 16-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
@@ -331,19 +337,25 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
         scenes.append(EpisodeScene(
             id: "catwalk-discovery", title: "Catwalk Discovery",
             sheetFile: "09_sheet_the_catwalk_discovery.png",
-            sampleFile: "glass-lung-catwalk.toon2d", status: .blocked,
-            notes: "Drawn .toon2d scene in the studio samples; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry."
+            sampleFile: "glass-lung-catwalk-cels.toon2d", status: .cels,
+            notes: "Cel artwork complete: 4 keys + 3 inbetweens + reaction breakdown as raster cels in samples/glass-lung-catwalk-cels.toon2d (images in samples/glass-lung-cels/catwalk/). Shape sample glass-lung-catwalk.toon2d is timing reference only; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry."
         ))
-        let drawn: [(String, String, String, String, String)] = [
+        let celScenes: [(String, String, String, String, String)] = [
             ("approaching-shadow", "The Approaching Shadow", "10_sheet_the_approaching_shadow.png",
-             "glass-lung-approaching-shadow.toon2d",
-             "Drawn in the studio: Kai low-crawls, hides behind pipes covering his mouth, guard flashlight beam and silhouette approach. No rendered clip yet."),
+             "glass-lung-sheet10-cels.toon2d",
+             "Cel artwork complete: 4 keys + 3 inbetweens + exhale breakdown in samples/glass-lung-sheet10-cels.toon2d (images in samples/glass-lung-cels/sheet10-approaching-shadow/). Shape sample glass-lung-approaching-shadow.toon2d is timing reference only. No rendered clip yet."),
             ("inspection", "The Inspection", "11_sheet_the_inspection.png",
-             "glass-lung-inspection.toon2d",
-             "Drawn in the studio: masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. No rendered clip yet."),
+             "glass-lung-sheet11-cels.toon2d",
+             "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet."),
             ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png",
-             "glass-lung-escape-attempt.toon2d",
-             "Drawn in the studio: Kai crawls to the ACCESS 404-SUB door, works the heavy latch (close-up inset), checks behind, slips into warm light. No rendered clip yet."),
+             "glass-lung-sheet12-cels.toon2d",
+             "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, latch close-up, door opens, slips into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet."),
+        ]
+        scenes += celScenes.map {
+            EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
+                         status: .cels, notes: $0.4)
+        }
+        let drawn: [(String, String, String, String, String)] = [
             ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
              "glass-lung-stairwell-flight.toon2d",
              "Drawn in the studio: Kai runs down two flights gripping the rust railing, pivots on the wet landing grate, stops at a whirring sound from the corridor below. No rendered clip yet."),

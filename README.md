@@ -86,6 +86,29 @@ paint strokes can be slow to redraw until dab caching lands.
 
 ### Glass Lung production workflow (2D)
 
+**Help button:** the top bar of both the main window and the 2D window
+has a **Help** button (also Help ▸ Toon Studio Guide, Cmd+Shift+?) opening
+the in-app how-to guide: quick start with the cel scenes, timing/holds,
+drawing tools and shortcuts, import, layers/onion/mirror lag, camera and
+look, export, MCP, and updating. Guide content lives in
+`Sources/ToonCore/StudioGuide.swift`.
+
+**Cel scenes (the real art):** generated cel-by-cel artwork ships as
+openable scenes — `samples/glass-lung-catwalk-cels.toon2d` (8 cels,
+keys + inbetweens, 128 frames), `samples/glass-lung-sheet10-cels.toon2d`
+(8 cels, 116 frames), `samples/glass-lung-sheet11-cels.toon2d` and
+`samples/glass-lung-sheet12-cels.toon2d` (4 key cels each, inbetweens
+pending). Cel JPEGs (1920×1080) live in `samples/glass-lung-cels/<scene>/`
+and are referenced relative to the `.toon2d`, so keep them together.
+Each scene has a full-frame **Cels** layer with timing-chart holds, an
+empty **Paint / fixes** layer on top for brush work, the Glass Lung look
+on, and a gentle push-in on the catwalk discovery / Sheet 11 inspection.
+Open one, press Play, retime holds on the exposure sheet, paint over,
+then **Export ▾ → Movie…**. The shape-drawn samples below are
+timing/blocking reference only. Regenerate cel scenes with
+`TOON_WRITE_GLASS_LUNG_CEL_SAMPLES=1 swift test` (builder:
+`GlassLungCelScenes` in `Sources/ToonCore/TwoDGlassLungCels.swift`).
+
 The 2D stage now supports the *Glass Lung* pilot workflow:
 
 - **Import ▾ → Image…** brings production sheets or generated frames into the
@@ -126,17 +149,15 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips; the catwalk scene drawn in the studio with its
-  rendered video still blocked; Sheets 10–15 drawn in the studio as
-  `samples/glass-lung-approaching-shadow.toon2d`,
-  `samples/glass-lung-inspection.toon2d`,
-  `samples/glass-lung-escape-attempt.toon2d`,
-  `samples/glass-lung-stairwell-flight.toon2d`,
+  (7 finished clips; catwalk + Sheets 10–12 as cel artwork, status
+  `cels`, sampleFiles pointing at the `*-cels.toon2d` scenes above —
+  catwalk rendered video still blocked on the video limit, Sheets 11/12
+  key cels only with inbetweens pending; Sheets 13–15 shape-drawn in
+  the studio as `samples/glass-lung-stairwell-flight.toon2d`,
   `samples/glass-lung-lower-hatch.toon2d`, and
-  `samples/glass-lung-utility-crawl.toon2d` — on twos, 48 frames each,
-  camera/parallax/Glass Lung look on; Sheets 16–27 not started; plus the
-  Kai/Mara character locks). Drawn scenes carry status `drawn` and a
-  `sampleFile`; regenerate the samples with
+  `samples/glass-lung-utility-crawl.toon2d`, status `drawn`, timing
+  reference only; Sheets 16–27 not started; plus the Kai/Mara character
+  locks). Regenerate the shape samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
   `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
   `EpisodeManifest.glassLungEp01()` in `Sources/ToonCore/TwoDProduction.swift`,
@@ -146,17 +167,14 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
 Look-pipeline workflow: **Import ▾ → Video…** (clip → cels on twos) → paint /
 palette cleanup → camera push-in (`studio_2d_set_camera` or build-scene
 `camera` keys) → **Glass Lung Look** → **Export Movie…** (MP4 + PNGs).
-`samples/glass-lung-catwalk.toon2d` opens with a slow push-in, parallax
-layers, and the look already on — scrub it to see the finish. The next
-six drawn scenes (`glass-lung-approaching-shadow`,
+Cel-by-cel workflow: generate key cels, then inbetweens between keys,
+import as a raster sequence, retime holds on the exposure sheet, paint
+fixes on a layer above, export. The shape-drawn scenes
+(`glass-lung-catwalk`, `glass-lung-approaching-shadow`,
 `glass-lung-inspection`, `glass-lung-escape-attempt`,
 `glass-lung-stairwell-flight`, `glass-lung-lower-hatch`,
-`glass-lung-utility-crawl`) continue the catwalk escape on twos: Kai
-hides from the guard's flashlight, the guard inspects the glass sleeping
-compartment and radios Sector 26 clear, Kai works the ACCESS 404-SUB
-latch and slips into warm light, flees down the stairwell and stops at a
-whirring sound, strains open the oval lower hatch into the warm pipe
-tunnel, and low-crawls the utility tunnel to the ladder.
+`glass-lung-utility-crawl`) remain as timing/blocking reference for the
+escape sequence; the `*-cels.toon2d` scenes are the production art.
 
 Character locks for the show: Kai has short messy dark black hair (never
 white/silver), Mara a short dark bob with a maroon suit, and the mirror
@@ -835,10 +853,19 @@ and builds do not verify runtime shader compilation or sustained performance):
     and the palette swatches set the color; `[`/`]` resize; a tablet
     pen (if available) varies width with pressure. Export a movie and
     check brush strokes match the canvas.
+15. Cel scenes + Help: click **Help** at the top of the main window and
+    of the 2D window — the guide window should open scrollable at the
+    top (also Help ▸ Toon Studio Guide). Then open
+    `samples/glass-lung-catwalk-cels.toon2d`: painterly cels should fill
+    the stage, Play should run vent → climb → crawl → discovery with
+    holds and a slow push-in on the discovery, look on. Scrub the
+    exposure sheet, drag a cel bar to retime, paint on the
+    **Paint / fixes** layer, and **Export ▾ → Movie…**. Repeat open/play
+    for the Sheet 10/11/12 cel scenes.
 
 ## What was verified, and what was not
 
-The 219 cross-platform `ToonCore` tests pass on Linux (including the 2D
+The 221 cross-platform `ToonCore` tests pass on Linux (including the 2D
 scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
 palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
 plans — shared by headless and live MCP); the macOS targets still need

@@ -1189,6 +1189,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let zoom = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(zoom)
 
+        let helpItem = NSMenuItem()
+        mainMenu.addItem(helpItem)
+        let helpMenu = NSMenu(title: "Help")
+        helpItem.submenu = helpMenu
+
+        let guide = NSMenuItem(
+            title: "Toon Studio Guide",
+            action: #selector(showHelpGuide),
+            keyEquivalent: "?"
+        )
+        guide.keyEquivalentModifierMask = [.command, .shift]
+        guide.target = self
+        helpMenu.addItem(guide)
+        NSApplication.shared.helpMenu = helpMenu
+
         NSApplication.shared.mainMenu = mainMenu
     }
 
@@ -1321,11 +1336,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
+        let helpButton = NSButton(title: "Help", target: self, action: #selector(showHelpGuide))
+        helpButton.image = NSImage(
+            systemSymbolName: "questionmark.circle",
+            accessibilityDescription: "Open the Toon Studio guide"
+        )
+        helpButton.imagePosition = .imageLeading
+        styleSmallButton(helpButton)
+        helpButton.toolTip = "How to use Toon Studio (guide)"
+
         let titleRow = makeToolbarRow([
             newProjectButton, openButton, saveButton, makeToolbarSeparator(),
             previousShotButton, shotPositionLabel, nextShotButton, makeToolbarSeparator(),
             cameraButton, frameShotButton, makeToolbarSeparator(), modeControl,
-            spacer, titleLabel, versionLabel,
+            spacer, titleLabel, helpButton, versionLabel,
         ])
         titleRow.distribution = .fill
         let actionRow = makeToolbarRow([
@@ -2932,6 +2956,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     // MARK: - About and updates
+
+    @objc private func showHelpGuide() {
+        HelpGuideWindow.shared.show()
+    }
 
     @objc private func showAbout() {
         let alert = NSAlert()

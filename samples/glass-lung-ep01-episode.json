@@ -67,34 +67,34 @@
     },
     {
       "id": "catwalk-discovery",
-      "notes": "Drawn .toon2d scene in the studio samples; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry.",
-      "sampleFile": "glass-lung-catwalk.toon2d",
+      "notes": "Cel artwork complete: 4 keys + 3 inbetweens + reaction breakdown as raster cels in samples/glass-lung-catwalk-cels.toon2d (images in samples/glass-lung-cels/catwalk/). Shape sample glass-lung-catwalk.toon2d is timing reference only; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry.",
+      "sampleFile": "glass-lung-catwalk-cels.toon2d",
       "sheetFile": "09_sheet_the_catwalk_discovery.png",
-      "status": "blocked",
+      "status": "cels",
       "title": "Catwalk Discovery"
     },
     {
       "id": "approaching-shadow",
-      "notes": "Drawn in the studio: Kai low-crawls, hides behind pipes covering his mouth, guard flashlight beam and silhouette approach. No rendered clip yet.",
-      "sampleFile": "glass-lung-approaching-shadow.toon2d",
+      "notes": "Cel artwork complete: 4 keys + 3 inbetweens + exhale breakdown in samples/glass-lung-sheet10-cels.toon2d (images in samples/glass-lung-cels/sheet10-approaching-shadow/). Shape sample glass-lung-approaching-shadow.toon2d is timing reference only. No rendered clip yet.",
+      "sampleFile": "glass-lung-sheet10-cels.toon2d",
       "sheetFile": "10_sheet_the_approaching_shadow.png",
-      "status": "drawn",
+      "status": "cels",
       "title": "The Approaching Shadow"
     },
     {
       "id": "inspection",
-      "notes": "Drawn in the studio: masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. No rendered clip yet.",
-      "sampleFile": "glass-lung-inspection.toon2d",
+      "notes": "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet11-cels.toon2d (images in samples/glass-lung-cels/sheet11-inspection/): masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. Shape sample glass-lung-inspection.toon2d is timing reference only. No rendered clip yet.",
+      "sampleFile": "glass-lung-sheet11-cels.toon2d",
       "sheetFile": "11_sheet_the_inspection.png",
-      "status": "drawn",
+      "status": "cels",
       "title": "The Inspection"
     },
     {
       "id": "escape-attempt",
-      "notes": "Drawn in the studio: Kai crawls to the ACCESS 404-SUB door, works the heavy latch (close-up inset), checks behind, slips into warm light. No rendered clip yet.",
-      "sampleFile": "glass-lung-escape-attempt.toon2d",
+      "notes": "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, latch close-up, door opens, slips into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet.",
+      "sampleFile": "glass-lung-sheet12-cels.toon2d",
       "sheetFile": "12_sheet_the_escape_attempt.png",
-      "status": "drawn",
+      "status": "cels",
       "title": "The Escape Attempt"
     },
     {

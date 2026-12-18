@@ -1,0 +1,206 @@
+import Foundation
+
+// MARK: - Glass Lung cel-art scenes (samples/glass-lung-*-cels.toon2d)
+//
+// The real show art, generated cel by cel (keys + inbetweens) and shipped
+// as full-frame raster cels under samples/glass-lung-cels/<scene>/. Each
+// scene document references its JPEGs by path relative to the .toon2d in
+// samples/, holds per the timing chart, Glass Lung film look on, plus an
+// empty "Paint / fixes" layer on top so Dylan can paint over the cels
+// with the brush tools without touching the artwork layer.
+//
+// The shape-drawn samples (glass-lung-catwalk.toon2d, Sheets 10-15) stay
+// in the repo as timing/blocking reference only — these cel scenes are
+// the production art.
+
+public struct GlassLungCelScene: Equatable, Sendable {
+    public struct Cel: Equatable, Sendable {
+        /// JPEG filename inside `folder`.
+        public var file: String
+        /// Timeline frames this drawing holds (24 fps).
+        public var holdFrames: Int
+        public var isKey: Bool
+
+        public init(file: String, holdFrames: Int, isKey: Bool) {
+            self.file = file
+            self.holdFrames = holdFrames
+            self.isKey = isKey
+        }
+    }
+
+    public var id: String
+    public var title: String
+    /// Committed document in samples/.
+    public var sampleFile: String
+    /// Cel image folder, relative to samples/.
+    public var folder: String
+    public var cels: [Cel]
+    /// Optional gentle push-in: (startFrame, endZoom). Nil = locked off.
+    public var pushIn: (startFrame: Int, endZoom: Float)?
+
+    public init(
+        id: String, title: String, sampleFile: String, folder: String,
+        cels: [Cel], pushIn: (startFrame: Int, endZoom: Float)? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.sampleFile = sampleFile
+        self.folder = folder
+        self.cels = cels
+        self.pushIn = pushIn
+    }
+
+    public static func == (lhs: GlassLungCelScene, rhs: GlassLungCelScene) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title
+            && lhs.sampleFile == rhs.sampleFile && lhs.folder == rhs.folder
+            && lhs.cels == rhs.cels
+            && lhs.pushIn?.startFrame == rhs.pushIn?.startFrame
+            && lhs.pushIn?.endZoom == rhs.pushIn?.endZoom
+    }
+
+    public var totalFrames: Int { cels.map(\.holdFrames).reduce(0, +) }
+    public var keyCount: Int { cels.filter(\.isKey).count }
+    public var inbetweenCount: Int { cels.count - keyCount }
+
+    /// Start frame of each cel on the timeline.
+    public var celStartFrames: [Int] {
+        var frames: [Int] = []
+        var frame = 0
+        for cel in cels {
+            frames.append(frame)
+            frame += cel.holdFrames
+        }
+        return frames
+    }
+
+    /// Builds the scene document. Deterministic UUIDs (derived from the
+    /// scene id + index) so regenerating samples produces no churn.
+    public func document() -> TwoDAnimationDocument {
+        func uuid(_ suffix: String) -> UUID {
+            // Stable, human-readable ids: 404b0000-…-<scene hash>-<index>.
+            var hash: UInt32 = 5381
+            for byte in id.utf8 { hash = hash &* 33 &+ UInt32(byte) }
+            let text = String(
+                format: "404b0000-0000-4000-8000-%08x%04x",
+                hash, Int(suffix) ?? 0
+            )
+            return UUID(uuidString: text) ?? UUID()
+        }
+        let starts = celStartFrames
+        let celLayer = TwoDLayer(
+            id: uuid("1"), name: "Cels", kind: .drawing,
+            cels: zip(cels, starts).enumerated().map { index, pair in
+                TwoDCel(
+                    id: uuid(String(100 + index)),
+                    frame: pair.1,
+                    images: [TwoDRasterImage(
+                        id: uuid(String(200 + index)),
+                        filePath: "\(folder)/\(pair.0.file)",
+                        position: .zero,
+                        size: TwoDPoint(1920, 1080)
+                    )]
+                )
+            }
+        )
+        let paintLayer = TwoDLayer(
+            id: uuid("2"), name: "Paint / fixes", kind: .drawing,
+            cels: [TwoDCel(id: uuid("300"), frame: 0)]
+        )
+        var camera: [TwoDCameraKeyframe] = []
+        if let pushIn {
+            let center = TwoDPoint(960, 540)
+            camera = [
+                TwoDCameraKeyframe(
+                    id: uuid("400"), frame: pushIn.startFrame,
+                    center: center, zoom: 1, interpolation: .ease
+                ),
+                TwoDCameraKeyframe(
+                    id: uuid("401"), frame: totalFrames - 1,
+                    center: center, zoom: pushIn.endZoom, interpolation: .ease
+                ),
+            ]
+        }
+        return TwoDAnimationDocument(
+            name: title,
+            width: 1920, height: 1080, fps: 24,
+            startFrame: 0, endFrame: totalFrames - 1,
+            // Wall-dark, so letterbox/weave edges match the art.
+            backgroundColor: GlassLungPalette.color(named: "wall-dark")!.vec4,
+            layers: [celLayer, paintLayer],
+            cameraKeyframes: camera,
+            look: .glassLung
+        )
+    }
+}
+
+public enum GlassLungCelScenes {
+    /// Catwalk + Sheets 10-12. Holds for catwalk/Sheet 10 come from their
+    /// timing charts; Sheets 11/12 are keys only (16f each) until their
+    /// inbetweens are generated.
+    public static let all: [GlassLungCelScene] = [
+        GlassLungCelScene(
+            id: "catwalk-discovery",
+            title: "Glass Lung EP01 - Catwalk Discovery (cels)",
+            sampleFile: "glass-lung-catwalk-cels.toon2d",
+            folder: "glass-lung-cels/catwalk",
+            cels: [
+                .init(file: "cel_001_vent_rip.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_001b_grate_open_climb.jpg", holdFrames: 10, isKey: false),
+                .init(file: "cel_002_climb_through.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002b_emerge_catwalk.jpg", holdFrames: 10, isKey: false),
+                .init(file: "cel_003_catwalk_crawl.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_003b_approach_glass.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_004_discovery_0558.jpg", holdFrames: 24, isKey: true),
+                .init(file: "cel_004b_reaction_close.jpg", holdFrames: 24, isKey: false),
+            ],
+            // Slow push-in across the discovery hold.
+            pushIn: (startFrame: 80, endZoom: 1.12)
+        ),
+        GlassLungCelScene(
+            id: "approaching-shadow",
+            title: "Glass Lung EP01 - Sheet 10 The Approaching Shadow (cels)",
+            sampleFile: "glass-lung-sheet10-cels.toon2d",
+            folder: "glass-lung-cels/sheet10-approaching-shadow",
+            cels: [
+                .init(file: "cel_001_freeze_listen.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_001b_turn_to_pipes.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_002_scramble_pipes.jpg", holdFrames: 12, isKey: true),
+                .init(file: "cel_002b_shrink_shadow.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_curled_beam.jpg", holdFrames: 24, isKey: true),
+                .init(file: "cel_003b_guard_silhouette.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_004_guard_passes.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004b_exhale.jpg", holdFrames: 20, isKey: false),
+            ]
+        ),
+        GlassLungCelScene(
+            id: "inspection",
+            title: "Glass Lung EP01 - Sheet 11 The Inspection (key cels)",
+            sampleFile: "glass-lung-sheet11-cels.toon2d",
+            folder: "glass-lung-cels/sheet11-inspection",
+            cels: [
+                .init(file: "cel_001_guard_arrives.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_inspect_glass.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_003_radio_report.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_guard_leaves.jpg", holdFrames: 16, isKey: true),
+            ],
+            // Gentle push-in while the guard inspects and radios.
+            pushIn: (startFrame: 16, endZoom: 1.10)
+        ),
+        GlassLungCelScene(
+            id: "escape-attempt",
+            title: "Glass Lung EP01 - Sheet 12 The Escape Attempt (key cels)",
+            sampleFile: "glass-lung-sheet12-cels.toon2d",
+            folder: "glass-lung-cels/sheet12-escape-attempt",
+            cels: [
+                .init(file: "cel_001_crawl_to_door.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_latch_close.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_003_door_opens.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_slip_through.jpg", holdFrames: 16, isKey: true),
+            ]
+        ),
+    ]
+
+    public static func scene(id: String) -> GlassLungCelScene? {
+        all.first { $0.id == id }
+    }
+}

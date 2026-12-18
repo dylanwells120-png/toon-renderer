@@ -1,0 +1,269 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 115,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-212872440064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_001_freeze_listen.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-212872440065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_001b_turn_to_pipes.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-212872440066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_002_scramble_pipes.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 36,
+          "id" : "404B0000-0000-4000-8000-212872440067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_002b_shrink_shadow.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 44,
+          "id" : "404B0000-0000-4000-8000-212872440068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_003_curled_beam.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 68,
+          "id" : "404B0000-0000-4000-8000-212872440069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_003b_guard_silhouette.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 80,
+          "id" : "404B0000-0000-4000-8000-21287244006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_004_guard_passes.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 96,
+          "id" : "404B0000-0000-4000-8000-21287244006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet10-approaching-shadow/cel_004b_exhale.jpg",
+              "id" : "404B0000-0000-4000-8000-2128724400CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-212872440001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-21287244012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-212872440002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Sheet 10 The Approaching Shadow (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

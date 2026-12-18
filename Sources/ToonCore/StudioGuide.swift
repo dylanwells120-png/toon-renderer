@@ -1,0 +1,143 @@
+import Foundation
+
+/// The in-app how-to guide, shown by the Help button at the top of the
+/// main and 2D windows. Content lives here (not in the AppKit layer) so
+/// it is unit-tested and easy to update alongside features. Body text is
+/// plain: lines starting with "- " render as bullets, "Key — action"
+/// lines in the shortcuts section render as a table-like list.
+public enum StudioGuide {
+    public struct Section: Equatable, Sendable {
+        public var title: String
+        public var body: String
+
+        public init(title: String, body: String) {
+            self.title = title
+            self.body = body
+        }
+    }
+
+    public static let title = "Toon Studio Guide"
+
+    public static let sections: [Section] = [
+        Section(
+            title: "Quick start: open a Glass Lung cel scene",
+            body: """
+            The real Glass Lung artwork ships as cel scenes in the repo's samples folder. In the 2D window, click Open… and pick one:
+
+            - samples/glass-lung-catwalk-cels.toon2d — Catwalk Discovery, 8 cels (keys + inbetweens), 128 frames
+            - samples/glass-lung-sheet10-cels.toon2d — Sheet 10 The Approaching Shadow, 8 cels, 116 frames
+            - samples/glass-lung-sheet11-cels.toon2d — Sheet 11 The Inspection, 4 key cels (inbetweens pending)
+            - samples/glass-lung-sheet12-cels.toon2d — Sheet 12 The Escape Attempt, 4 key cels (inbetweens pending)
+
+            The cel images live beside them in samples/glass-lung-cels/<scene>/ — keep them together; scenes reference the images by relative path. The older shape-drawn samples (glass-lung-catwalk.toon2d, Sheets 10-15) are timing/blocking reference only.
+
+            Press Play to watch, use ‹ › to step frame by frame, or type a frame number in the Frame field. Drag on the exposure sheet at the bottom to scrub. The episode library (scene list, statuses, character locks) is samples/glass-lung-ep01-episode.json.
+            """
+        ),
+        Section(
+            title: "Timing: holds and animating on twos",
+            body: """
+            Glass Lung runs at 24 fps with drawings held on twos (each drawing shows for 2 frames) or longer for key poses. A cel starts on its frame and holds until the next cel on that layer.
+
+            - The exposure sheet (bottom) shows every layer's cels, hold bars, and the playhead. Click a row and frame to select and seek; double-click a held cell to add a cel there; drag a cel bar to change its hold.
+            - Hold − / Hold + change the selected drawing's hold (the last drawing's hold moves the end frame). The hold label shows the current drawing's length.
+            - New Cel adds a blank drawing at the current frame, Duplicate Cel copies the exposed drawing, Delete Cel removes the cel at the current frame.
+            - FPS / start / end fields plus Apply Timing change the scene's frame rate and range.
+            - To retime a cel scene, select the Cels layer, click a cel on the exposure sheet, and drag its bar or use Hold −/+.
+            """
+        ),
+        Section(
+            title: "Drawing tools",
+            body: """
+            Pick a tool in the DRAWING TOOLS panel (left side of the 2D window) or press its key. Drawing happens on the selected layer's cel at the current frame — in the cel scenes, draw on the "Paint / fixes" layer so the artwork underneath stays clean. Undo is Cmd+Z, redo Cmd+Shift+Z.
+
+            - Brush (B) — ink line with pressure taper
+            - Grease (G) — textured grease pencil with tooth/grain, like Blender's Grease Pencil
+            - Paint (P) — build-up paint that gets more opaque as you layer strokes
+            - Airbrush (A) — soft spray
+            - Eraser (E) — erases paint inside the current cel only; layers below survive. Option+Eraser deletes whole strokes/fills you scrub over
+            - Fill (F) — bucket: recolors a filled region, or paints a background fill on empty stage
+            - Picker (I) — eyedropper: samples stroke, fill, or background color
+
+            Sliders: Size (1-240 px, or [ and ] keys), Density (how strong each dab is), Hardness (edge falloff), Stabilizer (stroke smoothing). Each tool remembers its own settings. The circle cursor previews brush size. A tablet pen gives real pressure; with a mouse, ink/grease taper at stroke ends.
+
+            Colors: the color well, or one-click Glass Lung palette swatches (teal-grey, sodium-amber, sickly-cyan, clock-red, kai-jacket, mara-maroon, …).
+            """
+        ),
+        Section(
+            title: "Importing artwork",
+            body: """
+            Use the Import menu at the top of the 2D window. Imported images become raster cels on the selected layer; keep the image files next to your .toon2d (paths are stored relative when possible).
+
+            - Import ▾ Image… — one image fitted to the stage at the current frame; several images become consecutive drawings held on twos.
+            - Import ▾ Video… — extracts a clip's frames as PNGs beside the .toon2d and imports them as cels on twos (12 drawings/sec). The fastest way to match the generated Glass Lung clips exactly.
+            - Import ▾ Sheet… — slices a 12-panel production sheet (4×3, header/labels skipped) into panel PNGs imported on twos in reading order.
+            """
+        ),
+        Section(
+            title: "Layers, onion skin, and mirror lag",
+            body: """
+            - + Drawing / + Cutout / + Child add layers; Delete Layer and Show/Hide manage them. Layers draw back-to-front in list order; cutout layers can be parented and transformed with keys (LAYER TRANSFORM panel, Set Transform Key).
+            - Onion Skin (checkbox) shows the two previous drawings and the next one faintly, for inbetweening by hand.
+            - Add Mirror Lag creates a mirror layer showing the selected layer's cel delayed by the Lag field (default 3 frames). The reflection is the same drawing and expression, only its timing lags — the Glass Lung mirror rule. Select the mirror layer and click again to change the delay.
+            """
+        ),
+        Section(
+            title: "Camera, parallax, and the Glass Lung look",
+            body: """
+            - Camera keyframes (center, zoom, rotation, ease/linear/constant) make push-ins and pans; per-layer parallax makes backgrounds drift slower than foregrounds (multiplane). The catwalk and Sheet 11 cel scenes already carry a gentle push-in. Camera moves are set via the MCP tools (studio_2d_set_camera / build-scene camera keys) — drawing with the mouse stays accurate under a moved camera.
+            - Glass Lung Look (top toolbar) toggles the film finish: grain, gate weave, halation glow, vignette, and teal-shadows/amber-highlights grade. The canvas previews grain/weave/vignette/grade; export renders the full halation glow.
+            """
+        ),
+        Section(
+            title: "Exporting",
+            body: """
+            - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes a silent H.264 MP4 with raster cels, paint, camera, and film look applied. Add sound in an editor — 2D audio tracks are not in yet.
+            - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied.
+            - Save keeps the .toon2d scene; image files stay beside it.
+            """
+        ),
+        Section(
+            title: "AI control (MCP)",
+            body: """
+            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Live edits apply to the open 2D window with undo.
+            """
+        ),
+        Section(
+            title: "Updating the app",
+            body: """
+            - App menu > Check for Updates… pulls the latest main from GitHub, rebuilds, swaps the app in ~/Applications, and reopens it. The app also checks quietly on launch and offers Update Now / Later.
+            - App menu > Install Update from Folder… installs a build without git.
+            - Samples and the episode manifest live in the repo's samples/ folder (~/Developer/toon-renderer/samples after an update): cel scenes, cel images in glass-lung-cels/, shape/timing samples, and glass-lung-ep01-episode.json.
+            """
+        ),
+        Section(
+            title: "Keyboard shortcuts",
+            body: """
+            B — Brush (ink)
+            G — Grease pencil
+            P — Paint
+            A — Airbrush
+            E — Eraser (Option+E deletes whole strokes)
+            F — Fill bucket
+            I — Picker (eyedropper)
+            [ — Smaller brush
+            ] — Bigger brush
+            Cmd+Z — Undo
+            Cmd+Shift+Z — Redo
+            Cmd+N — New Project
+            Cmd+O — Open Scene
+            Cmd+S — Save
+            Cmd+Shift+S — Save As
+            Cmd+U — Check for Updates
+            Cmd+Q — Quit
+            """
+        ),
+    ]
+
+    /// Whole guide as one plain-text document (also used by tests).
+    public static var plainText: String {
+        ([title] + sections.map { "\($0.title)\n\n\($0.body)" })
+            .joined(separator: "\n\n")
+    }
+}

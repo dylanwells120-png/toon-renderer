@@ -1,0 +1,290 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 80,
+      "id" : "404B0000-0000-4000-8000-813270710190",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 127,
+      "id" : "404B0000-0000-4000-8000-813270710191",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1.12
+    }
+  ],
+  "endFrame" : 127,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-813270710064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_001_vent_rip.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-813270710065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_001b_grate_open_climb.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 26,
+          "id" : "404B0000-0000-4000-8000-813270710066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_002_climb_through.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 42,
+          "id" : "404B0000-0000-4000-8000-813270710067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_002b_emerge_catwalk.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 52,
+          "id" : "404B0000-0000-4000-8000-813270710068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_003_catwalk_crawl.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 68,
+          "id" : "404B0000-0000-4000-8000-813270710069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_003b_approach_glass.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 80,
+          "id" : "404B0000-0000-4000-8000-81327071006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_004_discovery_0558.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 104,
+          "id" : "404B0000-0000-4000-8000-81327071006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_004b_reaction_close.jpg",
+              "id" : "404B0000-0000-4000-8000-8132707100CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-813270710001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-81327071012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-813270710002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Catwalk Discovery (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

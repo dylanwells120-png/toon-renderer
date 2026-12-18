@@ -115,6 +115,20 @@ twos (`glass-lung-approaching-shadow`, `glass-lung-inspection`,
 `drawn` with `sampleFile`
 in the Ep01 episode library; the catwalk rendered video remains blocked.
 
+Cel artwork + Help guide (2026-12-18): production direction is cel-by-cel
+artwork, not shape blocking or generated video. Catwalk + Sheet 10 cel
+scenes ship complete (keys + inbetweens), Sheets 11/12 key cels only
+(inbetweens pending): `samples/glass-lung-*-cels.toon2d` with full-frame
+JPEG cels in `samples/glass-lung-cels/<scene>/`, timing-chart holds,
+Paint/fixes layer, Glass Lung look, discovery/inspection push-ins
+(builder `GlassLungCelScenes` in `TwoDGlassLungCels.swift`; episode
+library status `cels`; shape samples are timing reference only; catwalk
+rendered video still blocked). A **Help** button at the top of the main
+and 2D windows (plus Help menu) opens the in-app how-to guide
+(`StudioGuide` content in ToonCore, `HelpGuideWindow` renderer): quick
+start, timing, drawing tools/shortcuts, import, layers/onion/mirror,
+camera/look, export, MCP, updating.
+
 Drawing tools (2026-12-18): the 2D window is a real drawing surface —
 ink brush, textured grease pencil, build-up paint, airbrush, eraser
 (destination-out per cel, Option = delete whole strokes), paint bucket,

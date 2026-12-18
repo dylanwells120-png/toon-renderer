@@ -956,6 +956,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 ],
                 toolTip: "Export a celpack or movie"
             ),
+            makeSeparator(),
+            makeHelpButton(),
         ]))
         toolbar.addArrangedSubview(makeToolbarRow([
             makeButton("New Cel", #selector(addCel)),
@@ -1298,6 +1300,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         button.controlSize = .small
         button.font = NSFont.systemFont(ofSize: 11)
         return button
+    }
+
+    private func makeHelpButton() -> NSButton {
+        let button = makeButton("Help", #selector(showHelpGuide))
+        button.image = NSImage(
+            systemSymbolName: "questionmark.circle",
+            accessibilityDescription: "Open the Toon Studio guide"
+        )
+        button.imagePosition = .imageLeading
+        button.toolTip = "How to use Toon Studio (guide)"
+        return button
+    }
+
+    @objc private func showHelpGuide() {
+        HelpGuideWindow.shared.show()
     }
 
     private func makeMenuButton(

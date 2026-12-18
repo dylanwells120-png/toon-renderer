@@ -157,22 +157,31 @@ final class TwoDProductionTests: XCTestCase {
         let manifest = EpisodeManifest.glassLungEp01()
         XCTAssertNoThrow(try manifest.validate())
         XCTAssertEqual(manifest.scenes(withStatus: .done).count, 7)
-        XCTAssertEqual(manifest.scenes(withStatus: .blocked).map(\.id), ["catwalk-discovery"])
+        XCTAssertEqual(manifest.scenes(withStatus: .blocked).count, 0)
+        XCTAssertEqual(manifest.scenes(withStatus: .cels).map(\.id),
+                       ["catwalk-discovery", "approaching-shadow",
+                        "inspection", "escape-attempt"])
         XCTAssertEqual(manifest.scenes(withStatus: .drawn).map(\.id),
-                       ["approaching-shadow", "inspection", "escape-attempt",
-                        "stairwell-flight", "lower-hatch", "utility-crawl"])
+                       ["stairwell-flight", "lower-hatch", "utility-crawl"])
         XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 12)
         XCTAssertEqual(manifest.scenes(withStatus: .notStarted).first?.id, "vertical-climb")
-        // Catwalk: drawn sample exists, rendered video still blocked.
+        // Catwalk: cel artwork complete, rendered video still blocked.
         let catwalk = try XCTUnwrap(manifest.scenes.first { $0.id == "catwalk-discovery" })
-        XCTAssertEqual(catwalk.sampleFile, "glass-lung-catwalk.toon2d")
+        XCTAssertEqual(catwalk.status, .cels)
+        XCTAssertEqual(catwalk.sampleFile, "glass-lung-catwalk-cels.toon2d")
         XCTAssertNil(catwalk.clipFile)
         XCTAssertTrue(catwalk.notes?.contains("rendered video still blocked") ?? false)
-        // Sheets 10-15: drawn samples, no clips yet.
+        XCTAssertTrue(catwalk.notes?.contains("timing reference only") ?? false)
+        // Sheets 11/12: key cels only, inbetweens pending.
+        for id in ["inspection", "escape-attempt"] {
+            let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
+            XCTAssertTrue(scene.notes?.contains("inbetweens pending") ?? false, id)
+        }
+        // Cel scenes + shape-drawn Sheets 13-15: samples, no clips yet.
         for (id, sample) in [
-            ("approaching-shadow", "glass-lung-approaching-shadow.toon2d"),
-            ("inspection", "glass-lung-inspection.toon2d"),
-            ("escape-attempt", "glass-lung-escape-attempt.toon2d"),
+            ("approaching-shadow", "glass-lung-sheet10-cels.toon2d"),
+            ("inspection", "glass-lung-sheet11-cels.toon2d"),
+            ("escape-attempt", "glass-lung-sheet12-cels.toon2d"),
             ("stairwell-flight", "glass-lung-stairwell-flight.toon2d"),
             ("lower-hatch", "glass-lung-lower-hatch.toon2d"),
             ("utility-crawl", "glass-lung-utility-crawl.toon2d"),
@@ -209,6 +218,102 @@ final class TwoDProductionTests: XCTestCase {
             try manifest.save(to: committed)
         }
         XCTAssertEqual(try EpisodeManifest.load(from: committed), manifest)
+    }
+
+    // MARK: Glass Lung cel-art scenes
+
+    func testGlassLungCelScenesBuildAndSamplesMatch() throws {
+        let samplesDirectory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("samples")
+        XCTAssertEqual(GlassLungCelScenes.all.count, 4)
+        XCTAssertEqual(GlassLungCelScenes.all.map(\.cels.count), [8, 8, 4, 4])
+        XCTAssertEqual(GlassLungCelScenes.all.map(\.totalFrames), [128, 116, 64, 64])
+
+        for scene in GlassLungCelScenes.all {
+            let document = scene.document()
+            try document.validate()
+            XCTAssertEqual(document.width, 1920, scene.id)
+            XCTAssertEqual(document.height, 1080, scene.id)
+            XCTAssertEqual(document.fps, 24, accuracy: 0.001, scene.id)
+            XCTAssertEqual(document.endFrame, scene.totalFrames - 1, scene.id)
+            XCTAssertEqual(document.look, .glassLung, scene.id)
+            XCTAssertEqual(document.layers.map(\.name), ["Cels", "Paint / fixes"], scene.id)
+
+            // Raster cels: one full-frame image each, holds per timing chart.
+            let cels = document.layers[0].cels
+            XCTAssertEqual(cels.map(\.frame), scene.celStartFrames, scene.id)
+            let holds = zip(cels, cels.dropFirst()).map { $1.frame - $0.frame }
+                + [document.endFrame - (cels.last?.frame ?? 0) + 1]
+            XCTAssertEqual(holds, scene.cels.map(\.holdFrames), scene.id)
+            for (cel, spec) in zip(cels, scene.cels) {
+                XCTAssertEqual(cel.images.count, 1, scene.id)
+                let image = try XCTUnwrap(cel.images.first)
+                XCTAssertEqual(image.filePath, "\(scene.folder)/\(spec.file)", scene.id)
+                XCTAssertEqual(image.position, .zero, scene.id)
+                XCTAssertEqual(image.size, TwoDPoint(1920, 1080), scene.id)
+                // Referenced artwork exists beside the .toon2d and is a
+                // reasonably sized JPEG.
+                let imageURL = samplesDirectory.appendingPathComponent(image.filePath)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: imageURL.path),
+                              "missing cel image \(image.filePath)")
+                let bytes = try FileManager.default
+                    .attributesOfItem(atPath: imageURL.path)[.size] as? Int ?? 0
+                XCTAssertGreaterThan(bytes, 10_000, image.filePath)
+                XCTAssertLessThan(bytes, 700_000, image.filePath)
+            }
+
+            // Regenerate the committed cel scenes when asked:
+            // TOON_WRITE_GLASS_LUNG_CEL_SAMPLES=1 swift test
+            let sampleURL = samplesDirectory.appendingPathComponent(scene.sampleFile)
+            if ProcessInfo.processInfo.environment["TOON_WRITE_GLASS_LUNG_CEL_SAMPLES"] != nil {
+                try document.save(to: sampleURL)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: sampleURL.path),
+                          "missing committed cel scene \(scene.sampleFile)")
+            let sample = try TwoDAnimationDocument.load(from: sampleURL)
+            try sample.validate()
+            XCTAssertEqual(sample, document, scene.id)
+        }
+
+        // Discovery/inspection push-ins; other scenes locked off.
+        let catwalk = try XCTUnwrap(GlassLungCelScenes.scene(id: "catwalk-discovery"))
+        XCTAssertGreaterThan(catwalk.document().camera(atFrame: 127).zoom,
+                             catwalk.document().camera(atFrame: 80).zoom)
+        let sheet10 = try XCTUnwrap(GlassLungCelScenes.scene(id: "approaching-shadow"))
+        XCTAssertTrue(sheet10.document().cameraKeyframes.isEmpty)
+    }
+
+    // MARK: In-app guide (Help button)
+
+    func testStudioGuideCoversKeySectionsAndShortcuts() {
+        XCTAssertFalse(StudioGuide.sections.isEmpty)
+        let text = StudioGuide.plainText
+        XCTAssertGreaterThan(text.count, 3_000)
+        for needle in [
+            "Quick start", "glass-lung-catwalk-cels.toon2d",
+            "glass-lung-sheet10-cels.toon2d", "glass-lung-sheet11-cels.toon2d",
+            "glass-lung-sheet12-cels.toon2d", "exposure sheet", "on twos",
+            "Brush (B)", "Grease (G)", "Paint (P)", "Airbrush (A)",
+            "Eraser (E)", "Option+Eraser", "Fill (F)", "Picker (I)",
+            "Size", "Density", "Hardness", "Stabilizer", "[ and ]",
+            "palette", "tablet",
+            "Import", "Video", "Sheet", "onion", "Mirror Lag",
+            "Camera", "parallax", "Glass Lung Look",
+            "Movie", "MP4", "PNG", "Celpack",
+            "MCP", "studio_2d_open", "Check for Updates",
+            "glass-lung-ep01-episode.json",
+            "B — Brush", "G — Grease", "Cmd+Z", "Cmd+Q",
+        ] {
+            XCTAssertTrue(text.contains(needle), "guide missing: \(needle)")
+        }
+        // Every section has a title and a real body.
+        for section in StudioGuide.sections {
+            XCTAssertFalse(section.title.isEmpty)
+            XCTAssertGreaterThan(section.body.count, 80, section.title)
+        }
     }
 
     // MARK: .celpack export
