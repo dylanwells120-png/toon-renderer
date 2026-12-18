@@ -18,7 +18,9 @@ surface look (subsurface, specular, bump, fingerprint and tool marks, exposure,
 warm tint, vignette, depth of field). **Open Scene…** and **Save Scene…** read
 and write a `.toonscene` JSON file that points at the `.glb` geometry and
 stores every edit. `--scene <file>` opens or renders a scene file from the
-command line.
+command line. The 3D window groups its toolbar in two compact rows and uses
+small fields, buttons, color wells, popups and section labels in the left
+sidebar tabs.
 
 ## Phase 2 — Timeline and shots (done)
 

@@ -1194,13 +1194,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     // MARK: - Window
 
+    private func makeToolbarRow(_ views: [NSView]) -> NSStackView {
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 5
+        row.translatesAutoresizingMaskIntoConstraints = false
+        return row
+    }
+
+    private func makeToolbarSeparator() -> NSView {
+        let line = NSView()
+        line.wantsLayer = true
+        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        NSLayoutConstraint.activate([
+            line.widthAnchor.constraint(equalToConstant: 1),
+            line.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        return line
+    }
+
+    private func labeledControl(_ title: String, _ control: NSView) -> NSStackView {
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [label, control])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        row.setHuggingPriority(.required, for: .horizontal)
+        return row
+    }
+
+    private func styleSmallButton(_ button: NSButton) {
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: 11)
+    }
+
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
-        // Keep frequent actions compact so the toolbar fits laptop widths.
         let toolbar = NSStackView()
-        toolbar.orientation = .horizontal
-        toolbar.alignment = .centerY
+        toolbar.orientation = .vertical
+        toolbar.alignment = .leading
         toolbar.spacing = 6
-        toolbar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
         func toolButton(_ title: String, symbol: String, _ action: Selector) -> NSButton {
@@ -1214,20 +1250,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return button
         }
 
-        func divider() -> NSView {
-            let line = NSView()
-            line.wantsLayer = true
-            line.layer?.backgroundColor = NSColor.separatorColor.cgColor
-            line.widthAnchor.constraint(equalToConstant: 1).isActive = true
-            line.heightAnchor.constraint(equalToConstant: 20).isActive = true
-            return line
-        }
-
         let newProjectButton = NSButton(title: "New Project", target: self, action: #selector(startNewProjectAction))
         newProjectButton.image = NSImage(systemSymbolName: "plus.square.on.square", accessibilityDescription: "Start New Project")
         newProjectButton.imagePosition = .imageLeading
-        newProjectButton.bezelStyle = .rounded
-        newProjectButton.controlSize = .small
+        styleSmallButton(newProjectButton)
         newProjectButton.toolTip = "Start a new 2D or 3D production"
 
         let openButton = toolButton("Open Scene", symbol: "folder", #selector(openScene))
@@ -1277,11 +1303,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.interpolationPopup = interpolationPopup
 
         let titleLabel = NSTextField(labelWithString: "")
-        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        titleLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         titleLabel.textColor = .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         self.titleLabel = titleLabel
 
         let versionLabel = NSTextField(labelWithString: "v\(ToonStudioVersion.version)")
@@ -1290,29 +1316,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         versionLabel.toolTip = "\(ToonStudioVersion.name) \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))"
         self.versionLabel = versionLabel
 
-        toolbar.addArrangedSubview(newProjectButton)
-        toolbar.addArrangedSubview(openButton)
-        toolbar.addArrangedSubview(saveButton)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(previousShotButton)
-        toolbar.addArrangedSubview(shotPositionLabel)
-        toolbar.addArrangedSubview(nextShotButton)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(addKeyButton)
-        toolbar.addArrangedSubview(removeKeyButton)
-        toolbar.addArrangedSubview(capturePoseButton)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(modeControl)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(cameraButton)
-        toolbar.addArrangedSubview(frameShotButton)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(renderFrameButton)
-        toolbar.addArrangedSubview(renderRangeButton)
-        toolbar.addArrangedSubview(divider())
-        toolbar.addArrangedSubview(interpolationPopup)
-        toolbar.addArrangedSubview(titleLabel)
-        toolbar.addArrangedSubview(versionLabel)
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+
+        let titleRow = makeToolbarRow([
+            newProjectButton, openButton, saveButton, makeToolbarSeparator(),
+            previousShotButton, shotPositionLabel, nextShotButton, makeToolbarSeparator(),
+            cameraButton, frameShotButton, makeToolbarSeparator(), modeControl,
+            spacer, titleLabel, versionLabel,
+        ])
+        titleRow.distribution = .fill
+        let actionRow = makeToolbarRow([
+            addKeyButton, removeKeyButton, capturePoseButton, makeToolbarSeparator(),
+            labeledControl("Interp", interpolationPopup), makeToolbarSeparator(),
+            renderFrameButton, renderRangeButton,
+        ])
+        toolbar.addArrangedSubview(titleRow)
+        toolbar.addArrangedSubview(actionRow)
+        NSLayoutConstraint.activate([
+            titleRow.widthAnchor.constraint(equalTo: toolbar.widthAnchor),
+            actionRow.widthAnchor.constraint(equalTo: toolbar.widthAnchor),
+        ])
         updateProjectToolbarState()
 
         // Sidebar
@@ -1391,24 +1417,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         timelineContainer.translatesAutoresizingMaskIntoConstraints = false
         timelineContainer.heightAnchor.constraint(equalToConstant: 130).isActive = true
 
-        let controls = NSStackView()
-        controls.orientation = .horizontal
-        controls.alignment = .centerY
-        controls.spacing = 6
-        controls.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 4, right: 12)
-        controls.translatesAutoresizingMaskIntoConstraints = false
-
         let jumpStart = NSButton(title: "⏮", target: self, action: #selector(jumpToStart))
-        jumpStart.bezelStyle = .rounded
+        styleSmallButton(jumpStart)
         jumpStart.toolTip = "Jump to start frame"
         let back = NSButton(title: "◀ Frame", target: self, action: #selector(stepBackward))
-        back.bezelStyle = .rounded
+        styleSmallButton(back)
         let play = NSButton(title: "Play", target: self, action: #selector(togglePlayback))
-        play.bezelStyle = .rounded
+        styleSmallButton(play)
         let forward = NSButton(title: "Frame ▶", target: self, action: #selector(stepForward))
-        forward.bezelStyle = .rounded
+        styleSmallButton(forward)
         let jumpEnd = NSButton(title: "⏭", target: self, action: #selector(jumpToEnd))
-        jumpEnd.bezelStyle = .rounded
+        styleSmallButton(jumpEnd)
         jumpEnd.toolTip = "Jump to end frame"
         playButton = play
 
@@ -1417,6 +1436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         frameTitle.textColor = .secondaryLabelColor
         let frameField = NSTextField(string: "0")
         frameField.identifier = NSUserInterfaceItemIdentifier("tl.frame")
+        frameField.controlSize = .small
         frameField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         frameField.alignment = .right
         frameField.translatesAutoresizingMaskIntoConstraints = false
@@ -1441,6 +1461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         startTitle.textColor = .secondaryLabelColor
         let startField = NSTextField(string: "0")
         startField.identifier = NSUserInterfaceItemIdentifier("tl.start")
+        startField.controlSize = .small
         startField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         startField.alignment = .right
         startField.translatesAutoresizingMaskIntoConstraints = false
@@ -1454,6 +1475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         endTitle.textColor = .secondaryLabelColor
         let endField = NSTextField(string: "23")
         endField.identifier = NSUserInterfaceItemIdentifier("tl.end")
+        endField.controlSize = .small
         endField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         endField.alignment = .right
         endField.translatesAutoresizingMaskIntoConstraints = false
@@ -1466,6 +1488,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         stepTitle.font = NSFont.systemFont(ofSize: 11)
         stepTitle.textColor = .secondaryLabelColor
         let stepPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        stepPopup.controlSize = .small
+        stepPopup.font = NSFont.systemFont(ofSize: 11)
         stepPopup.addItems(withTitles: ["On 1s", "On 2s"])
         stepPopup.target = self
         stepPopup.action = #selector(stepChanged(_:))
@@ -1473,24 +1497,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.stepPopup = stepPopup
 
         let render = NSButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
-        render.bezelStyle = .rounded
+        styleSmallButton(render)
         let reset = NSButton(title: "Reset View", target: self, action: #selector(resetView))
-        reset.bezelStyle = .rounded
+        styleSmallButton(reset)
 
         let statusText = NSTextField(labelWithString: "Click a mesh to select. Drag to orbit in Select mode; drag the selection in Move or Rotate mode.")
+        statusText.font = NSFont.systemFont(ofSize: 11)
         statusText.textColor = .secondaryLabelColor
         statusText.lineBreakMode = .byTruncatingTail
         statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusText.setContentHuggingPriority(.defaultLow, for: .horizontal)
         self.statusLabel = statusText
 
-        for item: NSView in [
-            jumpStart, back, play, forward, jumpEnd, frameTitle, frameField, frameCountLabel,
-            frameInfoLabel, startTitle, startField, endTitle, endField, stepTitle, stepPopup,
+        let controls = makeToolbarRow([
+            jumpStart, back, play, forward, jumpEnd, makeToolbarSeparator(),
+            frameTitle, frameField, frameCountLabel, frameInfoLabel, makeToolbarSeparator(),
+            startTitle, startField, endTitle, endField, stepTitle, stepPopup, makeToolbarSeparator(),
             render, reset, statusText,
-        ] {
-            controls.addArrangedSubview(item)
-        }
+        ])
 
         let canvas = TimelineView()
         canvas.translatesAutoresizingMaskIntoConstraints = false
@@ -1503,9 +1527,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         timelineContainer.addSubview(controls)
         timelineContainer.addSubview(canvas)
         NSLayoutConstraint.activate([
-            controls.topAnchor.constraint(equalTo: timelineContainer.topAnchor),
-            controls.leadingAnchor.constraint(equalTo: timelineContainer.leadingAnchor),
-            controls.trailingAnchor.constraint(equalTo: timelineContainer.trailingAnchor),
+            controls.topAnchor.constraint(equalTo: timelineContainer.topAnchor, constant: 8),
+            controls.leadingAnchor.constraint(equalTo: timelineContainer.leadingAnchor, constant: 12),
+            controls.trailingAnchor.constraint(equalTo: timelineContainer.trailingAnchor, constant: -12),
             canvas.topAnchor.constraint(equalTo: controls.bottomAnchor),
             canvas.leadingAnchor.constraint(equalTo: timelineContainer.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: timelineContainer.trailingAnchor),
@@ -1519,16 +1543,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         root.addSubview(view)
         root.addSubview(timelineContainer)
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: root.topAnchor),
-            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
 
-            panel.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            panel.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
             panel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             panel.widthAnchor.constraint(equalToConstant: 340),
             panel.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),
 
-            view.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            view.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
             view.leadingAnchor.constraint(equalTo: panel.trailingAnchor),
             view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             view.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),

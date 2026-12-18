@@ -173,7 +173,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.5.3`) and
+The app version is shown in the window title, in the toolbar (`v0.5.4`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -238,10 +238,15 @@ swift build -c release
 | Cmd+Option+Shift+R | Render every project shot's PNG range            |
 | View > Reset Free View | Restore the scene's default orbit camera    |
 
-The compact toolbar starts with **New Project** (2D or 3D production), then
-Open/Save, previous/next shot, keyframe and pose controls, transform mode,
-camera view, framing, and render shortcuts. Menus provide the same shot
-navigation and rendering actions, plus project, animation, and view commands.
+The 3D window uses the same two-row compact toolbar as the 2D window. The
+first row holds **New Project** (2D or 3D production), Open/Save,
+previous/next shot, camera view, framing and transform mode, with the
+project title and version at the right. The second row holds add/remove key,
+**Capture Pose**, **Interp** and the render shortcuts. Buttons, fields, color
+wells and popups in the Scene, Lighting, Clay Look and Library sidebar tabs
+use small controls with grouped section labels, and the timeline strip uses
+the same small style with separators. Menus provide the same shot navigation
+and rendering actions, plus project, animation, and view commands.
 **Render > Show Output Folder** opens the destination in Finder.
 
 ### MCP control

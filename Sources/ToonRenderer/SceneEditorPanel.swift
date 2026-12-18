@@ -169,7 +169,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         tabView.addTabViewItem(libraryItem)
     }
 
-    private func makeScrollView(documentView: NSView) -> NSScrollView {
+    private func makeScrollView(documentView: NSView) -> NSView {
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
@@ -182,7 +182,20 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             documentView.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             documentView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
-        return scroll
+        // NSTabView sizes its item views through their autoresizing mask. A
+        // scroll view laid out only with Auto Layout does not resize after a
+        // tab switch and can keep a zero height, so wrap it in a container
+        // that NSTabView can resize.
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
+        container.autoresizingMask = [.width, .height]
+        container.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        return container
     }
 
     private func makeStack() -> FlippedStackView {
@@ -227,41 +240,29 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let addRow = NSStackView()
         addRow.orientation = .horizontal
-        addRow.spacing = 6
+        addRow.spacing = 5
         addRow.alignment = .centerY
-        let addLight = NSButton(title: "+ Light", target: self, action: #selector(addLightAction))
-        addLight.bezelStyle = .rounded
-        let addPoint = NSButton(title: "+ Point", target: self, action: #selector(addPointLightAction))
-        addPoint.bezelStyle = .rounded
-        let addCamera = NSButton(title: "+ Camera", target: self, action: #selector(addCameraAction))
-        addCamera.bezelStyle = .rounded
-        addRow.addArrangedSubview(addLight)
-        addRow.addArrangedSubview(addPoint)
-        addRow.addArrangedSubview(addCamera)
+        addRow.addArrangedSubview(actionButton("+ Light", #selector(addLightAction)))
+        addRow.addArrangedSubview(actionButton("+ Point", #selector(addPointLightAction)))
+        addRow.addArrangedSubview(actionButton("+ Camera", #selector(addCameraAction)))
         stack.addArrangedSubview(addRow)
 
         let editRow = NSStackView()
         editRow.orientation = .horizontal
-        editRow.spacing = 6
+        editRow.spacing = 5
         editRow.alignment = .centerY
-        let rename = NSButton(title: "Rename", target: self, action: #selector(renameSelectedAction))
-        rename.bezelStyle = .rounded
-        let duplicate = NSButton(title: "Duplicate", target: self, action: #selector(duplicateSelectedAction))
-        duplicate.bezelStyle = .rounded
-        let delete = NSButton(title: "Delete", target: self, action: #selector(deleteSelectedAction))
-        delete.bezelStyle = .rounded
-        editRow.addArrangedSubview(rename)
-        editRow.addArrangedSubview(duplicate)
-        editRow.addArrangedSubview(delete)
+        editRow.addArrangedSubview(actionButton("Rename", #selector(renameSelectedAction)))
+        editRow.addArrangedSubview(actionButton("Duplicate", #selector(duplicateSelectedAction)))
+        editRow.addArrangedSubview(actionButton("Delete", #selector(deleteSelectedAction)))
         stack.addArrangedSubview(editRow)
 
         stack.addArrangedSubview(sectionLabel("Inspector"))
-        selectionLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        selectionLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         selectionLabel.lineBreakMode = .byTruncatingTail
         selectionLabel.maximumNumberOfLines = 2
         stack.addArrangedSubview(selectionLabel)
 
-        jointTitleLabel.font = NSFont.boldSystemFont(ofSize: 11)
+        jointTitleLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         jointTitleLabel.textColor = .secondaryLabelColor
         stack.addArrangedSubview(jointTitleLabel)
         jointScrollRow = jointTitleLabel
@@ -295,10 +296,9 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         boneName.orientation = .horizontal
         boneName.spacing = 6
         boneName.alignment = .centerY
-        let boneNameLabel = NSTextField(labelWithString: "Bone Name")
-        boneNameLabel.alignment = .right
-        boneNameLabel.widthAnchor.constraint(equalToConstant: 86).isActive = true
-        let boneNameField = makeField("joint.name", width: 170)
+        let boneNameLabel = fieldLabel("Bone Name")
+        boneNameLabel.widthAnchor.constraint(equalToConstant: 78).isActive = true
+        let boneNameField = makeField("joint.name", width: 150)
         boneNameField.alignment = .left
         boneName.addArrangedSubview(boneNameLabel)
         boneName.addArrangedSubview(boneNameField)
@@ -309,9 +309,10 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         boneParent.orientation = .horizontal
         boneParent.spacing = 6
         boneParent.alignment = .centerY
-        let boneParentLabel = NSTextField(labelWithString: "Parent")
-        boneParentLabel.alignment = .right
-        boneParentLabel.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        let boneParentLabel = fieldLabel("Parent")
+        boneParentLabel.widthAnchor.constraint(equalToConstant: 78).isActive = true
+        boneParentPopup.controlSize = .small
+        boneParentPopup.font = NSFont.systemFont(ofSize: 11)
         boneParentPopup.target = self
         boneParentPopup.action = #selector(changeRigBoneParentAction)
         boneParent.addArrangedSubview(boneParentLabel)
@@ -326,13 +327,13 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         boneRestRotationRow = boneRestRotation
         stack.addArrangedSubview(boneRestRotation)
 
-        capturePoseButton.bezelStyle = .rounded
+        styleButton(capturePoseButton)
         capturePoseButton.target = self
         capturePoseButton.action = #selector(capturePoseAction)
         captureRow = capturePoseButton
         stack.addArrangedSubview(capturePoseButton)
 
-        createRigButton.bezelStyle = .rounded
+        styleButton(createRigButton)
         createRigButton.target = self
         createRigButton.action = #selector(createRigAction)
         createRigRow = createRigButton
@@ -340,14 +341,14 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let rigBoneActions = NSStackView()
         rigBoneActions.orientation = .horizontal
-        rigBoneActions.spacing = 6
+        rigBoneActions.spacing = 5
         rigBoneActions.alignment = .centerY
         for (button, action) in [
             (addRigBoneButton, #selector(addRigBoneAction)),
             (removeRigBoneButton, #selector(removeRigBoneAction)),
             (rebindRigButton, #selector(rebindRigAction)),
         ] {
-            button.bezelStyle = .rounded
+            styleButton(button)
             button.target = self
             button.action = action
             rigBoneActions.addArrangedSubview(button)
@@ -370,24 +371,27 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let lightRowStack = NSStackView()
         lightRowStack.orientation = .horizontal
-        lightRowStack.spacing = 6
+        lightRowStack.spacing = 5
         lightRowStack.alignment = .centerY
-        let colorLabel = NSTextField(labelWithString: "Color")
-        colorLabel.alignment = .right
-        colorLabel.translatesAutoresizingMaskIntoConstraints = false
-        colorLabel.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        let colorLabel = fieldLabel("Color")
+        colorLabel.widthAnchor.constraint(equalToConstant: 78).isActive = true
         lightColorWell.translatesAutoresizingMaskIntoConstraints = false
-        lightColorWell.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        lightColorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        lightColorWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        lightColorWell.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        styleColorWell(lightColorWell)
         lightColorWell.target = self
         lightColorWell.action = #selector(colorWellAction(_:))
+        let intensityLabel = NSTextField(labelWithString: "Intensity")
+        intensityLabel.font = NSFont.systemFont(ofSize: 11)
+        intensityLabel.textColor = .secondaryLabelColor
         lightRowStack.addArrangedSubview(colorLabel)
         lightRowStack.addArrangedSubview(lightColorWell)
-        lightRowStack.addArrangedSubview(NSTextField(labelWithString: "Intensity"))
+        lightRowStack.addArrangedSubview(intensityLabel)
         lightRowStack.addArrangedSubview(makeField("insp.light.intensity", width: 54))
         lightRow = lightRowStack
         stack.addArrangedSubview(lightRowStack)
 
+        styleCheckbox(lightEnabledCheckbox)
         lightEnabledCheckbox.target = self
         lightEnabledCheckbox.action = #selector(lightEnabledChanged(_:))
         lightEnabledRow = lightEnabledCheckbox
@@ -397,18 +401,19 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         fovRow = fov
         stack.addArrangedSubview(fov)
 
+        styleCheckbox(visibleCheckbox)
         visibleCheckbox.target = self
         visibleCheckbox.action = #selector(visibleChanged(_:))
         visibleRow = visibleCheckbox
         stack.addArrangedSubview(visibleCheckbox)
 
-        keyLightButton.bezelStyle = .rounded
+        styleButton(keyLightButton)
         keyLightButton.target = self
         keyLightButton.action = #selector(setKeyLightAction)
         keyButtonRow = keyLightButton
         stack.addArrangedSubview(keyLightButton)
 
-        activeCameraButton.bezelStyle = .rounded
+        styleButton(activeCameraButton)
         activeCameraButton.target = self
         activeCameraButton.action = #selector(setActiveCameraAction)
         activeCameraRow = activeCameraButton
@@ -453,29 +458,32 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         let stack = makeStack()
 
         stack.addArrangedSubview(sectionLabel("Style"))
+        stylePopup.controlSize = .small
+        stylePopup.font = NSFont.systemFont(ofSize: 11)
         stylePopup.addItems(withTitles: ["Clay (claymation)", "Toon (cel + outlines)"])
         stylePopup.target = self
         stylePopup.action = #selector(styleChanged(_:))
-        stylePopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        stylePopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
         stack.addArrangedSubview(stylePopup)
 
         stack.addArrangedSubview(sectionLabel("Material"))
+        materialPopup.controlSize = .small
+        materialPopup.font = NSFont.systemFont(ofSize: 11)
         materialPopup.target = self
         materialPopup.action = #selector(materialChanged(_:))
-        materialPopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        materialPopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
         stack.addArrangedSubview(materialPopup)
 
         let colorRow = NSStackView()
         colorRow.orientation = .horizontal
-        colorRow.spacing = 6
+        colorRow.spacing = 5
         colorRow.alignment = .centerY
-        let colorLabel = NSTextField(labelWithString: "Base Color")
-        colorLabel.alignment = .right
-        colorLabel.translatesAutoresizingMaskIntoConstraints = false
-        colorLabel.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        let colorLabel = fieldLabel("Base Color")
+        colorLabel.widthAnchor.constraint(equalToConstant: 78).isActive = true
         materialColorWell.translatesAutoresizingMaskIntoConstraints = false
-        materialColorWell.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        materialColorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        materialColorWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        materialColorWell.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        styleColorWell(materialColorWell)
         materialColorWell.target = self
         materialColorWell.action = #selector(colorWellAction(_:))
         colorRow.addArrangedSubview(colorLabel)
@@ -543,17 +551,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let buttonRow = NSStackView()
         buttonRow.orientation = .horizontal
-        buttonRow.spacing = 6
+        buttonRow.spacing = 5
         buttonRow.alignment = .centerY
-        let add = NSButton(title: "Add to Scene", target: self, action: #selector(addSelectedPropLibraryItem))
-        add.bezelStyle = .rounded
-        let importButton = NSButton(title: "Import GLB…", target: self, action: #selector(importGLBAction))
-        importButton.bezelStyle = .rounded
-        let refresh = NSButton(title: "Refresh", target: self, action: #selector(refreshLibraryAction))
-        refresh.bezelStyle = .rounded
-        buttonRow.addArrangedSubview(add)
-        buttonRow.addArrangedSubview(importButton)
-        buttonRow.addArrangedSubview(refresh)
+        buttonRow.addArrangedSubview(actionButton("Add to Scene", #selector(addSelectedPropLibraryItem)))
+        buttonRow.addArrangedSubview(actionButton("Import GLB…", #selector(importGLBAction)))
+        buttonRow.addArrangedSubview(actionButton("Refresh", #selector(refreshLibraryAction)))
         stack.addArrangedSubview(buttonRow)
 
         let note = NSTextField(wrappingLabelWithString: "Add places the model at the camera target. Rigged .glb files become characters with a joint tree; other .glb files become props.")
@@ -592,15 +594,47 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func sectionLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.boldSystemFont(ofSize: 12)
+        let label = NSTextField(labelWithString: text.uppercased())
+        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         label.textColor = .secondaryLabelColor
         return label
+    }
+
+    private func fieldLabel(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .right
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }
+
+    private func styleButton(_ button: NSButton) {
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: 11)
+    }
+
+    private func actionButton(_ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        styleButton(button)
+        return button
+    }
+
+    private func styleCheckbox(_ checkbox: NSButton) {
+        checkbox.controlSize = .small
+        checkbox.font = NSFont.systemFont(ofSize: 11)
+    }
+
+    private func styleColorWell(_ well: NSColorWell) {
+        well.colorWellStyle = .minimal
+        well.controlSize = .small
     }
 
     private func makeField(_ key: String, width: CGFloat = 52) -> NSTextField {
         let field = NSTextField(string: "")
         field.identifier = NSUserInterfaceItemIdentifier(key)
+        field.controlSize = .small
         field.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         field.alignment = .right
         field.translatesAutoresizingMaskIntoConstraints = false
@@ -616,13 +650,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         row.orientation = .horizontal
         row.spacing = 4
         row.alignment = .centerY
-        let label = NSTextField(labelWithString: title)
-        label.alignment = .right
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        let label = fieldLabel(title)
+        label.widthAnchor.constraint(equalToConstant: 78).isActive = true
         row.addArrangedSubview(label)
         for axis in ["x", "y", "z"] {
-            let field = makeField("\(keyPrefix).\(axis)", width: 48)
+            let field = makeField("\(keyPrefix).\(axis)", width: 42)
             field.placeholderString = axis.uppercased()
             row.addArrangedSubview(field)
         }
@@ -632,29 +664,26 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func makeSingleRow(_ title: String, key: String) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 6
+        row.spacing = 5
         row.alignment = .centerY
-        let label = NSTextField(labelWithString: title)
-        label.alignment = .right
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 118).isActive = true
+        let label = fieldLabel(title)
+        label.widthAnchor.constraint(equalToConstant: 116).isActive = true
         row.addArrangedSubview(label)
-        row.addArrangedSubview(makeField(key, width: 70))
+        row.addArrangedSubview(makeField(key, width: 64))
         return row
     }
 
     private func makeColorRow(_ title: String, colorWell: NSColorWell) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 6
+        row.spacing = 5
         row.alignment = .centerY
-        let label = NSTextField(labelWithString: title)
-        label.alignment = .right
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 118).isActive = true
+        let label = fieldLabel(title)
+        label.widthAnchor.constraint(equalToConstant: 116).isActive = true
         colorWell.translatesAutoresizingMaskIntoConstraints = false
-        colorWell.widthAnchor.constraint(equalToConstant: 54).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        colorWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        styleColorWell(colorWell)
         colorWell.target = self
         colorWell.action = #selector(colorWellAction(_:))
         row.addArrangedSubview(label)
@@ -1584,7 +1613,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             let text = NSTextField(labelWithString: "")
             text.translatesAutoresizingMaskIntoConstraints = false
             text.lineBreakMode = .byTruncatingTail
-            text.font = NSFont.systemFont(ofSize: 12)
+            text.font = NSFont.systemFont(ofSize: 11)
             cell.addSubview(text)
             cell.textField = text
             NSLayoutConstraint.activate([
