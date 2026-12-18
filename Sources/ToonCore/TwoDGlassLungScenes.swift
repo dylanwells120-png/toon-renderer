@@ -249,9 +249,9 @@ extension TwoDSceneSpec {
     }
 }
 
-// MARK: - Shared drawing helpers (Sheets 10-12)
+// MARK: - Shared drawing helpers (Sheets 10-15)
 //
-// The three scenes after the catwalk share one cast and one corridor, so
+// The scenes after the catwalk share one cast and one corridor, so
 // they share pose/set helpers. Colors are GlassLungPalette names wherever
 // the palette has the color; shade colors and translucent light are hex.
 // Character locks: Kai short messy DARK hair (never white/silver), olive/
@@ -733,6 +733,294 @@ private func glPipes(x: Float) -> [TwoDShapeSpec] {
     return shapes
 }
 
+/// Kai running facing right, leaning into the run; `phase` strides the
+/// legs and pumps the far arm, the near hand stays out for the railing.
+/// `y` is the tread under his feet.
+private func glRunningKai(
+    x: Float, y: Float, s: Float, phase: Float, look: Float
+) -> [TwoDShapeSpec] {
+    let stride = sin(phase)
+    let lift = abs(cos(phase))
+    let hip: [Float] = [x, y - 238 * s]
+    let frontFoot: [Float] = [x + (105 + 95 * stride) * s, y - 12 * s - 46 * lift * s]
+    let backFoot: [Float] = [x + (-95 - 85 * stride) * s, y - 10 * s - 30 * (1 - lift) * s]
+    let frontKnee: [Float] = [x + (70 + 55 * stride) * s, y - 128 * s]
+    let backKnee: [Float] = [x + (-55 - 40 * stride) * s, y - 140 * s]
+    var shapes: [TwoDShapeSpec] = [
+        // Far leg trailing, near leg driving (blue work pants), sneakers.
+        glShape("polyline", points: [hip, backKnee, backFoot],
+                color: GL.pantsShade, lineWidth: 46 * s),
+        glShape("polyline", points: [hip, frontKnee, frontFoot],
+                color: GL.pants, lineWidth: 50 * s),
+        glShape("rectangle", x: backFoot[0] - 16 * s, y: backFoot[1] - 12 * s,
+                width: 72 * s, height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        glShape("rectangle", x: frontFoot[0] - 10 * s, y: frontFoot[1] - 12 * s,
+                width: 76 * s, height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        // Olive jacket torso pitched forward over the hips.
+        glShape("polygon", points: [
+            [x - 78 * s, y - 262 * s], [x - 38 * s, y - 408 * s],
+            [x + 78 * s, y - 432 * s], [x + 112 * s, y - 292 * s],
+            [x + 38 * s, y - 222 * s],
+        ], color: GL.ink, fill: GL.jacket, shade: GL.jacketShade, lineWidth: 6),
+        // Far arm pumping back.
+        glShape("polyline", points: [
+            [x - 28 * s, y - 392 * s],
+            [x - 92 * s - 30 * stride * s, y - 318 * s],
+            [x - 58 * s - 44 * stride * s, y - 252 * s],
+        ], color: GL.jacketShade, lineWidth: 30 * s),
+        glShape("circle", center: [x - 56 * s - 44 * stride * s, y - 248 * s],
+                radius: 17 * s, color: GL.ink, fill: GL.skin, lineWidth: 4),
+        // Near arm reaching ahead/down for the railing.
+        glShape("polyline", points: [
+            [x + 72 * s, y - 398 * s], [x + 150 * s, y - 330 * s],
+            [x + 198 * s, y - 262 * s],
+        ], color: GL.jacket, lineWidth: 34 * s),
+        glShape("circle", center: [x + 202 * s, y - 258 * s], radius: 18 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+    ]
+    shapes += glKaiHead(cx: x + 82 * s, cy: y - 492 * s, s: s, look: look)
+    return shapes
+}
+
+/// Kai stopped mid-flight, breathing hard, one hand on the rail, head
+/// turned toward `look` (the whirring corridor, or back up the stairs).
+private func glStandingKai(
+    x: Float, y: Float, s: Float, look: Float, breath: Float
+) -> [TwoDShapeSpec] {
+    let heave = breath * 7 * s
+    var shapes: [TwoDShapeSpec] = [
+        glShape("polygon", points: [
+            [x - 62 * s, y - 250 * s], [x - 12 * s, y - 250 * s],
+            [x - 22 * s, y - 18 * s], [x - 70 * s, y - 18 * s],
+        ], color: GL.ink, fill: GL.pants, shade: GL.pantsShade, lineWidth: 5),
+        glShape("polygon", points: [
+            [x + 8 * s, y - 250 * s], [x + 58 * s, y - 246 * s],
+            [x + 88 * s, y - 16 * s], [x + 34 * s, y - 16 * s],
+        ], color: GL.ink, fill: GL.pants, shade: GL.pantsShade, lineWidth: 5),
+        glShape("rectangle", x: x - 86 * s, y: y - 24 * s, width: 74 * s,
+                height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        glShape("rectangle", x: x + 30 * s, y: y - 24 * s, width: 78 * s,
+                height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        // Olive jacket torso rising and falling with the breath.
+        glShape("polygon", points: [
+            [x - 78 * s, y - 238 * s], [x - 66 * s, y - 402 * s - heave],
+            [x + 62 * s, y - 416 * s - heave], [x + 84 * s, y - 240 * s],
+        ], color: GL.ink, fill: GL.jacket, shade: GL.jacketShade, lineWidth: 6),
+        // Far arm hanging, near hand gripping the rail ahead.
+        glShape("polyline", points: [
+            [x - 52 * s, y - 382 * s - heave], [x - 88 * s, y - 292 * s],
+            [x - 72 * s, y - 212 * s],
+        ], color: GL.jacketShade, lineWidth: 30 * s),
+        glShape("circle", center: [x - 70 * s, y - 206 * s], radius: 17 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+        glShape("polyline", points: [
+            [x + 58 * s, y - 386 * s - heave], [x + 128 * s, y - 322 * s],
+            [x + 176 * s, y - 272 * s],
+        ], color: GL.jacket, lineWidth: 34 * s),
+        glShape("circle", center: [x + 180 * s, y - 268 * s], radius: 18 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+    ]
+    shapes += glKaiHead(cx: x + 16 * s, cy: y - 486 * s - heave, s: s, look: look)
+    return shapes
+}
+
+/// Kai braced against the hatch wheel, both hands on the rim, whole body
+/// leaning into the turn as `lean` goes 0...1.
+private func glStrainingKai(
+    x: Float, y: Float, s: Float, lean: Float, grip: [Float]
+) -> [TwoDShapeSpec] {
+    let dx = lean * 42 * s
+    var shapes: [TwoDShapeSpec] = [
+        // Braced legs: front knee bent, back leg straight (blue pants).
+        glShape("polyline", points: [
+            [x + dx, y - 248 * s], [x + 118 * s, y - 150 * s], [x + 128 * s, y - 16 * s],
+        ], color: GL.pants, lineWidth: 50 * s),
+        glShape("polyline", points: [
+            [x + dx - 18 * s, y - 248 * s], [x - 112 * s, y - 138 * s],
+            [x - 168 * s, y - 16 * s],
+        ], color: GL.pantsShade, lineWidth: 46 * s),
+        glShape("rectangle", x: x + 104 * s, y: y - 24 * s, width: 78 * s,
+                height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        glShape("rectangle", x: x - 196 * s, y: y - 24 * s, width: 74 * s,
+                height: 24 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        // Olive jacket torso thrown toward the wheel.
+        glShape("polygon", points: [
+            [x + dx - 84 * s, y - 238 * s], [x + dx - 30 * s, y - 412 * s],
+            [x + dx + 92 * s, y - 428 * s], [x + dx + 118 * s, y - 262 * s],
+            [x + dx + 30 * s, y - 218 * s],
+        ], color: GL.ink, fill: GL.jacket, shade: GL.jacketShade, lineWidth: 6),
+        // Both arms locked onto the wheel rim.
+        glShape("polyline", points: [
+            [x + dx + 40 * s, y - 392 * s],
+            [(x + grip[0]) / 2, grip[1] + 96 * s],
+            [grip[0] - 24 * s, grip[1] + 58 * s],
+        ], color: GL.jacketShade, lineWidth: 30 * s),
+        glShape("polyline", points: [
+            [x + dx + 82 * s, y - 398 * s],
+            [(x + grip[0]) / 2 + 30 * s, grip[1] - 40 * s],
+            grip,
+        ], color: GL.jacket, lineWidth: 34 * s),
+        glShape("circle", center: [grip[0] - 24 * s, grip[1] + 58 * s], radius: 18 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+        glShape("circle", center: grip, radius: 19 * s,
+                color: GL.ink, fill: GL.skin, shade: GL.skinShade, lineWidth: 4),
+    ]
+    shapes += glKaiHead(cx: x + dx + 92 * s, cy: y - 492 * s, s: s, look: 0.9)
+    return shapes
+}
+
+/// Kai on the utility ladder, seen from behind-side: arms up alternating
+/// rungs, one knee bent onto a rung. `y` is the lower foot.
+private func glLadderKai(
+    x: Float, y: Float, s: Float, phase: Float
+) -> [TwoDShapeSpec] {
+    let reach = sin(phase) * 34 * s
+    var shapes: [TwoDShapeSpec] = [
+        // Legs (blue work pants): one foot planted low, one knee up.
+        glShape("polyline", points: [
+            [x - 34 * s, y - 252 * s], [x - 58 * s, y - 128 * s], [x - 52 * s, y - 14 * s],
+        ], color: GL.pantsShade, lineWidth: 46 * s),
+        glShape("polyline", points: [
+            [x + 36 * s, y - 252 * s], [x + 96 * s, y - 186 * s], [x + 84 * s, y - 92 * s],
+        ], color: GL.pants, lineWidth: 50 * s),
+        glShape("rectangle", x: x - 82 * s, y: y - 22 * s, width: 72 * s,
+                height: 22 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        glShape("rectangle", x: x + 56 * s, y: y - 100 * s, width: 74 * s,
+                height: 22 * s, color: GL.ink, fill: GL.tee, lineWidth: 4),
+        // Olive jacket back, shoulders working.
+        glShape("polygon", points: [
+            [x - 82 * s, y - 238 * s], [x - 72 * s, y - 408 * s],
+            [x + 70 * s, y - 418 * s], [x + 84 * s, y - 240 * s],
+        ], color: GL.ink, fill: GL.jacket, shade: GL.jacketShade, lineWidth: 6),
+        glShape("line", from: [x, y - 404 * s], to: [x - 4 * s, y - 248 * s],
+                color: GL.jacketShade, lineWidth: 8),
+        // Arms reaching up the rungs, alternating.
+        glShape("polyline", points: [
+            [x - 58 * s, y - 392 * s], [x - 96 * s, y - 486 * s],
+            [x - 88 * s, y - 566 * s - reach],
+        ], color: GL.jacketShade, lineWidth: 30 * s),
+        glShape("polyline", points: [
+            [x + 58 * s, y - 396 * s], [x + 98 * s, y - 492 * s],
+            [x + 92 * s, y - 572 * s + reach],
+        ], color: GL.jacket, lineWidth: 34 * s),
+        glShape("circle", center: [x - 88 * s, y - 570 * s - reach], radius: 17 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+        glShape("circle", center: [x + 92 * s, y - 576 * s + reach], radius: 18 * s,
+                color: GL.ink, fill: GL.skin, lineWidth: 4),
+    ]
+    // Head turned up toward the light, dark hair cap over the jacket collar.
+    shapes += glKaiHead(cx: x + 6 * s, cy: y - 486 * s, s: s, look: 0.5)
+    return shapes
+}
+
+/// Breath mist / steam puffs drifting right from a point.
+private func glPuffs(cx: Float, cy: Float, s: Float, drift: Float) -> [TwoDShapeSpec] {
+    let steam = TwoDColorValue.hex("#CFE3E04D")
+    let steamCore = TwoDColorValue.hex("#E8F2EF66")
+    var shapes: [TwoDShapeSpec] = []
+    for i in 0..<5 {
+        let t = Float(i) / 4
+        shapes.append(glShape(
+            "ellipse",
+            center: [cx + drift * t + t * 130 * s, cy - t * 46 * s + sin(t * 9) * 12 * s],
+            radiusX: (26 + 44 * t) * s, radiusY: (17 + 26 * t) * s,
+            fill: i % 2 == 0 ? steamCore : steam))
+    }
+    return shapes
+}
+
+/// Water splash kicked up off a wet tread/grate.
+private func glSplash(x: Float, y: Float, s: Float, spread: Float) -> [TwoDShapeSpec] {
+    var shapes: [TwoDShapeSpec] = [
+        glShape("ellipse", center: [x, y], radiusX: 86 * s * spread,
+                radiusY: 15 * s, fill: TwoDColorValue.hex("#9FD8DC40")),
+    ]
+    for i in 0..<7 {
+        let a = Float(i) / 6
+        let dx = (a - 0.5) * 190 * s * spread
+        shapes.append(glShape(
+            "line", from: [x + dx * 0.4, y - 4],
+            to: [x + dx, y - (34 + 40 * sin(a * .pi)) * s],
+            color: GL.cyan, lineWidth: 4))
+        shapes.append(glShape(
+            "circle", center: [x + dx, y - (42 + 46 * sin(a * .pi)) * s],
+            radius: 5 * s, fill: GL.cyan))
+    }
+    return shapes
+}
+
+/// Rusty hatch wheel: rim, three spoke diameters, hub, grip knobs.
+/// `angle` in degrees rotates the spokes as Kai turns it.
+private func glWheel(cx: Float, cy: Float, r: Float, angle: Float) -> [TwoDShapeSpec] {
+    var shapes: [TwoDShapeSpec] = [
+        glShape("circle", center: [cx, cy], radius: r, color: GL.rust, lineWidth: 26),
+        glShape("circle", center: [cx, cy], radius: r - 30, color: GL.wallDark, lineWidth: 5),
+    ]
+    for i in 0..<3 {
+        let rad = (angle + Float(i) * 60) * .pi / 180
+        shapes.append(glShape(
+            "line",
+            from: [cx - (r - 8) * cos(rad), cy - (r - 8) * sin(rad)],
+            to: [cx + (r - 8) * cos(rad), cy + (r - 8) * sin(rad)],
+            color: GL.rust, lineWidth: 20))
+        shapes.append(glShape(
+            "circle",
+            center: [cx + r * cos(rad), cy + r * sin(rad)],
+            radius: 17, color: GL.ink, fill: GL.rust, lineWidth: 4))
+    }
+    shapes.append(glShape("circle", center: [cx, cy], radius: 34,
+                          color: GL.ink, fill: GL.slate, shade: GL.wallDark, lineWidth: 6))
+    return shapes
+}
+
+/// One straight stair flight from (x0,y0) down to (x1,y1): treads with
+/// rust nosings, risers, and a stringer under the flight.
+private func glStairFlight(
+    x0: Float, y0: Float, x1: Float, y1: Float, steps: Int
+) -> [TwoDShapeSpec] {
+    var shapes: [TwoDShapeSpec] = [
+        glShape("polygon", points: [
+            [x0 - 30, y0 + 26], [x1 + 40, y1 + 26], [x1 + 40, y1 + 150],
+            [x0 - 30, y0 + 230],
+        ], color: GL.ink, fill: GL.wallDark, lineWidth: 5),
+    ]
+    for i in 0..<steps {
+        let t = Float(i) / Float(steps)
+        let sx = glLerp(x0, x1, t), sy = glLerp(y0, y1, t)
+        let treadW = (x1 - x0) / Float(steps) + 26
+        let riserH = (y1 - y0) / Float(steps)
+        shapes.append(glShape("rectangle", x: sx, y: sy, width: treadW,
+                              height: 20, color: GL.ink, fill: GL.slate,
+                              shade: GL.wallDark, lineWidth: 4))
+        shapes.append(glShape("rectangle", x: sx, y: sy + 20, width: treadW - 18,
+                              height: max(riserH - 14, 12), color: GL.ink,
+                              fill: GL.wall, lineWidth: 3))
+        shapes.append(glShape("line", from: [sx + 6, sy + 6],
+                              to: [sx + treadW - 20, sy + 6],
+                              color: GL.rust, lineWidth: 5))
+    }
+    return shapes
+}
+
+/// Railing along a flight: rust top rail, teal mid rail, uprights
+/// dropping `drop` to the treads.
+private func glRailing(
+    x0: Float, y0: Float, x1: Float, y1: Float, drop: Float, posts: Int
+) -> [TwoDShapeSpec] {
+    var shapes: [TwoDShapeSpec] = [
+        glShape("line", from: [x0, y0], to: [x1, y1], color: GL.rust, lineWidth: 17),
+        glShape("line", from: [x0, y0 + drop * 0.48], to: [x1, y1 + drop * 0.48],
+                color: GL.teal, lineWidth: 9),
+    ]
+    for i in 0...posts {
+        let t = Float(i) / Float(posts)
+        let px = glLerp(x0, x1, t), py = glLerp(y0, y1, t)
+        shapes.append(glShape("line", from: [px, py], to: [px, py + drop],
+                              color: GL.teal, lineWidth: 10))
+    }
+    return shapes
+}
+
 extension TwoDSceneSpec {
     /// Sheet 10, The Approaching Shadow: Kai low-crawls along the catwalk,
     /// scrambles behind the foreground pipes and curls up covering his
@@ -1166,6 +1454,626 @@ extension TwoDSceneSpec {
                     name: "Latch close-up inset - hand pressing the heavy latch",
                     parallax: 1.3,
                     cels: glOnTwos(latchInset)
+                ),
+            ]
+        )
+    }
+    /// Sheet 13, The Stairwell Flight: Kai bursts down the upper flight
+    /// gripping the rust railing, pivots on the wet landing grate, charges
+    /// down the second flight, then stops dead at a whirring sound from
+    /// the corridor below, breath misting. On twos, 48 frames.
+    public static func glassLungStairwellFlight() -> TwoDSceneSpec {
+        let background: [TwoDShapeSpec] = [
+            glShape("rectangle", x: 0, y: 0, width: 1920, height: 1080, fill: GL.wall),
+            glShape("rectangle", x: 0, y: 0, width: 1920, height: 190, fill: GL.wallDark),
+            // Overhead pipe and sodium lamp over the landing.
+            glShape("rectangle", x: 0, y: 54, width: 1920, height: 42,
+                    color: GL.ink, fill: GL.teal, shade: GL.wallDark, lineWidth: 5),
+            glShape("ellipse", center: [1010, 252], radiusX: 255, radiusY: 92,
+                    fill: GL.beam),
+            glShape("rectangle", x: 905, y: 196, width: 210, height: 20, fill: GL.amber),
+            // Wall panel seams and rust weep streaks.
+            glShape("line", from: [470, 190], to: [470, 1080], color: GL.ink, lineWidth: 4),
+            glShape("line", from: [1180, 190], to: [1180, 1080], color: GL.ink, lineWidth: 4),
+            glShape("line", from: [1640, 190], to: [1640, 1080], color: GL.ink, lineWidth: 4),
+            glShape("line", from: [560, 230], to: [545, 620], color: GL.rust, lineWidth: 11),
+            glShape("line", from: [1290, 220], to: [1305, 560], color: GL.rust, lineWidth: 9),
+            glShape("line", from: [1730, 300], to: [1715, 700], color: GL.rust, lineWidth: 10),
+            glShape("line", from: [240, 260], to: [255, 540], color: GL.rust, lineWidth: 8),
+            // Dark upper doorway Kai bursts from, amber slit above it.
+            glShape("rectangle", x: 36, y: 150, width: 190, height: 330,
+                    color: GL.ink, fill: GL.ink, lineWidth: 6),
+            glShape("rectangle", x: 76, y: 176, width: 110, height: 12, fill: GL.amber),
+        ]
+        // Two flights meeting at the landing grate (pivot corner).
+        var stairs: [TwoDShapeSpec] = []
+        stairs += glStairFlight(x0: 120, y0: 430, x1: 860, y1: 660, steps: 7)
+        stairs += glStairFlight(x0: 1080, y0: 700, x1: 1740, y1: 985, steps: 6)
+        // Landing grate between the flights, wet sheen and drain slots.
+        stairs.append(glShape("polygon", points: [
+            [845, 655], [1105, 680], [1105, 745], [845, 725],
+        ], color: GL.ink, fill: GL.slate, shade: GL.wallDark, lineWidth: 6))
+        for i in 0..<6 {
+            let gx = 875 + Float(i) * 40
+            stairs.append(glShape("line", from: [gx, 672], to: [gx + 12, 728],
+                                  color: GL.ink, lineWidth: 6))
+        }
+        stairs.append(glShape("ellipse", center: [975, 700], radiusX: 120,
+                              radiusY: 17, fill: TwoDColorValue.hex("#9FD8DC33")))
+        // Railings: upper flight, landing guard, lower flight.
+        stairs += glRailing(x0: 150, y0: 300, x1: 900, y1: 530, drop: 150, posts: 6)
+        stairs += glRailing(x0: 900, y0: 530, x1: 1120, y1: 560, drop: 150, posts: 2)
+        stairs += glRailing(x0: 1120, y0: 560, x1: 1780, y1: 845, drop: 150, posts: 5)
+        // Lower corridor mouth at bottom right: warm slit, dark throat.
+        let corridor: [TwoDShapeSpec] = [
+            glShape("polygon", points: [
+                [1690, 760], [1905, 800], [1905, 1080], [1690, 1080],
+            ], color: GL.ink, fill: GL.ink, lineWidth: 6),
+            glShape("rectangle", x: 1735, y: 800, width: 125, height: 14, fill: GL.warm),
+            glShape("polygon", points: [
+                [1740, 1080], [1860, 1080], [1825, 900], [1765, 900],
+            ], fill: GL.beam),
+        ]
+        // Kai's path shared by the character and FX layers.
+        func kaiPose(_ frame: Int) -> (x: Float, y: Float, s: Float) {
+            if frame < 17 {
+                let t = glSeg(frame, 0, 16)
+                return (glLerp(320, 905, t), glLerp(492, 668, t), glLerp(0.74, 0.88, t))
+            }
+            if frame < 35 {
+                let t = glSeg(frame, 17, 34)
+                return (glLerp(950, 1330, t), glLerp(692, 918, t), glLerp(0.9, 1.02, t))
+            }
+            return (1375, 940, 1.03)
+        }
+        // Foreground railing sweeping the lower-left, out of focus scale.
+        var foreground: [TwoDShapeSpec] = [
+            glShape("line", from: [-40, 760], to: [760, 1010], color: GL.rust, lineWidth: 30),
+            glShape("line", from: [-40, 905], to: [760, 1140], color: GL.teal, lineWidth: 16),
+        ]
+        for i in 0...4 {
+            let t = Float(i) / 4
+            let px = glLerp(30, 700, t), py = glLerp(782, 992, t)
+            foreground.append(glShape("line", from: [px, py], to: [px, py + 190],
+                                      color: GL.teal, lineWidth: 17))
+        }
+        return TwoDSceneSpec(
+            name: "Glass Lung EP01 - The Stairwell Flight",
+            width: 1920, height: 1080, fps: 24, startFrame: 0, endFrame: 47,
+            backgroundColor: GL.wallDark,
+            // Camera pans down-right chasing the descent, then settles.
+            camera: [
+                TwoDCameraKeySpec(frame: 0, center: [880, 500], zoom: 1, interpolation: "ease"),
+                TwoDCameraKeySpec(frame: 47, center: [1090, 615], zoom: 1.18, interpolation: "ease"),
+            ],
+            look: .preset("glass-lung"),
+            layers: [
+                TwoDLayerSpec(
+                    name: "Background - stairwell walls and lamp",
+                    parallax: 0.55,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: background)]
+                ),
+                TwoDLayerSpec(
+                    name: "Stair flights, landing grate and railings",
+                    parallax: 0.75,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: stairs)]
+                ),
+                TwoDLayerSpec(
+                    name: "Lower corridor mouth - whirring sound source",
+                    parallax: 0.85,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: corridor)]
+                ),
+                TwoDLayerSpec(
+                    name: "Kai (dark hair, olive jacket) - stair run, pivot, stop",
+                    cels: glOnTwos { frame in
+                        let pose = kaiPose(frame)
+                        if frame < 35 {
+                            return glRunningKai(x: pose.x, y: pose.y, s: pose.s,
+                                                phase: Float(frame) * 0.95, look: 0.8)
+                        }
+                        // Stopped dead, listening toward the corridor.
+                        let breath = sin(Float(frame) * 0.9) * 0.5 + 0.5
+                        return glStandingKai(x: pose.x, y: pose.y, s: pose.s,
+                                             look: 1, breath: breath)
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "FX - tread splash, breath mist, whirring arcs",
+                    parallax: 1.1,
+                    cels: glOnTwos { frame in
+                        let pose = kaiPose(frame)
+                        var shapes: [TwoDShapeSpec] = []
+                        if frame < 35 {
+                            // Splash off the wet treads, biggest at the pivot.
+                            let pivot = frame >= 14 && frame <= 20
+                            shapes += glSplash(x: pose.x + 60 * pose.s, y: pose.y + 4,
+                                               s: pose.s, spread: pivot ? 1.5 : 0.9)
+                        }
+                        if frame >= 18 {
+                            // Breath mist, uneven once he stops.
+                            let mouth: [Float] = frame < 35
+                                ? [pose.x + 128 * pose.s, pose.y - 462 * pose.s]
+                                : [pose.x + 66 * pose.s, pose.y - 456 * pose.s]
+                            shapes += glPuffs(cx: mouth[0], cy: mouth[1],
+                                              s: pose.s, drift: Float(frame % 6) * 9)
+                        }
+                        if frame >= 36 {
+                            // Whirring arcs pulsing from the corridor mouth.
+                            let pulse = Float(frame % 8) / 8
+                            for i in 0..<3 {
+                                let r = 46 + Float(i) * 42 + pulse * 30
+                                shapes.append(glShape("polyline", points: [
+                                    [1795 - r, 905 - r * 0.55],
+                                    [1795 - r - 26, 905],
+                                    [1795 - r, 905 + r * 0.55],
+                                ], color: GL.amber, lineWidth: 6))
+                            }
+                        }
+                        return shapes
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "Foreground railing sweeping past",
+                    parallax: 1.3,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: foreground)]
+                ),
+            ]
+        )
+    }
+
+    /// Sheet 14, The Lower Hatch: Kai reaches the oval SUB-UTILITY hatch,
+    /// throws his weight on the rusty wheel (iron grinding, rust flakes),
+    /// steam hisses as it cracks open onto the warm pipe tunnel, and he
+    /// climbs through and sits inside, spent. On twos, 48 frames.
+    public static func glassLungLowerHatch() -> TwoDSceneSpec {
+        var background: [TwoDShapeSpec] = [
+            glShape("rectangle", x: 0, y: 0, width: 1920, height: 1080, fill: GL.wall),
+            glShape("rectangle", x: 0, y: 0, width: 1920, height: 185, fill: GL.wallDark),
+            glShape("rectangle", x: 0, y: 50, width: 1920, height: 44,
+                    color: GL.ink, fill: GL.teal, shade: GL.wallDark, lineWidth: 5),
+            glShape("rectangle", x: 0, y: 116, width: 1920, height: 30,
+                    color: GL.ink, fill: GL.slate, shade: GL.wallDark, lineWidth: 5),
+            // Wall seams, rust weeps, junction box with red indicator.
+            glShape("line", from: [640, 185], to: [640, 920], color: GL.ink, lineWidth: 4),
+            glShape("line", from: [1010, 185], to: [1010, 920], color: GL.ink, lineWidth: 4),
+            glShape("line", from: [720, 240], to: [705, 640], color: GL.rust, lineWidth: 10),
+            glShape("line", from: [940, 300], to: [955, 700], color: GL.rust, lineWidth: 8),
+            glShape("rectangle", x: 1712, y: 330, width: 92, height: 124,
+                    color: GL.ink, fill: GL.slate, shade: GL.wallDark, lineWidth: 5),
+            glShape("circle", center: [1758, 368], radius: 11,
+                    fill: TwoDColorValue.hex("clock-red")),
+            // Floor with drain grate.
+            glShape("polygon", points: [[0, 920], [1920, 920], [1920, 1080], [0, 1080]],
+                    color: GL.ink, fill: GL.slate, lineWidth: 4),
+            glShape("line", from: [0, 982], to: [1920, 982], color: GL.ink, lineWidth: 4),
+            glShape("rectangle", x: 760, y: 992, width: 240, height: 44,
+                    color: GL.ink, fill: GL.wallDark, lineWidth: 4),
+        ]
+        for i in 0..<6 {
+            let gx = 788 + Float(i) * 38
+            background.append(glShape("line", from: [gx, 998], to: [gx, 1030],
+                                      color: GL.slate, lineWidth: 7))
+        }
+        // Stair flight Kai arrives down, upper left.
+        var stairs: [TwoDShapeSpec] = []
+        stairs += glStairFlight(x0: 40, y0: 470, x1: 520, y1: 800, steps: 6)
+        stairs += glRailing(x0: 70, y0: 345, x1: 550, y1: 675, drop: 140, posts: 5)
+        stairs.append(glShape("polygon", points: [
+            [500, 800], [760, 845], [760, 925], [500, 925],
+        ], color: GL.ink, fill: GL.wallDark, lineWidth: 5))
+
+        // Warm pipe tunnel revealed inside the hatch as it opens.
+        func tunnelInterior(_ frame: Int) -> [TwoDShapeSpec] {
+            let open = glSeg(frame, 28, 38)
+            guard open > 0.02 else { return [] }
+            let rx = glLerp(30, 238, open)
+            var shapes: [TwoDShapeSpec] = [
+                glShape("ellipse", center: [1370, 545], radiusX: rx, radiusY: 322,
+                        color: GL.ink, fill: GL.warmDeep, lineWidth: 6),
+                glShape("ellipse", center: [1370, 545], radiusX: rx * 0.78,
+                        radiusY: 262, fill: GL.warm),
+            ]
+            if open > 0.45 {
+                // Receding tunnel rings, side pipes, amber lamps, far dark.
+                for i in 0..<3 {
+                    let t = Float(i) / 3
+                    shapes.append(glShape(
+                        "ellipse", center: [1370, 545],
+                        radiusX: rx * glLerp(0.72, 0.34, t),
+                        radiusY: glLerp(238, 118, t),
+                        color: GL.warmDeep, lineWidth: 9))
+                }
+                shapes.append(glShape("ellipse", center: [1370, 545],
+                                      radiusX: rx * 0.3, radiusY: 104, fill: GL.ink))
+                shapes.append(glShape("line", from: [1370 - rx * 0.8, 735],
+                                      to: [1370 - rx * 0.28, 625],
+                                      color: GL.rust, lineWidth: 26))
+                shapes.append(glShape("line", from: [1370 + rx * 0.8, 735],
+                                      to: [1370 + rx * 0.28, 625],
+                                      color: GL.rust, lineWidth: 26))
+                shapes.append(glShape("circle", center: [1370 - rx * 0.55, 385],
+                                      radius: 17, color: GL.warmDeep, fill: GL.warm,
+                                      lineWidth: 4))
+                shapes.append(glShape("circle", center: [1370 + rx * 0.55, 385],
+                                      radius: 17, color: GL.warmDeep, fill: GL.warm,
+                                      lineWidth: 4))
+                // Warm spill across the floor.
+                shapes.append(glShape("polygon", points: [
+                    [1180, 905], [1560, 905], [1690, 1065], [1020, 1065],
+                ], fill: GL.beam))
+            }
+            return shapes
+        }
+        // The hatch itself: oval frame, swinging door, rotating wheel.
+        func hatch(_ frame: Int) -> [TwoDShapeSpec] {
+            let turn = glSeg(frame, 14, 28)
+            let open = glSeg(frame, 28, 38)
+            let doorCX = glLerp(1370, 1595, open)
+            let doorRX = glLerp(252, 128, open)
+            let wheelAngle = glLerp(18, -168, turn) + open * 40
+            var shapes: [TwoDShapeSpec] = [
+                // Riveted oval frame as a thick ring, so the tunnel
+                // interior is not covered when the door opens.
+                glShape("ellipse", center: [1370, 545], radiusX: 302, radiusY: 378,
+                        color: GL.ink, lineWidth: 8),
+                glShape("ellipse", center: [1370, 545], radiusX: 286, radiusY: 361,
+                        color: GL.slate, lineWidth: 34),
+                // Inner seal ring only: the warm tunnel shows through it
+                // once the door swings clear.
+                glShape("ellipse", center: [1370, 545], radiusX: 268, radiusY: 342,
+                        color: GL.ink, lineWidth: 14),
+            ]
+            for i in 0..<12 {
+                let rad = Float(i) / 12 * 2 * .pi
+                shapes.append(glShape(
+                    "circle",
+                    center: [1370 + 285 * cos(rad), 545 + 360 * sin(rad)],
+                    radius: 13, color: GL.ink, fill: GL.wall, lineWidth: 4))
+            }
+            // Hinge barrels on the right, locking dogs on the left.
+            for hingeY: Float in [330, 545, 760] {
+                shapes.append(glShape("rectangle", x: 1638, y: hingeY - 42,
+                                      width: 52, height: 84, color: GL.ink,
+                                      fill: GL.wallDark, lineWidth: 5))
+            }
+            for dogY: Float in [400, 690] {
+                shapes.append(glShape("rectangle", x: 1046, y: dogY - 20,
+                                      width: 74, height: 40, color: GL.ink,
+                                      fill: GL.wallDark, lineWidth: 5))
+            }
+            // Door slab swinging toward the hinges as it opens.
+            shapes.append(glShape("ellipse", center: [doorCX, 545],
+                                  radiusX: doorRX, radiusY: 330,
+                                  color: GL.ink, fill: GL.wall,
+                                  shade: GL.slate, lineWidth: 7))
+            shapes.append(glShape("ellipse", center: [doorCX, 545],
+                                  radiusX: doorRX * 0.82, radiusY: 282,
+                                  color: GL.slate, lineWidth: 6))
+            // SUB-UTILITY sign plate riding the door (abstract blocks).
+            let signW = glLerp(196, 104, open)
+            shapes.append(glShape("rectangle", x: doorCX - signW / 2, y: 262,
+                                  width: signW, height: 58, color: GL.rust,
+                                  fill: GL.tee, lineWidth: 5))
+            shapes.append(glShape("rectangle", x: doorCX - signW / 2 + 16, y: 282,
+                                  width: signW * 0.42, height: 18, fill: GL.rust))
+            shapes.append(glShape("rectangle", x: doorCX + signW * 0.08, y: 282,
+                                  width: signW * 0.3, height: 18, fill: GL.ink))
+            // Rust streaks down the slab.
+            shapes.append(glShape("line", from: [doorCX - doorRX * 0.45, 360],
+                                  to: [doorCX - doorRX * 0.5, 720],
+                                  color: GL.rust, lineWidth: 10))
+            shapes.append(glShape("line", from: [doorCX + doorRX * 0.4, 380],
+                                  to: [doorCX + doorRX * 0.45, 660],
+                                  color: GL.rust, lineWidth: 8))
+            // The wheel, turning past half a turn under Kai's hands.
+            shapes += glWheel(cx: doorCX, cy: 545, r: glLerp(138, 86, open),
+                              angle: wheelAngle)
+            return shapes
+        }
+        return TwoDSceneSpec(
+            name: "Glass Lung EP01 - The Lower Hatch",
+            width: 1920, height: 1080, fps: 24, startFrame: 0, endFrame: 47,
+            backgroundColor: GL.wallDark,
+            // Push-in toward the hatch wheel.
+            camera: [
+                TwoDCameraKeySpec(frame: 0, center: [940, 540], zoom: 1, interpolation: "ease"),
+                TwoDCameraKeySpec(frame: 47, center: [1130, 555], zoom: 1.2, interpolation: "ease"),
+            ],
+            look: .preset("glass-lung"),
+            layers: [
+                TwoDLayerSpec(
+                    name: "Background - lower landing wall and floor",
+                    parallax: 0.55,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: background)]
+                ),
+                TwoDLayerSpec(
+                    name: "Arrival stair flight and railing",
+                    parallax: 0.7,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: stairs)]
+                ),
+                TwoDLayerSpec(
+                    name: "Warm pipe tunnel inside the hatch",
+                    parallax: 0.82,
+                    cels: glOnTwos(tunnelInterior)
+                ),
+                TwoDLayerSpec(
+                    name: "Oval hatch door and rusty wheel",
+                    parallax: 1.08,
+                    cels: glOnTwos(hatch)
+                ),
+                TwoDLayerSpec(
+                    name: "Kai (dark hair, olive jacket) - run in, strain, climb through",
+                    cels: glOnTwos { frame in
+                        if frame < 12 {
+                            let t = glSeg(frame, 0, 11)
+                            return glRunningKai(x: glLerp(430, 905, t), y: 935,
+                                                s: 0.98, phase: Float(frame) * 0.95,
+                                                look: 0.9)
+                        }
+                        if frame < 30 {
+                            // Gripping the rim, weight thrown into the turn.
+                            let lean = glSeg(frame, 12, 20)
+                            let shudder = frame >= 18
+                                ? sin(Float(frame) * 2.3) * 4 * lean : 0
+                            return glStrainingKai(
+                                x: 950 + shudder, y: 938, s: 0.98, lean: lean,
+                                grip: [1262, 452])
+                        }
+                        if frame < 36 {
+                            // Steam bursts out; Kai recoils a step.
+                            let back = glSeg(frame, 30, 33)
+                            return glStandingKai(x: glLerp(985, 905, back), y: 938,
+                                                 s: 0.98, look: 0.9,
+                                                 breath: sin(Float(frame)) * 0.5 + 0.5)
+                        }
+                        if frame < 44 {
+                            // Climbing through the oval onto the sill.
+                            let through = glSeg(frame, 36, 43)
+                            return glKneelingKai(
+                                x: glLerp(1080, 1335, through), y: 905,
+                                s: glLerp(0.98, 0.88, through), rise: through * 0.5,
+                                look: 0.6, reach: 1)
+                        }
+                        // Inside at last, seated against the tunnel wall.
+                        return glCurledKai(x: 1405, y: 888, s: 0.78,
+                                           handToMouth: 0, tremble: 0, look: -0.6)
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "FX - rust flakes, strain ticks, steam hiss",
+                    parallax: 1.15,
+                    cels: glOnTwos { frame in
+                        var shapes: [TwoDShapeSpec] = []
+                        if frame >= 14, frame < 30 {
+                            // Rust flakes raining off the grinding wheel.
+                            for i in 0..<9 {
+                                let fall = Float((frame * 3 + i * 17) % 26) / 26
+                                let fx = 1215 + Float(i % 5) * 62 + sin(Float(i * 7)) * 26
+                                shapes.append(glShape(
+                                    "rectangle", x: fx, y: 560 + fall * 330,
+                                    width: 13, height: 9, fill: GL.rust))
+                            }
+                            // Strain ticks at the rim.
+                            for tick: [Float] in [[1175, 405], [1245, 355], [1150, 640]] {
+                                shapes.append(glShape(
+                                    "line", from: tick,
+                                    to: [tick[0] - 30, tick[1] - 20],
+                                    color: GL.amber, lineWidth: 6))
+                            }
+                        }
+                        if frame >= 28, frame < 42 {
+                            // Steam hissing around the seal as it cracks.
+                            let burst = glSeg(frame, 28, 34)
+                            shapes += glPuffs(cx: 1165, cy: 470, s: 1.5 * burst + 0.4,
+                                              drift: -Float(frame - 28) * 14)
+                            shapes += glPuffs(cx: 1195, cy: 660, s: 1.2 * burst + 0.3,
+                                              drift: -Float(frame - 28) * 10)
+                        }
+                        return shapes
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "Foreground pipes framing the hatch",
+                    parallax: 1.3,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: glPipes(x: 1812))]
+                ),
+            ]
+        )
+    }
+
+    /// Sheet 15, The Utility Crawl: Kai low-crawls the round utility
+    /// tunnel through steam, under the cable trunk, reaches up to the
+    /// hanging cables, then finds the ladder and starts to climb toward
+    /// the light. On twos, 48 frames.
+    public static func glassLungUtilityCrawl() -> TwoDSceneSpec {
+        // Round tunnel receding to a dark vanishing point, left of center.
+        var tunnel: [TwoDShapeSpec] = [
+            glShape("rectangle", x: 0, y: 0, width: 1920, height: 1080, fill: GL.wallDark),
+            glShape("ellipse", center: [860, 540], radiusX: 1010, radiusY: 560,
+                    color: GL.ink, fill: GL.wall, lineWidth: 8),
+        ]
+        for i in 0..<5 {
+            let t = Float(i) / 5
+            tunnel.append(glShape(
+                "ellipse",
+                center: [glLerp(860, 735, t), glLerp(540, 522, t)],
+                radiusX: glLerp(880, 300, t), radiusY: glLerp(482, 168, t),
+                color: i % 2 == 0 ? GL.teal : GL.slate, lineWidth: 13))
+        }
+        tunnel.append(glShape("ellipse", center: [725, 520], radiusX: 255,
+                              radiusY: 145, color: GL.ink, fill: GL.ink, lineWidth: 6))
+        // Amber tunnel lamps with glow, shrinking with distance.
+        for (lx, ly, lr) in [(300.0, 300.0, 30.0), (560.0, 345.0, 21.0), (700.0, 385.0, 14.0)] as [(Float, Float, Float)] {
+            tunnel.append(glShape("ellipse", center: [lx, ly], radiusX: lr * 3.4,
+                                  radiusY: lr * 2.1, fill: GL.beam))
+            tunnel.append(glShape("circle", center: [lx, ly], radius: lr,
+                                  color: GL.warmDeep, fill: GL.warm, lineWidth: 5))
+        }
+        // Pipes running the tunnel length, top and bottom, both sides.
+        var pipes: [TwoDShapeSpec] = []
+        let runs: [(Float, Float, Float, Float, TwoDColorValue, Float)] = [
+            (-40, 150, 700, 392, GL.teal, 54),
+            (-40, 245, 705, 428, GL.slate, 38),
+            (1960, 120, 790, 390, GL.teal, 54),
+            (1960, 225, 800, 425, GL.slate, 38),
+            (-40, 905, 690, 655, GL.teal, 62),
+            (1960, 890, 800, 650, GL.teal, 62),
+            (1960, 985, 815, 700, GL.slate, 42),
+        ]
+        for (x0, y0, x1, y1, color, width) in runs {
+            pipes.append(glShape("line", from: [x0, y0], to: [x1, y1],
+                                 color: color, lineWidth: width))
+            pipes.append(glShape("line", from: [x0, y0 - width * 0.28],
+                                 to: [x1, y1 - width * 0.28],
+                                 color: GL.ink, lineWidth: 5))
+            // Joint bands along each run.
+            for i in 1...3 {
+                let t = Float(i) / 4
+                let bx = glLerp(x0, x1, t), by = glLerp(y0, y1, t)
+                pipes.append(glShape("line", from: [bx, by - width * 0.62],
+                                     to: [bx, by + width * 0.62],
+                                     color: GL.ink, lineWidth: 11))
+            }
+        }
+        // Steam valve on the upper-left pipe, red wheel.
+        pipes.append(glShape("rectangle", x: 468, y: 218, width: 34, height: 74,
+                             color: GL.ink, fill: GL.slate, lineWidth: 5))
+        pipes += glWheel(cx: 485, cy: 196, r: 52, angle: 24)
+        // Floor grate walkway down the tunnel center.
+        pipes.append(glShape("polygon", points: [
+            [180, 1080], [700, 700], [860, 700], [1500, 1080],
+        ], color: GL.ink, fill: GL.slate, shade: GL.wallDark, lineWidth: 5))
+        for i in 0..<8 {
+            let t = pow(Float(i) / 8, 1.5)
+            let gy = glLerp(1060, 712, t)
+            pipes.append(glShape("line", from: [glLerp(215, 705, t), gy],
+                                 to: [glLerp(1440, 855, t), gy],
+                                 color: GL.ink, lineWidth: 5))
+        }
+        // Cable trunk overhead right: bundled runs sagging between clamps.
+        var cables: [TwoDShapeSpec] = []
+        for i in 0..<5 {
+            let sag = Float(i) * 26
+            cables.append(glShape("polyline", points: [
+                [1010, 120 + sag], [1240, 235 + sag], [1470, 150 + sag],
+                [1700, 250 + sag], [1940, 165 + sag],
+            ], color: i % 2 == 0 ? GL.ink : GL.teal, lineWidth: 17))
+        }
+        for clampX: Float in [1240, 1700] {
+            cables.append(glShape("rectangle", x: clampX - 20, y: 128, width: 40,
+                                  height: 150, color: GL.ink, fill: GL.rust,
+                                  lineWidth: 5))
+        }
+        // Loose cable ends hanging where Kai reaches up.
+        for i in 0..<4 {
+            let hx = 1160 + Float(i) * 52
+            cables.append(glShape("polyline", points: [
+                [hx, 245], [hx + 26, 360 + Float(i) * 22], [hx - 8, 470 + Float(i) * 26],
+            ], color: GL.ink, lineWidth: 13))
+            cables.append(glShape("circle", center: [hx - 8, 478 + Float(i) * 26],
+                                  radius: 11, color: GL.ink, fill: GL.rust, lineWidth: 3))
+        }
+        // Ladder at the tunnel's right end, warm light shaft from above.
+        var ladder: [TwoDShapeSpec] = [
+            glShape("polygon", points: [
+                [1425, 60], [1665, 60], [1725, 950], [1365, 950],
+            ], fill: GL.beam),
+            glShape("rectangle", x: 1392, y: 40, width: 306, height: 54,
+                    color: GL.ink, fill: GL.warm, lineWidth: 6),
+            glShape("line", from: [1436, 90], to: [1436, 960], color: GL.rust, lineWidth: 22),
+            glShape("line", from: [1654, 90], to: [1654, 960], color: GL.rust, lineWidth: 22),
+        ]
+        for i in 0..<10 {
+            let ry = 165 + Float(i) * 84
+            ladder.append(glShape("line", from: [1436, ry], to: [1654, ry],
+                                  color: GL.slate, lineWidth: 16))
+        }
+        // Foreground hanging cables, big and near.
+        var foreground: [TwoDShapeSpec] = []
+        for i in 0..<3 {
+            let fx = 120 + Float(i) * 120
+            foreground.append(glShape("polyline", points: [
+                [fx, -30], [fx + 70, 210 + Float(i) * 60], [fx + 6, 430 + Float(i) * 70],
+            ], color: GL.ink, lineWidth: 30))
+        }
+        foreground.append(glShape("polyline", points: [
+            [1870, -30], [1795, 260], [1860, 520],
+        ], color: GL.ink, lineWidth: 32))
+        return TwoDSceneSpec(
+            name: "Glass Lung EP01 - The Utility Crawl",
+            width: 1920, height: 1080, fps: 24, startFrame: 0, endFrame: 47,
+            backgroundColor: GL.wallDark,
+            // Pan right with the crawl, tilting up to the ladder light.
+            camera: [
+                TwoDCameraKeySpec(frame: 0, center: [890, 555], zoom: 1, interpolation: "ease"),
+                TwoDCameraKeySpec(frame: 47, center: [1075, 525], zoom: 1.16, interpolation: "ease"),
+            ],
+            look: .preset("glass-lung"),
+            layers: [
+                TwoDLayerSpec(
+                    name: "Background - round utility tunnel",
+                    parallax: 0.55,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: tunnel)]
+                ),
+                TwoDLayerSpec(
+                    name: "Tunnel pipes, steam valve and floor grate",
+                    parallax: 0.72,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: pipes)]
+                ),
+                TwoDLayerSpec(
+                    name: "Cable trunk and hanging cable ends",
+                    parallax: 0.85,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: cables)]
+                ),
+                TwoDLayerSpec(
+                    name: "Ladder and warm light shaft",
+                    parallax: 0.9,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: ladder)]
+                ),
+                TwoDLayerSpec(
+                    name: "Kai (dark hair, olive jacket) - low crawl, reach, climb",
+                    cels: glOnTwos { frame in
+                        if frame < 27 {
+                            let x = glLerp(420, 1045, glSeg(frame, 0, 26))
+                            return glCrawlingKai(x: x, y: 928, s: 1.0,
+                                                 phase: Float(frame) * 0.8)
+                        }
+                        if frame < 37 {
+                            // Kneeling up, reaching for the hanging cables.
+                            let reach = glSeg(frame, 27, 33)
+                            return glKneelingKai(x: 1175, y: 938, s: 1.0,
+                                                 rise: reach * 0.45, look: 0.7,
+                                                 reach: reach)
+                        }
+                        // On the ladder, climbing toward the light.
+                        let climb = glSeg(frame, 37, 47)
+                        return glLadderKai(x: 1545, y: glLerp(958, 862, climb),
+                                           s: 0.96, phase: Float(frame) * 0.8)
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "FX - drifting steam in the tunnel",
+                    parallax: 1.12,
+                    cels: glOnTwos { frame in
+                        var shapes: [TwoDShapeSpec] = []
+                        // Steam rolling along the floor past Kai.
+                        let roll = Float(frame % 16) / 16
+                        shapes += glPuffs(cx: glLerp(240, 980, roll), cy: 905,
+                                          s: 1.7, drift: 60)
+                        shapes += glPuffs(cx: glLerp(1050, 320, roll), cy: 845,
+                                          s: 1.25, drift: -50)
+                        // Valve leak jetting sideways.
+                        if frame % 12 < 8 {
+                            shapes += glPuffs(cx: 540, cy: 255, s: 0.85,
+                                              drift: Float(frame % 12) * 16)
+                        }
+                        return shapes
+                    }
+                ),
+                TwoDLayerSpec(
+                    name: "Foreground hanging cables",
+                    parallax: 1.35,
+                    cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: foreground)]
                 ),
             ]
         )

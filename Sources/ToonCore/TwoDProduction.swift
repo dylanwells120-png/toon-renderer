@@ -306,10 +306,10 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
         }
     }
 
-    /// The Glass Lung Ep01 library as of 2026-12-17: 7 finished clips (the
+    /// The Glass Lung Ep01 library as of 2026-12-18: 7 finished clips (the
     /// 1:42 cut-so-far), the catwalk scene drawn in the studio but its
-    /// rendered video still blocked on the video limit, Sheets 10-12 drawn
-    /// in the studio, and Sheets 13-27 not yet started. Sheet filenames
+    /// rendered video still blocked on the video limit, Sheets 10-15 drawn
+    /// in the studio, and Sheets 16-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
@@ -344,15 +344,21 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
             ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png",
              "glass-lung-escape-attempt.toon2d",
              "Drawn in the studio: Kai crawls to the ACCESS 404-SUB door, works the heavy latch (close-up inset), checks behind, slips into warm light. No rendered clip yet."),
+            ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
+             "glass-lung-stairwell-flight.toon2d",
+             "Drawn in the studio: Kai runs down two flights gripping the rust railing, pivots on the wet landing grate, stops at a whirring sound from the corridor below. No rendered clip yet."),
+            ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png",
+             "glass-lung-lower-hatch.toon2d",
+             "Drawn in the studio: Kai strains on the oval hatch wheel (rust flakes, iron grinding), steam hisses as it opens onto the warm pipe tunnel, climbs through and sits inside. No rendered clip yet."),
+            ("utility-crawl", "The Utility Crawl", "15_sheet_the_utility_crawl.png",
+             "glass-lung-utility-crawl.toon2d",
+             "Drawn in the studio: Kai low-crawls the round utility tunnel through steam under the cable trunk, reaches for hanging cables, starts up the ladder toward the light. No rendered clip yet."),
         ]
         scenes += drawn.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .drawn, notes: $0.4)
         }
         let upcoming: [(String, String, String)] = [
-            ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png"),
-            ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png"),
-            ("utility-crawl", "The Utility Crawl", "15_sheet_the_utility_crawl.png"),
             ("vertical-climb", "Vertical Climb", "16_sheet_vertical_climb.png"),
             ("upper-mezzanine", "The Upper Mezzanine", "17_sheet_the_upper_mezzanine.png"),
             ("louvers", "Peering Through the Louvers", "18_sheet_peering_through_the_louvers.png"),

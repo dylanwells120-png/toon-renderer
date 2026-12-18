@@ -274,13 +274,16 @@ final class TwoDSceneBuilderTests: XCTestCase {
         }
     }
 
-    // MARK: Glass Lung Sheets 10-12 samples
+    // MARK: Glass Lung Sheets 10-15 samples
 
-    func testGlassLungSheets10To12BuildAndSamplesMatch() throws {
+    func testGlassLungSheets10To15BuildAndSamplesMatch() throws {
         let scenes: [(spec: TwoDSceneSpec, sample: String)] = [
             (.glassLungApproachingShadow(), "glass-lung-approaching-shadow.toon2d"),
             (.glassLungInspection(), "glass-lung-inspection.toon2d"),
             (.glassLungEscapeAttempt(), "glass-lung-escape-attempt.toon2d"),
+            (.glassLungStairwellFlight(), "glass-lung-stairwell-flight.toon2d"),
+            (.glassLungLowerHatch(), "glass-lung-lower-hatch.toon2d"),
+            (.glassLungUtilityCrawl(), "glass-lung-utility-crawl.toon2d"),
         ]
         let samplesDirectory = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

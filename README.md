@@ -97,11 +97,14 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
   (7 finished clips; the catwalk scene drawn in the studio with its
-  rendered video still blocked; Sheets 10–12 drawn in the studio as
+  rendered video still blocked; Sheets 10–15 drawn in the studio as
   `samples/glass-lung-approaching-shadow.toon2d`,
-  `samples/glass-lung-inspection.toon2d`, and
-  `samples/glass-lung-escape-attempt.toon2d` — on twos, 48 frames each,
-  camera/parallax/Glass Lung look on; Sheets 13–27 not started; plus the
+  `samples/glass-lung-inspection.toon2d`,
+  `samples/glass-lung-escape-attempt.toon2d`,
+  `samples/glass-lung-stairwell-flight.toon2d`,
+  `samples/glass-lung-lower-hatch.toon2d`, and
+  `samples/glass-lung-utility-crawl.toon2d` — on twos, 48 frames each,
+  camera/parallax/Glass Lung look on; Sheets 16–27 not started; plus the
   Kai/Mara character locks). Drawn scenes carry status `drawn` and a
   `sampleFile`; regenerate the samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
@@ -115,11 +118,15 @@ palette cleanup → camera push-in (`studio_2d_set_camera` or build-scene
 `camera` keys) → **Glass Lung Look** → **Export Movie…** (MP4 + PNGs).
 `samples/glass-lung-catwalk.toon2d` opens with a slow push-in, parallax
 layers, and the look already on — scrub it to see the finish. The next
-three drawn scenes (`glass-lung-approaching-shadow`,
-`glass-lung-inspection`, `glass-lung-escape-attempt`) continue the
-catwalk escape on twos: Kai hides from the guard's flashlight, the guard
-inspects the glass sleeping compartment and radios Sector 26 clear, and
-Kai works the ACCESS 404-SUB latch and slips into warm light.
+six drawn scenes (`glass-lung-approaching-shadow`,
+`glass-lung-inspection`, `glass-lung-escape-attempt`,
+`glass-lung-stairwell-flight`, `glass-lung-lower-hatch`,
+`glass-lung-utility-crawl`) continue the catwalk escape on twos: Kai
+hides from the guard's flashlight, the guard inspects the glass sleeping
+compartment and radios Sector 26 clear, Kai works the ACCESS 404-SUB
+latch and slips into warm light, flees down the stairwell and stops at a
+whirring sound, strains open the oval lower hatch into the warm pipe
+tunnel, and low-crawls the utility tunnel to the ladder.
 
 Character locks for the show: Kai has short messy dark black hair (never
 white/silver), Mara a short dark bob with a maroon suit, and the mirror
@@ -761,8 +768,11 @@ and builds do not verify runtime shader compilation or sustained performance):
     open with the Glass Lung look on; scrub frames 0→47 and check the
     slow push-in, background parallax, grain and vignette). Repeat with
     `samples/glass-lung-approaching-shadow.toon2d`,
-    `samples/glass-lung-inspection.toon2d`, and
-    `samples/glass-lung-escape-attempt.toon2d`: each should open with the
+    `samples/glass-lung-inspection.toon2d`,
+    `samples/glass-lung-escape-attempt.toon2d`,
+    `samples/glass-lung-stairwell-flight.toon2d`,
+    `samples/glass-lung-lower-hatch.toon2d`, and
+    `samples/glass-lung-utility-crawl.toon2d`: each should open with the
     look on, Kai dark-haired in his olive jacket, drawings changing on
     twos, and the camera move/parallax playing across frames 0→47.
 13. Look pipeline: in the 2D window, **Import ▾ → Video…** one of the

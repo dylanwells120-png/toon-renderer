@@ -159,18 +159,23 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertEqual(manifest.scenes(withStatus: .done).count, 7)
         XCTAssertEqual(manifest.scenes(withStatus: .blocked).map(\.id), ["catwalk-discovery"])
         XCTAssertEqual(manifest.scenes(withStatus: .drawn).map(\.id),
-                       ["approaching-shadow", "inspection", "escape-attempt"])
-        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 15)
+                       ["approaching-shadow", "inspection", "escape-attempt",
+                        "stairwell-flight", "lower-hatch", "utility-crawl"])
+        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 12)
+        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).first?.id, "vertical-climb")
         // Catwalk: drawn sample exists, rendered video still blocked.
         let catwalk = try XCTUnwrap(manifest.scenes.first { $0.id == "catwalk-discovery" })
         XCTAssertEqual(catwalk.sampleFile, "glass-lung-catwalk.toon2d")
         XCTAssertNil(catwalk.clipFile)
         XCTAssertTrue(catwalk.notes?.contains("rendered video still blocked") ?? false)
-        // Sheets 10-12: drawn samples, no clips yet.
+        // Sheets 10-15: drawn samples, no clips yet.
         for (id, sample) in [
             ("approaching-shadow", "glass-lung-approaching-shadow.toon2d"),
             ("inspection", "glass-lung-inspection.toon2d"),
             ("escape-attempt", "glass-lung-escape-attempt.toon2d"),
+            ("stairwell-flight", "glass-lung-stairwell-flight.toon2d"),
+            ("lower-hatch", "glass-lung-lower-hatch.toon2d"),
+            ("utility-crawl", "glass-lung-utility-crawl.toon2d"),
         ] {
             let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
             XCTAssertEqual(scene.sampleFile, sample, id)
