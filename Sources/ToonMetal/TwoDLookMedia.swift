@@ -281,7 +281,7 @@ public enum TwoDLookMedia {
                 }
             }
             flushSegment()
-            image = cgImage(from: canvas).map {
+            image = cgImageUpright(from: canvas).map {
                 options.applyLook && !options.transparentBackground
                     ? applyLook($0, look: doc.look, frame: frame, width: width, height: height)
                     : $0
@@ -310,7 +310,7 @@ public enum TwoDLookMedia {
                 buffer = buffer.compositedOver(ghostBuffer) ?? buffer
             }
         }
-        return cgImage(from: buffer) ?? base
+        return cgImageUpright(from: buffer) ?? base
     }
 
     /// Parallel-safe render: shared thread-safe cel cache (LRU, ~4GB
@@ -370,7 +370,7 @@ public enum TwoDLookMedia {
                            from: sceneBuffer, amount: amount, tint: fx.color,
                            radius: max(6, width / 128),
                            threads: performance.resolvedThreads()),
-                       let glowImage = cgImage(from: glow) {
+                       let glowImage = cgImageUpright(from: glow) {
                         context.saveGState()
                         context.setBlendMode(.screen)
                         context.draw(glowImage, in: CGRect(
@@ -685,6 +685,28 @@ public enum TwoDLookMedia {
                 rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true,
             intent: .defaultIntent)
+    }
+
+    /// Converts a top-down buffer (row 0 = bottom of the picture, the
+    /// layout `rgbaBuffer(from:)`, alpha masking, compositing and the
+    /// halation blur all use) into an upright CGImage. The plain
+    /// `cgImage(from:)` keeps the raw row order for smudge patches and
+    /// sculpt buffers, which are stored flipped; compositing in buffer
+    /// space (masked layers, onion skin, Glow FX) must flip rows back
+    /// or the whole frame renders upside down.
+    public static func cgImageUpright(from buffer: TwoDRGBABuffer) -> CGImage? {
+        guard buffer.isValid else { return nil }
+        let width = buffer.width, height = buffer.height
+        let rowBytes = width * 4
+        var flipped = [UInt8](repeating: 0, count: buffer.pixels.count)
+        for row in 0..<height {
+            let source = (height - 1 - row) * rowBytes
+            let target = row * rowBytes
+            flipped[target..<(target + rowBytes)] =
+                buffer.pixels[source..<(source + rowBytes)]
+        }
+        return cgImage(from: TwoDRGBABuffer(
+            width: width, height: height, pixels: flipped))
     }
 
     /// Renders one layer's exposed cel alone on transparency, in

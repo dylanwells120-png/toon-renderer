@@ -423,4 +423,44 @@ final class TwoDPerformanceTests: XCTestCase {
                 imageSize: TwoDPoint(1920, 1080), threads: cores)
         }
     }
+
+    func testShadowWipeFullyClearsStageAtPhaseOne() {
+        var settings = TwoDFXSettings(kind: .shadowWipe, amount: 0.85)
+        settings.positionKeyframes = [
+            TwoDFXAmountKeyframe(frame: 0, amount: 0, interpolation: .linear),
+            TwoDFXAmountKeyframe(frame: 10, amount: 1, interpolation: .linear),
+        ]
+        let width: Float = 1920, height: Float = 1080
+        func maxX(_ frame: Int) -> Float {
+            let primitives = TwoDFXGenerator.primitives(
+                settings: settings, frame: frame,
+                stageWidth: Int(width), stageHeight: Int(height))
+            guard case .polygon(let points)? = primitives.first?.shape else {
+                return -.greatestFiniteMagnitude
+            }
+            return points.map(\.x).max() ?? -.greatestFiniteMagnitude
+        }
+        // Phase 0: shadow is fully off the left edge.
+        XCTAssertLessThanOrEqual(maxX(0), 0)
+        // Phase 1: shadow has swept fully past the right edge.
+        XCTAssertGreaterThanOrEqual(maxX(10), width)
+    }
+
+    func testGlowLayerIsTransparentWhereDark() {
+        var scene = solidBuffer(width: 40, height: 30, rgba: (8, 8, 10, 255))
+        for y in 12..<18 {
+            for x in 16..<24 {
+                let i = (y * 40 + x) * 4
+                scene.pixels[i] = 255; scene.pixels[i + 1] = 240
+                scene.pixels[i + 2] = 200
+            }
+        }
+        let glow = TwoDHalation.glowLayer(
+            from: scene, amount: 1, tint: Vec4(1, 1, 1, 1),
+            radius: 4, threads: 2)
+        let corner = glow?.pixel(x: 0, y: 0)
+        XCTAssertEqual(corner?.3 ?? 255, 0)
+        let center = glow?.pixel(x: 20, y: 15)
+        XCTAssertGreaterThan(center?.3 ?? 0, 60)
+    }
 }
