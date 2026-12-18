@@ -136,6 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var movieExportProgress: NSProgressIndicator?
     private var movieExportCancelButton: NSButton?
     private var movieExportCancellation: RenderQueueCancellationToken?
+    private var movieJobIsPreview = false
+    private var moviePreviewWindow: MoviePreviewWindow?
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -2799,6 +2801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 currentProject.movieTimeline = updatedTimeline
                 self.episodeProject = currentProject
                 self.markDirty()
+                self.invalidateMoviePreview()
             },
             onExport: { [weak self] updatedTimeline, outputURL, overwrite in
                 self?.exportMovie(
@@ -2806,18 +2809,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     to: outputURL,
                     overwrite: overwrite
                 )
+            },
+            onPreview: { [weak self] updatedTimeline in
+                self?.previewMovie(timeline: updatedTimeline)
             }
         )
         movieAssemblyWindow?.show()
     }
 
     private func exportMovie(timeline: MovieTimeline, to outputURL: URL, overwrite: Bool) {
+        startMovieJob(
+            timeline: timeline,
+            to: outputURL,
+            overwrite: overwrite,
+            isPreview: false,
+            previewDirectory: nil
+        )
+    }
+
+    private func previewMovie(timeline: MovieTimeline) {
+        let previewDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("toon-movie-preview-\(UUID().uuidString)", isDirectory: true)
+        let outputURL = previewDirectory.appendingPathComponent("preview.mov")
+        startMovieJob(
+            timeline: timeline,
+            to: outputURL,
+            overwrite: false,
+            isPreview: true,
+            previewDirectory: previewDirectory
+        )
+    }
+
+    private func startMovieJob(
+        timeline: MovieTimeline,
+        to outputURL: URL,
+        overwrite: Bool,
+        isPreview: Bool,
+        previewDirectory: URL?
+    ) {
         guard movieExportCancellation == nil,
               renderQueueCancellation == nil,
               !timeline.clips.isEmpty,
               var project = episodeProject,
               currentSceneURL != nil else {
-            statusMessage("Open a saved episode project, add movie clips, and finish any current render first.", isError: true)
+            let action = isPreview ? "preview" : "export"
+            statusMessage(
+                "Open a saved episode project, add movie clips, and finish any current render before starting a movie \(action).",
+                isError: true
+            )
             return
         }
         project.movieTimeline = timeline
@@ -2836,28 +2875,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                       && clip.outFrame <= shot.sceneDocument.endFrame
                       && clip.frameCount != nil
               }) else {
-            presentError("Could not export movie", "The movie timeline has an invalid shot or frame range.")
+            let action = isPreview ? "preview" : "export"
+            presentError("Could not \(action) movie", "The movie timeline has an invalid shot or frame range.")
             return
         }
-        let workDirectory = renderOutputDirectory()
-            .appendingPathComponent("movie-work-\(UUID().uuidString)", isDirectory: true)
-        let token = RenderQueueCancellationToken()
-        movieExportCancellation = token
         var totalFrames = 0
         for clip in timeline.clips {
             guard let count = clip.frameCount else {
-                presentError("Could not export movie", "A shot has an invalid frame range.")
+                let action = isPreview ? "preview" : "export"
+                presentError("Could not \(action) movie", "A shot has an invalid frame range.")
                 return
             }
             let sum = totalFrames.addingReportingOverflow(count)
             guard !sum.overflow, sum.partialValue <= 1_000_000 else {
-                presentError("Could not export movie", "Movie exports are limited to 1,000,000 frames.")
+                let action = isPreview ? "preview" : "export"
+                presentError("Could not \(action) movie", "Movies are limited to 1,000,000 frames.")
                 return
             }
             totalFrames = sum.partialValue
         }
+        if isPreview, totalFrames > 3_600 {
+            presentError(
+                "Preview is too long",
+                "Movie previews are limited to 3,600 frames. Shorten the cut list to preview it, or use Export Movie for a full-length render."
+            )
+            return
+        }
+        invalidateMoviePreview()
+        let workDirectory: URL
+        if isPreview {
+            guard let previewDirectory else {
+                statusMessage("Could not prepare the movie preview.", isError: true)
+                return
+            }
+            workDirectory = previewDirectory.appendingPathComponent("frames", isDirectory: true)
+        } else {
+            workDirectory = renderOutputDirectory().appendingPathComponent(
+                "movie-work-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        }
+        let token = RenderQueueCancellationToken()
+        movieExportCancellation = token
+        movieJobIsPreview = isPreview
         let animationEnabled = options.animationEnabled
-        showMovieExportProgress(totalFrames: totalFrames, outputURL: outputURL)
+        showMovieExportProgress(totalFrames: totalFrames, outputURL: outputURL, isPreview: isPreview)
 
         Task.detached { [weak self] in
             var failure: String?
@@ -2867,6 +2929,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     projectURL: savedProjectURL,
                     timeline: timeline,
                     outputDirectory: workDirectory,
+                    maximumDimension: isPreview ? 960 : nil,
                     animationEnabled: animationEnabled,
                     isCancelled: { token.isCancelled },
                     progress: { completed, total, shotName in
@@ -2875,7 +2938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                             self?.updateMovieExportProgress(
                                 completed: completed,
                                 total: total * 2,
-                                detail: "Rendering \(shotName) — \(completed) of \(total)"
+                                detail: "\(isPreview ? "Previewing" : "Rendering") \(shotName) — \(completed) of \(total)"
                             )
                         }
                     }
@@ -2914,7 +2977,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                             self?.updateMovieExportProgress(
                                 completed: total + completed,
                                 total: total * 2,
-                                detail: "Encoding movie — \(completed) of \(total)"
+                                detail: "Encoding \(isPreview ? "preview" : "movie") — \(completed) of \(total)"
                             )
                         }
                     }
@@ -2924,34 +2987,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     failure = error.localizedDescription
                 }
             }
-            do {
-                try FileManager.default.removeItem(at: workDirectory)
-            } catch {
-                let cleanupMessage = "Could not remove temporary movie frames at \(workDirectory.path): \(error.localizedDescription)"
-                failure = [failure, cleanupMessage].compactMap { $0 }.joined(separator: "\n")
+            if FileManager.default.fileExists(atPath: workDirectory.path) {
+                do {
+                    try FileManager.default.removeItem(at: workDirectory)
+                } catch {
+                    let cleanupMessage = "Could not remove temporary movie frames at \(workDirectory.path): \(error.localizedDescription)"
+                    failure = [failure, cleanupMessage].compactMap { $0 }.joined(separator: "\n")
+                }
+            }
+            if isPreview, (failure != nil || token.isCancelled), let previewDirectory,
+               FileManager.default.fileExists(atPath: previewDirectory.path) {
+                do {
+                    try FileManager.default.removeItem(at: previewDirectory)
+                } catch {
+                    let cleanupMessage = "Could not remove temporary movie preview at \(previewDirectory.path): \(error.localizedDescription)"
+                    failure = [failure, cleanupMessage].compactMap { $0 }.joined(separator: "\n")
+                }
             }
             let wasCancelled = token.isCancelled
             DispatchQueue.main.async {
-                self?.finishMovieExport(
+                self?.finishMovieJob(
                     outputURL: outputURL,
                     failure: failure,
-                    cancelled: wasCancelled
+                    cancelled: wasCancelled || token.isCancelled,
+                    isPreview: isPreview,
+                    previewDirectory: previewDirectory
                 )
             }
         }
     }
 
-    private func showMovieExportProgress(totalFrames: Int, outputURL: URL) {
+    private func showMovieExportProgress(totalFrames: Int, outputURL: URL, isPreview: Bool) {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 128),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Movie Export"
+        panel.title = isPreview ? "Movie Preview" : "Movie Export"
         panel.isReleasedWhenClosed = false
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 128))
-        let status = NSTextField(labelWithString: "Preparing \(totalFrames) frames…")
+        let taskName = isPreview ? "preview" : "movie"
+        let status = NSTextField(labelWithString: "Preparing \(totalFrames) frames for \(taskName)…")
         status.frame = NSRect(x: 20, y: 82, width: 400, height: 20)
         status.lineBreakMode = .byTruncatingMiddle
         let progress = NSProgressIndicator(frame: NSRect(x: 20, y: 52, width: 400, height: 16))
@@ -2959,7 +3036,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         progress.maxValue = Double(max(totalFrames, 1) * 2)
         progress.isIndeterminate = false
         progress.style = .bar
-        let destination = NSTextField(labelWithString: outputURL.path)
+        let destinationText = isPreview ? "Low-resolution preview · up to 960 px" : outputURL.path
+        let destination = NSTextField(labelWithString: destinationText)
         destination.frame = NSRect(x: 20, y: 25, width: 310, height: 18)
         destination.font = NSFont.systemFont(ofSize: 10)
         destination.textColor = .secondaryLabelColor
@@ -2994,21 +3072,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         movieExportStatus?.stringValue = "Cancelling after the current frame…"
     }
 
-    private func finishMovieExport(outputURL: URL, failure: String?, cancelled: Bool) {
+    private func finishMovieJob(
+        outputURL: URL,
+        failure: String?,
+        cancelled: Bool,
+        isPreview: Bool,
+        previewDirectory: URL?
+    ) {
         movieExportWindow?.close()
         movieExportWindow = nil
         movieExportStatus = nil
         movieExportProgress = nil
         movieExportCancelButton = nil
         movieExportCancellation = nil
+        movieJobIsPreview = false
         if let failure {
-            statusMessage("Movie export failed: \(failure)", isError: true)
-            presentError("Movie export failed", failure)
+            let action = isPreview ? "Movie preview" : "Movie export"
+            statusMessage("\(action) failed: \(failure)", isError: true)
+            presentError("\(action) failed", failure)
         } else if cancelled {
-            statusMessage("Movie export cancelled.")
+            var cleanupFailure: String?
+            if isPreview, let previewDirectory,
+               FileManager.default.fileExists(atPath: previewDirectory.path) {
+                do {
+                    try FileManager.default.removeItem(at: previewDirectory)
+                } catch {
+                    cleanupFailure = "Could not remove temporary movie preview at \(previewDirectory.path): \(error.localizedDescription)"
+                }
+            }
+            if let cleanupFailure {
+                statusMessage(cleanupFailure, isError: true)
+                presentError("Preview cleanup failed", cleanupFailure)
+            } else {
+                statusMessage(isPreview ? "Movie preview cancelled." : "Movie export cancelled.")
+            }
+        } else if isPreview, let previewDirectory {
+            let preview = MoviePreviewWindow(
+                url: outputURL,
+                temporaryDirectory: previewDirectory,
+                title: "Movie Preview — \(episodeProject?.name ?? "Untitled")",
+                onClose: { [weak self] cleanupError in
+                    if let cleanupError {
+                        self?.statusMessage(cleanupError, isError: true)
+                    }
+                    self?.moviePreviewWindow = nil
+                }
+            )
+            moviePreviewWindow = preview
+            preview.show()
+            statusMessage("Movie preview is ready. Edit the timeline and preview again to refresh it.")
         } else {
             statusMessage("Exported movie to \(outputURL.path)")
         }
+    }
+
+    private func invalidateMoviePreview() {
+        if movieJobIsPreview {
+            movieExportCancellation?.cancel()
+            movieExportStatus?.stringValue = "Cancelling preview because the timeline changed…"
+            movieExportCancelButton?.isEnabled = false
+        }
+        moviePreviewWindow?.close()
+        moviePreviewWindow = nil
     }
 
     @objc private func showRenderOutputFolder() {

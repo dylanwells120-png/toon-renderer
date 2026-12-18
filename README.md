@@ -342,9 +342,15 @@ H.264 QuickTime `.mov`; it does not depend on a prior PNG render queue. Audio
 files are copied into the project's `Assets/movie-audio/` folder when the
 project is saved.
 
-The current editor uses hard cuts, has no preview playback or audio fades, and
-limits a movie to 1,000,000 output frames. It uses the first movie shot's
-resolution for the complete export (rounding odd dimensions up for H.264).
+Use **Preview** to render a temporary, low-resolution movie (maximum dimension
+960 pixels, up to 3,600 frames) with the current cut and audio. It opens in a
+player with play, pause, and scrubbing controls. Editing the timeline closes
+the old preview; preview again to refresh it. The temporary preview is removed
+when its player closes. Export longer cuts with **Export Movie**.
+
+The current editor uses hard cuts, has no audio fades, and limits a movie to
+1,000,000 output frames. Full exports use the first movie shot's resolution
+(rounding odd dimensions up for H.264).
 
 ## Render sequences
 
@@ -500,8 +506,9 @@ and builds do not verify runtime shader compilation or sustained performance):
 8. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
    the old cel + outline look.
 9. Open **Project → Movie Assembly…**, reorder and trim shots, add a short
-    audio clip, and export a `.mov`. Check the image, audio placement, and
-    resulting duration in QuickTime Player.
+    audio clip, press **Preview**, and verify playback and scrubbing before
+    exporting a `.mov`. Check image, audio placement, and duration in QuickTime
+    Player.
 10. Optional: run the Blender script and load the exported `.glb`.
 11. For MCP, run a client with the live app open, then try `studio_get_state`
     and `studio_list_shots`; or launch the server with `--headless` and
@@ -534,8 +541,8 @@ through the Movie Assembly window still needs a manual check.
 - Render resume, output playback, and sequence thumbnails are not implemented
   yet.
 - Movie Assembly currently exports H.264 `.mov` files with hard cuts and
-  simple audio clips. It has no transitions, audio fades/source trimming,
-  subtitles, or movie preview playback yet.
+  simple audio clips. It has no transitions, audio fades/source trimming, or
+  subtitles.
 - MCP scene editing is currently full-document JSON replacement rather than
   dedicated per-object, rig-joint, material and keyframe tools. Live GUI
   control still needs a runtime smoke test with the installed app.

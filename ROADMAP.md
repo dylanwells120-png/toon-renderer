@@ -99,6 +99,10 @@ and add audio clips with timeline offsets and volume. Export renders those
 cuts from their source scenes, encodes H.264 QuickTime video, and mixes audio
 using AVFoundation. Audio sources are packaged with the episode project.
 
-Still to do: preview playback, transitions, audio source trimming and fades,
-subtitle/caption support, and validation of full-length exports on the target
-MacBook Air M2.
+The Movie Assembly window can render a temporary preview at up to 960 pixels
+wide/tall and 3,600 frames, then play and scrub it with AVKit controls. The
+preview includes current audio and is removed when its player closes.
+
+Still to do: transitions, audio source trimming and fades, subtitle/caption
+support, and validation of full-length exports and preview performance on the
+target MacBook Air M2.

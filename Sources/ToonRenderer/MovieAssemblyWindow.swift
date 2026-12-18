@@ -6,12 +6,14 @@ import ToonCore
 final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     typealias ChangeHandler = (MovieTimeline) -> Void
     typealias ExportHandler = (MovieTimeline, URL, Bool) -> Void
+    typealias PreviewHandler = (MovieTimeline) -> Void
 
     private let project: EpisodeProject
     private let shotsByID: [UUID: EpisodeShot]
     private var timeline: MovieTimeline
     private let onChange: ChangeHandler
     private let onExport: ExportHandler
+    private let onPreview: PreviewHandler
     private let panel: NSPanel
     private let tableView = NSTableView()
     private let audioTableView = NSTableView()
@@ -31,13 +33,15 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         project: EpisodeProject,
         timeline: MovieTimeline,
         onChange: @escaping ChangeHandler,
-        onExport: @escaping ExportHandler
+        onExport: @escaping ExportHandler,
+        onPreview: @escaping PreviewHandler
     ) {
         self.project = project
         shotsByID = Dictionary(uniqueKeysWithValues: project.shots.map { ($0.id, $0) })
         self.timeline = timeline
         self.onChange = onChange
         self.onExport = onExport
+        self.onPreview = onPreview
         applyTrimButton = NSButton(title: "Apply Trim", target: nil, action: nil)
         applyAudioButton = NSButton(title: "Apply Audio", target: nil, action: nil)
         moveUpButton = NSButton(title: "Move Up", target: nil, action: nil)
@@ -232,12 +236,22 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         onExport(timeline, outputURL, overwrite)
     }
 
+    @objc private func previewMovie() {
+        guard !timeline.clips.isEmpty else {
+            showError("No shots", "Add at least one shot to the movie timeline.")
+            return
+        }
+        guard commitFrameRate() else { return }
+        onChange(timeline)
+        onPreview(timeline)
+    }
+
     private func buildWindow() {
         panel.title = "Movie Assembly — \(project.name)"
         panel.isReleasedWhenClosed = false
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 620))
 
-        let title = NSTextField(labelWithString: "Arrange shots, trim their frame ranges, then export a QuickTime movie.")
+        let title = NSTextField(labelWithString: "Arrange and trim shots, then preview or export your movie.")
         title.frame = NSRect(x: 20, y: 583, width: 460, height: 20)
         content.addSubview(title)
         let addShotButton = NSButton(title: "Add Shot…", target: self, action: #selector(addShot))
@@ -340,6 +354,10 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         audioLabel.textColor = .secondaryLabelColor
         content.addSubview(audioLabel)
 
+        let previewButton = NSButton(title: "Preview", target: self, action: #selector(previewMovie))
+        previewButton.bezelStyle = .rounded
+        previewButton.frame = NSRect(x: 430, y: 10, width: 105, height: 32)
+        content.addSubview(previewButton)
         let exportButton = NSButton(title: "Export Movie…", target: self, action: #selector(exportMovie))
         exportButton.keyEquivalent = "\r"
         exportButton.bezelStyle = .rounded

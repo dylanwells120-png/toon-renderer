@@ -15,10 +15,14 @@ enum MovieFrameRenderer {
         projectURL: URL,
         timeline: MovieTimeline,
         outputDirectory: URL,
+        maximumDimension: Int? = nil,
         animationEnabled: Bool,
         isCancelled: @Sendable () -> Bool,
         progress: @Sendable (Int, Int, String) -> Void
     ) throws -> MovieRenderedFrames {
+        guard maximumDimension.map({ $0 >= 2 }) ?? true else {
+            throw EpisodeProjectError.invalidProject("movie preview dimension must be at least 2 pixels")
+        }
         guard !timeline.clips.isEmpty else {
             throw EpisodeProjectError.invalidProject("movie timeline contains no clips")
         }
@@ -64,8 +68,27 @@ enum MovieFrameRenderer {
                 stepOffset: document.stepOffset
             )
             let firstEvaluated = document.evaluated(atFrame: sceneTimeline.steppedCurrentFrame)
-            outputWidth = outputWidth ?? (firstEvaluated.width + firstEvaluated.width % 2)
-            outputHeight = outputHeight ?? (firstEvaluated.height + firstEvaluated.height % 2)
+            if outputWidth == nil || outputHeight == nil {
+                let scale: Double
+                if let maximumDimension {
+                    scale = min(
+                        1,
+                        Double(maximumDimension) / Double(max(firstEvaluated.width, firstEvaluated.height))
+                    )
+                } else {
+                    scale = 1
+                }
+                outputWidth = renderDimension(
+                    firstEvaluated.width,
+                    scale: scale,
+                    roundUp: maximumDimension == nil
+                )
+                outputHeight = renderDimension(
+                    firstEvaluated.height,
+                    scale: scale,
+                    roundUp: maximumDimension == nil
+                )
+            }
             let firstScene = firstEvaluated.makeScene(base: baseScene)
             let exporter = try FrameSequenceExporter(
                 scene: firstScene,
@@ -127,6 +150,12 @@ enum MovieFrameRenderer {
             height: outputHeight,
             totalFrames: totalFrames
         )
+    }
+
+    private static func renderDimension(_ value: Int, scale: Double, roundUp: Bool) -> Int {
+        let scaled = max(2, Int((Double(value) * scale).rounded(.down)))
+        let even = roundUp && scaled.isMultiple(of: 2) == false ? scaled + 1 : scaled - scaled % 2
+        return max(2, even)
     }
 }
 
