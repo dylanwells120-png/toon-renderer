@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - App lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        StudioTheme.applyToApp()
         let loadedDocument: SceneDocument
         let loadedBase: Scene
         let loadedURL: URL?
@@ -1210,65 +1211,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - Window
 
     private func makeToolbarRow(_ views: [NSView]) -> NSStackView {
-        let row = NSStackView(views: views)
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 5
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
+        StudioTheme.row(views)
     }
 
     private func makeToolbarSeparator() -> NSView {
-        let line = NSView()
-        line.wantsLayer = true
-        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 1),
-            line.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        return line
+        StudioTheme.toolbarSeparator()
     }
 
     private func labeledControl(_ title: String, _ control: NSView) -> NSStackView {
-        let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        label.textColor = .secondaryLabelColor
-        let row = NSStackView(views: [label, control])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 4
+        let row = StudioTheme.row([StudioTheme.fieldLabel(title), control], spacing: StudioTheme.spacingXS)
         row.setHuggingPriority(.required, for: .horizontal)
         return row
     }
 
     private func styleSmallButton(_ button: NSButton) {
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.style(button, as: .secondary)
     }
 
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
         toolbar.alignment = .leading
-        toolbar.spacing = 6
+        toolbar.spacing = StudioTheme.spacingS
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
         func toolButton(_ title: String, symbol: String, _ action: Selector) -> NSButton {
-            let button = NSButton(title: "", target: self, action: action)
+            let button = ThemedButton(title: "", target: self, action: action)
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
             button.imagePosition = .imageOnly
-            button.bezelStyle = .rounded
-            button.controlSize = .small
             button.toolTip = title
-            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            StudioTheme.style(button, as: .icon)
             return button
         }
 
-        let newProjectButton = NSButton(title: "New Project", target: self, action: #selector(startNewProjectAction))
+        let newProjectButton = ThemedButton(title: "New Project", target: self, action: #selector(startNewProjectAction))
         newProjectButton.image = NSImage(systemSymbolName: "plus.square.on.square", accessibilityDescription: "Start New Project")
         newProjectButton.imagePosition = .imageLeading
-        styleSmallButton(newProjectButton)
+        StudioTheme.style(newProjectButton, as: .primary)
         newProjectButton.toolTip = "Start a new 2D or 3D production"
 
         let openButton = toolButton("Open Scene", symbol: "folder", #selector(openScene))
@@ -1280,7 +1259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.nextShotButton = nextShotButton
         let shotPositionLabel = NSTextField(labelWithString: "Standalone Scene")
         shotPositionLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        shotPositionLabel.textColor = .secondaryLabelColor
+        shotPositionLabel.textColor = StudioTheme.textSecondary
         shotPositionLabel.lineBreakMode = .byTruncatingMiddle
         shotPositionLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 130).isActive = true
         self.shotPositionLabel = shotPositionLabel
@@ -1302,13 +1281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             action: #selector(transformModeChanged(_:))
         )
         modeControl.selectedSegment = 0
-        modeControl.controlSize = .small
-        modeControl.font = NSFont.systemFont(ofSize: 11)
+        modeControl.toolTip = "Transform mode for the selected object"
+        StudioTheme.styleSegmented(modeControl)
         self.modeControl = modeControl
 
         let interpolationPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        interpolationPopup.controlSize = .small
-        interpolationPopup.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.stylePopup(interpolationPopup)
         interpolationPopup.toolTip = "Keyframe interpolation"
         interpolationPopup.addItems(withTitles: KeyInterpolation.allCases.map(\.displayName))
         interpolationPopup.selectItem(at: KeyInterpolation.allCases.firstIndex(of: preferredInterpolation) ?? 0)
@@ -1319,7 +1297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let titleLabel = NSTextField(labelWithString: "")
         titleLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.textColor = StudioTheme.textSecondary
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -1327,7 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let versionLabel = NSTextField(labelWithString: "v\(ToonStudioVersion.version)")
         versionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        versionLabel.textColor = .tertiaryLabelColor
+        versionLabel.textColor = StudioTheme.textTertiary
         versionLabel.toolTip = "\(ToonStudioVersion.name) \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))"
         self.versionLabel = versionLabel
 
@@ -1336,7 +1314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        let helpButton = NSButton(title: "Help", target: self, action: #selector(showHelpGuide))
+        let helpButton = ThemedButton(title: "Help", target: self, action: #selector(showHelpGuide))
         helpButton.image = NSImage(
             systemSymbolName: "questionmark.circle",
             accessibilityDescription: "Open the Toon Studio guide"
@@ -1439,30 +1417,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         // Timeline strip
         let timelineContainer = NSView()
         timelineContainer.translatesAutoresizingMaskIntoConstraints = false
-        timelineContainer.heightAnchor.constraint(equalToConstant: 130).isActive = true
+        timelineContainer.wantsLayer = true
+        timelineContainer.layer?.backgroundColor = StudioTheme.panel.cgColor
+        timelineContainer.layer?.borderColor = StudioTheme.hairline.cgColor
+        timelineContainer.layer?.borderWidth = 1
+        timelineContainer.heightAnchor.constraint(equalToConstant: 138).isActive = true
 
-        let jumpStart = NSButton(title: "⏮", target: self, action: #selector(jumpToStart))
-        styleSmallButton(jumpStart)
+        func transportButton(_ title: String, symbol: String, _ action: Selector) -> ThemedButton {
+            let button = ThemedButton(title: title, target: self, action: action)
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            return button
+        }
+        let jumpStart = transportButton("", symbol: "backward.end.fill", #selector(jumpToStart))
+        StudioTheme.style(jumpStart, as: .icon)
         jumpStart.toolTip = "Jump to start frame"
-        let back = NSButton(title: "◀ Frame", target: self, action: #selector(stepBackward))
+        let back = transportButton("Frame", symbol: "chevron.left", #selector(stepBackward))
         styleSmallButton(back)
-        let play = NSButton(title: "Play", target: self, action: #selector(togglePlayback))
-        styleSmallButton(play)
-        let forward = NSButton(title: "Frame ▶", target: self, action: #selector(stepForward))
+        back.toolTip = "Step one frame back"
+        let play = transportButton("Play", symbol: "play.fill", #selector(togglePlayback))
+        StudioTheme.style(play, as: .primary)
+        play.toolTip = "Play or pause the timeline"
+        play.widthAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
+        let forward = transportButton("Frame", symbol: "chevron.right", #selector(stepForward))
+        forward.imagePosition = .imageTrailing
         styleSmallButton(forward)
-        let jumpEnd = NSButton(title: "⏭", target: self, action: #selector(jumpToEnd))
-        styleSmallButton(jumpEnd)
+        forward.toolTip = "Step one frame forward"
+        let jumpEnd = transportButton("", symbol: "forward.end.fill", #selector(jumpToEnd))
+        StudioTheme.style(jumpEnd, as: .icon)
         jumpEnd.toolTip = "Jump to end frame"
         playButton = play
 
         let frameTitle = NSTextField(labelWithString: "Frame")
-        frameTitle.font = NSFont.systemFont(ofSize: 11)
-        frameTitle.textColor = .secondaryLabelColor
+        frameTitle.font = StudioTheme.smallFont
+        frameTitle.textColor = StudioTheme.textSecondary
         let frameField = NSTextField(string: "0")
         frameField.identifier = NSUserInterfaceItemIdentifier("tl.frame")
-        frameField.controlSize = .small
-        frameField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        frameField.alignment = .right
+        StudioTheme.styleField(frameField)
         frameField.translatesAutoresizingMaskIntoConstraints = false
         frameField.widthAnchor.constraint(equalToConstant: 48).isActive = true
         frameField.target = self
@@ -1471,23 +1462,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let frameCountLabel = NSTextField(labelWithString: "of 24")
         frameCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        frameCountLabel.textColor = .secondaryLabelColor
+        frameCountLabel.textColor = StudioTheme.textSecondary
         self.frameCountLabel = frameCountLabel
 
         let frameInfoLabel = NSTextField(labelWithString: "")
         frameInfoLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        frameInfoLabel.textColor = .secondaryLabelColor
+        frameInfoLabel.textColor = StudioTheme.textTertiary
         frameInfoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         self.frameInfoLabel = frameInfoLabel
 
         let startTitle = NSTextField(labelWithString: "Start")
-        startTitle.font = NSFont.systemFont(ofSize: 11)
-        startTitle.textColor = .secondaryLabelColor
+        startTitle.font = StudioTheme.smallFont
+        startTitle.textColor = StudioTheme.textSecondary
         let startField = NSTextField(string: "0")
         startField.identifier = NSUserInterfaceItemIdentifier("tl.start")
-        startField.controlSize = .small
-        startField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        startField.alignment = .right
+        StudioTheme.styleField(startField)
         startField.translatesAutoresizingMaskIntoConstraints = false
         startField.widthAnchor.constraint(equalToConstant: 44).isActive = true
         startField.target = self
@@ -1495,13 +1484,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.startField = startField
 
         let endTitle = NSTextField(labelWithString: "End")
-        endTitle.font = NSFont.systemFont(ofSize: 11)
-        endTitle.textColor = .secondaryLabelColor
+        endTitle.font = StudioTheme.smallFont
+        endTitle.textColor = StudioTheme.textSecondary
         let endField = NSTextField(string: "23")
         endField.identifier = NSUserInterfaceItemIdentifier("tl.end")
-        endField.controlSize = .small
-        endField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        endField.alignment = .right
+        StudioTheme.styleField(endField)
         endField.translatesAutoresizingMaskIntoConstraints = false
         endField.widthAnchor.constraint(equalToConstant: 44).isActive = true
         endField.target = self
@@ -1509,25 +1496,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.endField = endField
 
         let stepTitle = NSTextField(labelWithString: "Step")
-        stepTitle.font = NSFont.systemFont(ofSize: 11)
-        stepTitle.textColor = .secondaryLabelColor
+        stepTitle.font = StudioTheme.smallFont
+        stepTitle.textColor = StudioTheme.textSecondary
         let stepPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        stepPopup.controlSize = .small
-        stepPopup.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.stylePopup(stepPopup)
+        stepPopup.toolTip = "Hold each pose for 1 or 2 frames"
         stepPopup.addItems(withTitles: ["On 1s", "On 2s"])
         stepPopup.target = self
         stepPopup.action = #selector(stepChanged(_:))
         stepPopup.widthAnchor.constraint(equalToConstant: 84).isActive = true
         self.stepPopup = stepPopup
 
-        let render = NSButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
+        let render = ThemedButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
         styleSmallButton(render)
-        let reset = NSButton(title: "Reset View", target: self, action: #selector(resetView))
+        let reset = ThemedButton(title: "Reset View", target: self, action: #selector(resetView))
         styleSmallButton(reset)
 
         let statusText = NSTextField(labelWithString: "Click a mesh to select. Drag to orbit in Select mode; drag the selection in Move or Rotate mode.")
-        statusText.font = NSFont.systemFont(ofSize: 11)
-        statusText.textColor = .secondaryLabelColor
+        statusText.font = StudioTheme.smallFont
+        statusText.textColor = StudioTheme.textSecondary
         statusText.lineBreakMode = .byTruncatingTail
         statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusText.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -1562,21 +1549,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         ])
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 880))
-        root.addSubview(toolbar)
+        root.wantsLayer = true
+        root.layer?.backgroundColor = StudioTheme.background.cgColor
+        let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
+        root.addSubview(toolbarBar)
         root.addSubview(panel)
         root.addSubview(view)
         root.addSubview(timelineContainer)
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            toolbarBar.topAnchor.constraint(equalTo: root.topAnchor, constant: StudioTheme.spacingM),
+            toolbarBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: StudioTheme.spacingM),
+            toolbarBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -StudioTheme.spacingM),
 
-            panel.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
+            panel.topAnchor.constraint(equalTo: toolbarBar.bottomAnchor, constant: StudioTheme.spacingS),
             panel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             panel.widthAnchor.constraint(equalToConstant: 340),
             panel.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),
 
-            view.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 6),
+            view.topAnchor.constraint(equalTo: toolbarBar.bottomAnchor, constant: StudioTheme.spacingS),
             view.leadingAnchor.constraint(equalTo: panel.trailingAnchor),
             view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             view.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),
@@ -1594,7 +1584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         )
         window.contentView = root
         window.setContentSize(NSSize(width: 1400, height: 880))
-        window.contentMinSize = NSSize(width: 1000, height: 620)
+        StudioTheme.apply(to: window)
+        window.contentMinSize = NSSize(width: 1080, height: 660)
         window.center()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
@@ -1625,7 +1616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func statusMessage(_ text: String, isError: Bool = false) {
         statusLabel?.stringValue = text
-        statusLabel?.textColor = isError ? .systemRed : .secondaryLabelColor
+        statusLabel?.textColor = isError ? .systemRed : StudioTheme.textSecondary
     }
 
     // MARK: - Document and evaluation
@@ -1683,7 +1674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         document = evaluated
         camera = makeOrbitCamera(doc: evaluated, base: base)
         lookThroughCamera = false
-        cameraButton?.state = .off
+        if let cameraButton { StudioTheme.setSelected(false, on: cameraButton) }
         cameraButton?.toolTip = "Look Through Shot Camera"
         cameraViewMenuItem?.state = .off
         undoHistory.clear()
@@ -2549,7 +2540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func toggleCameraView() {
         lookThroughCamera.toggle()
-        cameraButton?.state = lookThroughCamera ? .on : .off
+        if let cameraButton { StudioTheme.setSelected(lookThroughCamera, on: cameraButton) }
         cameraButton?.toolTip = lookThroughCamera ? "Return to Free View" : "Look Through Shot Camera"
         cameraViewMenuItem?.state = lookThroughCamera ? .on : .off
         renderView?.needsDisplay = true
@@ -2632,7 +2623,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             timeline.stepSize,
             timeline.effectiveFPS
         )
-        playButton?.title = timeline.isPlaying ? "Pause" : "Play"
+        if let playButton {
+            StudioTheme.setTitle(timeline.isPlaying ? "Pause" : "Play", on: playButton, color: StudioTheme.onAccent)
+            playButton.image = NSImage(
+                systemSymbolName: timeline.isPlaying ? "pause.fill" : "play.fill",
+                accessibilityDescription: timeline.isPlaying ? "Pause" : "Play")
+        }
     }
 
     @objc private func timelineFieldAction(_ sender: Any?) {
@@ -3469,8 +3465,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         destination.font = NSFont.systemFont(ofSize: 10)
         destination.textColor = .secondaryLabelColor
         destination.lineBreakMode = .byTruncatingMiddle
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelMovieExport))
-        cancel.bezelStyle = .rounded
+        let cancel = ThemedButton(title: "Cancel", target: self, action: #selector(cancelMovieExport))
+        StudioTheme.style(cancel, as: .secondary)
         cancel.frame = NSRect(x: 342, y: 18, width: 78, height: 30)
         content.addSubview(status)
         content.addSubview(progress)
@@ -3794,8 +3790,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         destination.textColor = .secondaryLabelColor
         destination.lineBreakMode = .byTruncatingMiddle
 
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelRenderQueue))
-        cancel.bezelStyle = .rounded
+        let cancel = ThemedButton(title: "Cancel", target: self, action: #selector(cancelRenderQueue))
+        StudioTheme.style(cancel, as: .secondary)
         cancel.frame = NSRect(x: 342, y: 18, width: 78, height: 30)
 
         content.addSubview(status)

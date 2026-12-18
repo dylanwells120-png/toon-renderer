@@ -24,6 +24,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
             defer: false
         )
         window.title = StudioGuide.title
+        StudioTheme.apply(to: window)
         window.minSize = NSSize(width: 480, height: 420)
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -39,7 +40,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = true
-        textView.backgroundColor = .textBackgroundColor
+        textView.backgroundColor = StudioTheme.panel
         textView.textContainerInset = NSSize(width: 28, height: 24)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -78,7 +79,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
             string: StudioGuide.title + "\n",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 24, weight: .bold),
-                .foregroundColor: NSColor.labelColor,
+                .foregroundColor: StudioTheme.textPrimary,
                 .paragraphStyle: titleStyle,
             ]
         ))
@@ -90,7 +91,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
                 string: section.title + "\n",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 16, weight: .semibold),
-                    .foregroundColor: NSColor.labelColor,
+                    .foregroundColor: StudioTheme.accent,
                     .paragraphStyle: headingStyle,
                 ]
             ))
@@ -113,7 +114,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
                     string: text + "\n",
                     attributes: [
                         .font: NSFont.systemFont(ofSize: 13),
-                        .foregroundColor: NSColor.labelColor,
+                        .foregroundColor: StudioTheme.textPrimary,
                         .paragraphStyle: style,
                     ]
                 ))

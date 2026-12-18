@@ -136,6 +136,8 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - UI construction
 
     private func buildUI() {
+        wantsLayer = true
+        layer?.backgroundColor = StudioTheme.panel.cgColor
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
 
@@ -202,8 +204,8 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         let stack = FlippedStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 16, right: 12)
+        stack.spacing = StudioTheme.spacingS
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 20, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         return stack
     }
@@ -227,12 +229,12 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.allowsEmptySelection = true
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.usesAlternatingRowBackgroundColors = false
-        tableView.backgroundColor = .controlBackgroundColor
+        tableView.backgroundColor = StudioTheme.raised
 
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         tableScroll.hasVerticalScroller = true
         tableScroll.autohidesScrollers = true
-        tableScroll.borderType = .bezelBorder
+        tableScroll.borderType = .noBorder
         tableScroll.documentView = tableView
         tableScroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
         stack.addArrangedSubview(tableScroll)
@@ -278,11 +280,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         jointTable.allowsMultipleSelection = false
         jointTable.allowsEmptySelection = true
         jointTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        jointTable.backgroundColor = .controlBackgroundColor
+        jointTable.backgroundColor = StudioTheme.raised
         jointScroll.translatesAutoresizingMaskIntoConstraints = false
         jointScroll.hasVerticalScroller = true
         jointScroll.autohidesScrollers = true
-        jointScroll.borderType = .bezelBorder
+        jointScroll.borderType = .noBorder
         jointScroll.documentView = jointTable
         jointScroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
         stack.addArrangedSubview(jointScroll)
@@ -536,14 +538,14 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         libraryTable.allowsMultipleSelection = false
         libraryTable.allowsEmptySelection = true
         libraryTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        libraryTable.backgroundColor = .controlBackgroundColor
+        libraryTable.backgroundColor = StudioTheme.raised
         libraryTable.target = self
         libraryTable.doubleAction = #selector(addSelectedPropLibraryItem)
 
         libraryScroll.translatesAutoresizingMaskIntoConstraints = false
         libraryScroll.hasVerticalScroller = true
         libraryScroll.autohidesScrollers = true
-        libraryScroll.borderType = .bezelBorder
+        libraryScroll.borderType = .noBorder
         libraryScroll.documentView = libraryTable
         libraryScroll.heightAnchor.constraint(equalToConstant: 260).isActive = true
         stack.addArrangedSubview(libraryScroll)
@@ -594,36 +596,30 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func sectionLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text.uppercased())
-        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        return label
+        StudioTheme.sectionHeader(text)
     }
 
     private func fieldLabel(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        label.textColor = .secondaryLabelColor
+        label.font = StudioTheme.smallFont
+        label.textColor = StudioTheme.textSecondary
         label.alignment = .right
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }
 
     private func styleButton(_ button: NSButton) {
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.style(button, as: .secondary)
     }
 
     private func actionButton(_ title: String, _ action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
+        let button = ThemedButton(title: title, target: self, action: action)
         styleButton(button)
         return button
     }
 
     private func styleCheckbox(_ checkbox: NSButton) {
-        checkbox.controlSize = .small
-        checkbox.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.styleCheckbox(checkbox)
     }
 
     private func styleColorWell(_ well: NSColorWell) {
@@ -634,8 +630,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func makeField(_ key: String, width: CGFloat = 52) -> NSTextField {
         let field = NSTextField(string: "")
         field.identifier = NSUserInterfaceItemIdentifier(key)
-        field.controlSize = .small
-        field.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        StudioTheme.styleField(field)
         field.alignment = .right
         field.translatesAutoresizingMaskIntoConstraints = false
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
@@ -648,7 +643,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func makeVecRow(_ title: String, keyPrefix: String) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 4
+        row.spacing = StudioTheme.spacingXS
         row.alignment = .centerY
         let label = fieldLabel(title)
         label.widthAnchor.constraint(equalToConstant: 78).isActive = true
@@ -664,7 +659,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func makeSingleRow(_ title: String, key: String) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 5
+        row.spacing = StudioTheme.spacingS
         row.alignment = .centerY
         let label = fieldLabel(title)
         label.widthAnchor.constraint(equalToConstant: 116).isActive = true
@@ -676,7 +671,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func makeColorRow(_ title: String, colorWell: NSColorWell) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 5
+        row.spacing = StudioTheme.spacingS
         row.alignment = .centerY
         let label = fieldLabel(title)
         label.widthAnchor.constraint(equalToConstant: 116).isActive = true

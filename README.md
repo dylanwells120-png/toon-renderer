@@ -41,11 +41,12 @@ row and frame to select the layer and jump there. Double-click a held cell to
 add a new cel there, drag a cel bar left or right to change its hold, press
 Delete to remove the cel at the selected frame, and right-click a cell for
 **New Cel**, **Duplicate Exposed Cel**, **Delete Cel** and **Hold +1 / −1**.
-The 2D window keeps the top toolbar to two compact rows: file and layer
-commands with **Import ▾** / **Export ▾** menus, then cel, mirror and look
-commands. Layer transforms sit in the left panel under the layer list,
-playback and timing controls sit above the exposure sheet, and the sheet
-hint shows in that row. Onion skin shows the two previous
+The 2D window keeps the top toolbar to two grouped rows in a panel bar:
+file, layer and **Import ▾** / **Export ▾** commands with **Help** pinned
+right, then cel, hold, mirror-lag and look commands. The left sidebar is a
+scrolling stack of titled cards — Layers, Layer Transform, Drawing Tools,
+Glass Lung Palette. Playback and timing controls sit in a transport bar
+above the exposure sheet, and the sheet hint shows in that row. Onion skin shows the two previous
 drawings in blue and the next drawing in pink. Cmd+Z / Cmd+Shift+Z undo and
 redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
@@ -53,6 +54,19 @@ and pivot if you need them. Save the stage as a `.toon2d` file. A 3D
 production starts a new project with the default scene as Shot 01; save it as
 a `.toonproj` file. Paint fills, camera moves, a film look, and PNG/MP4 rendering for 2D are
 covered by the Glass Lung look pipeline below.
+
+### Interface
+
+Toon Studio uses one dark design system (`Sources/ToonRenderer/StudioTheme.swift`):
+deep charcoal panels, raised surfaces with hairline borders, and a single
+warm-amber accent reserved for primary actions (New Project, Play),
+selection (active drawing tool, Glass Lung Look, camera view), palette
+selection rings, and timeline/exposure-sheet playheads. Toolbars are
+grouped with separators and SF Symbol icons, every control has a tooltip,
+side panels are titled section cards on an 8pt spacing grid, and the
+canvas surround is darker than the panels so artwork pops. Both windows,
+the inspector, movie assembly/preview, and the Help guide share the theme;
+appearance is forced dark so the studio looks the same on every Mac.
 
 ### Drawing tools (2D)
 
@@ -862,6 +876,17 @@ and builds do not verify runtime shader compilation or sustained performance):
     exposure sheet, drag a cel bar to retime, paint on the
     **Paint / fixes** layer, and **Export ▾ → Movie…**. Repeat open/play
     for the Sheet 10/11/12 cel scenes.
+16. Interface redesign (0.7.0): launch — both windows should be dark
+    charcoal with amber accents, grouped icon toolbars in panel bars,
+    and **Help** at the top right. Main window: hover toolbar buttons
+    (they should lighten), toggle the camera-view button (amber when
+    on), Play should be amber and swap to Pause. 2D window: sidebar
+    cards (Layers / Layer Transform / Drawing Tools / Palette) scroll;
+    the active drawing tool is solid amber, palette swatches get an
+    amber ring when picked, sliders have amber tracks, transport Play
+    is amber, exposure-sheet playhead/cel bars are amber. Resize both
+    windows to minimum — nothing should overlap or clip; sidebar
+    scrolls instead of squashing.
 
 ## What was verified, and what was not
 

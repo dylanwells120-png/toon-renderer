@@ -21,6 +21,7 @@ final class MoviePreviewWindow: NSObject, NSWindowDelegate {
         super.init()
 
         window.title = title
+        StudioTheme.apply(to: window)
         window.minSize = NSSize(width: 480, height: 320)
         window.isReleasedWhenClosed = false
         window.delegate = self

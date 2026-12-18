@@ -254,6 +254,9 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.title = "Movie Assembly — \(project.name)"
         panel.isReleasedWhenClosed = false
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 620))
+        content.wantsLayer = true
+        content.layer?.backgroundColor = StudioTheme.background.cgColor
+        StudioTheme.apply(to: panel)
 
         let title = NSTextField(labelWithString: "Arrange and trim shots, then preview or export your movie.")
         title.frame = NSRect(x: 20, y: 583, width: 460, height: 20)
@@ -262,7 +265,9 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         addShotButton.frame = NSRect(x: 490, y: 578, width: 90, height: 30)
         let removeShotButton = NSButton(title: "Remove", target: self, action: #selector(removeSelectedShot))
         removeShotButton.frame = NSRect(x: 585, y: 578, width: 95, height: 30)
+        StudioTheme.paint(addShotButton, as: .secondary)
         content.addSubview(addShotButton)
+        StudioTheme.paint(removeShotButton, as: .secondary)
         content.addSubview(removeShotButton)
 
         let shotColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("shot"))
@@ -300,8 +305,11 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         moveDownButton.target = self
         moveDownButton.action = #selector(moveSelectedDown)
         moveDownButton.frame = NSRect(x: 518, y: 290, width: 92, height: 32)
+        StudioTheme.paint(applyTrimButton, as: .secondary)
         content.addSubview(applyTrimButton)
+        StudioTheme.paint(moveUpButton, as: .secondary)
         content.addSubview(moveUpButton)
+        StudioTheme.paint(moveDownButton, as: .secondary)
         content.addSubview(moveDownButton)
 
         addLabel("Audio tracks:", frame: NSRect(x: 20, y: 270, width: 110, height: 20), to: content)
@@ -335,12 +343,15 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         applyAudioButton.target = self
         applyAudioButton.action = #selector(applyAudioSettings)
         applyAudioButton.frame = NSRect(x: 312, y: 79, width: 100, height: 32)
+        StudioTheme.paint(applyAudioButton, as: .secondary)
         content.addSubview(applyAudioButton)
         let addAudioButton = NSButton(title: "Add Audio…", target: self, action: #selector(addAudio))
         addAudioButton.frame = NSRect(x: 430, y: 79, width: 105, height: 32)
         let removeAudioButton = NSButton(title: "Remove Audio", target: self, action: #selector(clearAudio))
         removeAudioButton.frame = NSRect(x: 540, y: 79, width: 105, height: 32)
+        StudioTheme.paint(addAudioButton, as: .secondary)
         content.addSubview(addAudioButton)
+        StudioTheme.paint(removeAudioButton, as: .secondary)
         content.addSubview(removeAudioButton)
 
         addLabel("Output fps", frame: NSRect(x: 20, y: 48, width: 76, height: 20), to: content)
@@ -351,20 +362,20 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         frameRateField.delegate = self
         content.addSubview(frameRateField)
         durationLabel.frame = NSRect(x: 180, y: 48, width: 300, height: 20)
-        durationLabel.textColor = .secondaryLabelColor
+        durationLabel.textColor = StudioTheme.textSecondary
         content.addSubview(durationLabel)
 
         audioLabel.frame = NSRect(x: 490, y: 48, width: 170, height: 20)
-        audioLabel.textColor = .secondaryLabelColor
+        audioLabel.textColor = StudioTheme.textSecondary
         content.addSubview(audioLabel)
 
         let previewButton = NSButton(title: "Preview", target: self, action: #selector(previewMovie))
-        previewButton.bezelStyle = .rounded
         previewButton.frame = NSRect(x: 430, y: 10, width: 105, height: 32)
+        StudioTheme.paint(previewButton, as: .secondary)
         content.addSubview(previewButton)
         let exportButton = NSButton(title: "Export Movie…", target: self, action: #selector(exportMovie))
         exportButton.keyEquivalent = "\r"
-        exportButton.bezelStyle = .rounded
+        StudioTheme.paint(exportButton, as: .primary)
         exportButton.frame = NSRect(x: 545, y: 10, width: 135, height: 32)
         content.addSubview(exportButton)
         panel.contentView = content

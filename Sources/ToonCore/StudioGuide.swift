@@ -31,7 +31,7 @@ public enum StudioGuide {
 
             The cel images live beside them in samples/glass-lung-cels/<scene>/ — keep them together; scenes reference the images by relative path. The older shape-drawn samples (glass-lung-catwalk.toon2d, Sheets 10-15) are timing/blocking reference only.
 
-            Press Play to watch, use ‹ › to step frame by frame, or type a frame number in the Frame field. Drag on the exposure sheet at the bottom to scrub. The episode library (scene list, statuses, character locks) is samples/glass-lung-ep01-episode.json.
+            Press the amber Play button in the transport bar above the exposure sheet to watch, use the ‹ › buttons beside it to step frame by frame, or type a frame number in the Frame field. Drag on the exposure sheet at the bottom to scrub. The episode library (scene list, statuses, character locks) is samples/glass-lung-ep01-episode.json.
             """
         ),
         Section(
@@ -49,7 +49,7 @@ public enum StudioGuide {
         Section(
             title: "Drawing tools",
             body: """
-            Pick a tool in the DRAWING TOOLS panel (left side of the 2D window) or press its key. Drawing happens on the selected layer's cel at the current frame — in the cel scenes, draw on the "Paint / fixes" layer so the artwork underneath stays clean. Undo is Cmd+Z, redo Cmd+Shift+Z.
+            Pick a tool in the Drawing Tools card (left sidebar of the 2D window; the active tool is highlighted amber) or press its key. Drawing happens on the selected layer's cel at the current frame — in the cel scenes, draw on the "Paint / fixes" layer so the artwork underneath stays clean. Undo is Cmd+Z, redo Cmd+Shift+Z.
 
             - Brush (B) — ink line with pressure taper
             - Grease (G) — textured grease pencil with tooth/grain, like Blender's Grease Pencil
@@ -86,7 +86,7 @@ public enum StudioGuide {
             title: "Camera, parallax, and the Glass Lung look",
             body: """
             - Camera keyframes (center, zoom, rotation, ease/linear/constant) make push-ins and pans; per-layer parallax makes backgrounds drift slower than foregrounds (multiplane). The catwalk and Sheet 11 cel scenes already carry a gentle push-in. Camera moves are set via the MCP tools (studio_2d_set_camera / build-scene camera keys) — drawing with the mouse stays accurate under a moved camera.
-            - Glass Lung Look (top toolbar) toggles the film finish: grain, gate weave, halation glow, vignette, and teal-shadows/amber-highlights grade. The canvas previews grain/weave/vignette/grade; export renders the full halation glow.
+            - Glass Lung Look (second toolbar row, highlighted amber while on) toggles the film finish: grain, gate weave, halation glow, vignette, and teal-shadows/amber-highlights grade. The canvas previews grain/weave/vignette/grade; export renders the full halation glow.
             """
         ),
         Section(

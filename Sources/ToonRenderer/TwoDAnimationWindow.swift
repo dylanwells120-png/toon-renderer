@@ -50,7 +50,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let layerScroll = NSScrollView()
     private let canvasView = TwoDCanvasView()
     private let exposureSheet = TwoDExposureSheetView()
-    private let playButton = NSButton(title: "Play", target: nil, action: nil)
+    private let playButton = ThemedButton(title: "Play", target: nil, action: nil)
+    private var paletteButtons: [NSButton] = []
+    private var lookButton: NSButton?
     private let frameField = NSTextField(string: "0")
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
@@ -595,6 +597,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     @objc private func toggleGlassLungLook() {
         let previous = document
         document.look = document.look == .glassLung ? .none : .glassLung
+        if let lookButton { StudioTheme.setSelected(document.look == .glassLung, on: lookButton) }
         recordUndo(previous)
         markChanged()
     }
@@ -729,7 +732,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             stopPlayback()
         } else {
             isPlaying = true
-            playButton.title = "Pause"
+            StudioTheme.setTitle("Pause", on: playButton, color: StudioTheme.onAccent)
+            playButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "Pause")
             playTimer = Timer.scheduledTimer(withTimeInterval: 1 / document.fps, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
@@ -767,7 +771,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         playTimer?.invalidate()
         playTimer = nil
         isPlaying = false
-        playButton.title = "Play"
+        StudioTheme.setTitle("Play", on: playButton, color: StudioTheme.onAccent)
+        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
     }
 
     private func seek(to frame: Int) {
@@ -856,14 +861,17 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func buildWindow() {
-        window.minSize = NSSize(width: 1020, height: 840)
+        window.minSize = NSSize(width: 1100, height: 860)
+        StudioTheme.apply(to: window)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 850))
+        content.wantsLayer = true
+        content.layer?.backgroundColor = StudioTheme.background.cgColor
         window.contentView = content
 
         let root = NSStackView()
         root.orientation = .vertical
         root.alignment = .leading
-        root.spacing = 8
+        root.spacing = StudioTheme.spacingM
         root.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
         NSLayoutConstraint.activate([
@@ -874,7 +882,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         ])
 
         holdLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        holdLabel.textColor = .secondaryLabelColor
+        holdLabel.textColor = StudioTheme.textSecondary
 
         styleField(lagField)
         lagField.widthAnchor.constraint(equalToConstant: 34).isActive = true
@@ -900,8 +908,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         updateTimingFields()
 
         onionCheckbox.state = .on
-        onionCheckbox.controlSize = .small
-        onionCheckbox.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.styleCheckbox(onionCheckbox)
+        onionCheckbox.toolTip = "Show neighbouring cels ghosted on the canvas"
         onionCheckbox.target = self
         onionCheckbox.action = #selector(onionSkinChanged)
 
@@ -920,24 +928,36 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
         playButton.target = self
         playButton.action = #selector(togglePlayback)
-        playButton.bezelStyle = .rounded
-        playButton.controlSize = .small
-        playButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+        playButton.imagePosition = .imageLeading
+        playButton.toolTip = "Play or pause (exposure sheet timing)"
+        StudioTheme.style(playButton, as: .primary)
+        playButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
 
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
         toolbar.alignment = .leading
-        toolbar.spacing = 6
-        toolbar.addArrangedSubview(makeToolbarRow([
-            makeButton("New Project", #selector(newProjectAction)),
-            makeButton("Open…", #selector(openDocument)),
-            makeButton("Save", #selector(saveDocumentAction)),
+        toolbar.spacing = StudioTheme.spacingS
+        let toolbarSpacer = NSView()
+        toolbarSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        toolbarSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let newProjectButton = makeButton("New Project", symbol: "plus.square.on.square", #selector(newProjectAction))
+        StudioTheme.refresh(newProjectButton, as: .primary, selected: false, hovering: false)
+        if let themed = newProjectButton as? ThemedButton { themed.kind = .primary }
+        let lookButton = makeButton("Glass Lung Look", symbol: "wand.and.stars", #selector(toggleGlassLungLook))
+        lookButton.setButtonType(.toggle)
+        lookButton.toolTip = "Toggle the Glass Lung film look (grain, weave, halation, grade)"
+        self.lookButton = lookButton
+        let fileRow = makeToolbarRow([
+            newProjectButton,
+            makeButton("Open…", symbol: "folder", #selector(openDocument)),
+            makeButton("Save", symbol: "square.and.arrow.down", #selector(saveDocumentAction)),
             makeSeparator(),
-            makeButton("+ Drawing", #selector(addDrawingLayer)),
-            makeButton("+ Cutout", #selector(addCutoutLayer)),
-            makeButton("+ Child", #selector(addChildLayer)),
-            makeButton("Delete Layer", #selector(removeLayer)),
-            makeButton("Show/Hide", #selector(toggleLayerVisibility)),
+            makeButton("+ Drawing", symbol: "square.3.layers.3d", #selector(addDrawingLayer)),
+            makeButton("+ Cutout", symbol: "scissors", #selector(addCutoutLayer)),
+            makeButton("+ Child", symbol: "arrow.turn.down.right", #selector(addChildLayer)),
+            makeButton("Delete Layer", symbol: "trash", #selector(removeLayer)),
+            makeButton("Show/Hide", symbol: "eye", #selector(toggleLayerVisibility)),
             makeSeparator(),
             makeMenuButton(
                 "Import",
@@ -956,96 +976,122 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 ],
                 toolTip: "Export a celpack or movie"
             ),
-            makeSeparator(),
+            toolbarSpacer,
             makeHelpButton(),
-        ]))
+        ])
+        fileRow.distribution = .fill
+        toolbar.addArrangedSubview(fileRow)
         toolbar.addArrangedSubview(makeToolbarRow([
-            makeButton("New Cel", #selector(addCel)),
-            makeButton("Duplicate Cel", #selector(duplicateCel)),
-            makeButton("Delete Cel", #selector(deleteCel)),
-            makeButton("Hold −", #selector(decreaseHold)),
-            makeButton("Hold +", #selector(increaseHold)),
+            makeButton("New Cel", symbol: "plus.rectangle", #selector(addCel)),
+            makeButton("Duplicate Cel", symbol: "doc.on.doc", #selector(duplicateCel)),
+            makeButton("Delete Cel", symbol: "trash", #selector(deleteCel)),
+            makeSeparator(),
+            makeButton("Hold −", symbol: "minus", #selector(decreaseHold)),
+            makeButton("Hold +", symbol: "plus", #selector(increaseHold)),
             holdLabel,
             makeSeparator(),
             labeledControl("Lag", lagField),
-            makeButton("Add Mirror Lag", #selector(addMirrorLag)),
-            makeButton("Glass Lung Look", #selector(toggleGlassLungLook)),
+            makeButton("Add Mirror Lag", symbol: "rectangle.on.rectangle", #selector(addMirrorLag)),
+            makeSeparator(),
+            lookButton,
         ]))
-        root.addArrangedSubview(toolbar)
-        toolbar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
+        let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
+        root.addArrangedSubview(toolbarBar)
+        toolbarBar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
+        fileRow.widthAnchor.constraint(equalTo: toolbar.widthAnchor).isActive = true
 
         let workspace = NSStackView()
         workspace.orientation = .horizontal
         workspace.alignment = .top
-        workspace.spacing = 10
+        workspace.spacing = StudioTheme.spacingM
         workspace.translatesAutoresizingMaskIntoConstraints = false
 
+        // Sidebar: titled section cards in a scroll view, so the panel
+        // stays tidy at any window height.
         let sidebar = NSStackView()
         sidebar.orientation = .vertical
         sidebar.alignment = .leading
-        sidebar.spacing = 8
-        sidebar.setHuggingPriority(.required, for: .vertical)
-        sidebar.setContentCompressionResistancePriority(.required, for: .vertical)
-        sidebar.addArrangedSubview(sectionLabel("LAYERS"))
+        sidebar.spacing = StudioTheme.spacingM
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
 
         layerTable.headerView = nil
-        layerTable.rowHeight = 24
         layerTable.delegate = self
         layerTable.dataSource = self
         let layerColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("layer"))
-        layerColumn.width = 238
+        layerColumn.width = 224
         layerTable.addTableColumn(layerColumn)
-        layerTable.frame = NSRect(x: 0, y: 0, width: 252, height: 190)
+        layerTable.frame = NSRect(x: 0, y: 0, width: 240, height: 168)
         layerScroll.documentView = layerTable
-        layerScroll.hasVerticalScroller = true
-        layerScroll.borderType = .bezelBorder
+        StudioTheme.styleTable(layerTable, in: layerScroll)
         layerScroll.translatesAutoresizingMaskIntoConstraints = false
-        sidebar.addArrangedSubview(layerScroll)
-        layerScroll.widthAnchor.constraint(equalToConstant: 252).isActive = true
-        layerScroll.heightAnchor.constraint(equalToConstant: 190).isActive = true
+        layerScroll.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        layerScroll.heightAnchor.constraint(equalToConstant: 168).isActive = true
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Layers", content: layerScroll))
 
-        sidebar.addArrangedSubview(sectionLabel("LAYER TRANSFORM"))
         let transformGrid = NSGridView(views: [
             [fieldLabel("X"), transformFields["x"]!, fieldLabel("Y"), transformFields["y"]!],
             [fieldLabel("Rot"), transformFields["rotation"]!, fieldLabel("SX"), transformFields["scaleX"]!],
             [fieldLabel("SY"), transformFields["scaleY"]!, fieldLabel("PX"), transformFields["pivotX"]!],
             [fieldLabel("PY"), transformFields["pivotY"]!, NSView(), NSView()],
         ])
-        transformGrid.rowSpacing = 5
-        transformGrid.columnSpacing = 4
+        transformGrid.rowSpacing = StudioTheme.spacingXS
+        transformGrid.columnSpacing = StudioTheme.spacingXS
         transformGrid.translatesAutoresizingMaskIntoConstraints = false
         for column in 0..<transformGrid.numberOfColumns {
             transformGrid.column(at: column).xPlacement = column % 2 == 0 ? .trailing : .fill
         }
-        sidebar.addArrangedSubview(transformGrid)
-        sidebar.addArrangedSubview(makeButton("Set Transform Key", #selector(setTransformKey)))
-        sidebar.addArrangedSubview(sectionLabel("DRAWING TOOLS"))
+        let transformStack = NSStackView(views: [
+            transformGrid,
+            makeButton("Set Transform Key", symbol: "diamond", #selector(setTransformKey)),
+        ])
+        transformStack.orientation = .vertical
+        transformStack.alignment = .leading
+        transformStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Layer Transform", content: transformStack))
+
         let toolGrid = NSGridView(views: [
             [makeToolButton(.ink, "Brush B"), makeToolButton(.greasePencil, "Grease G")],
             [makeToolButton(.paint, "Paint P"), makeToolButton(.airbrush, "Airbrush A")],
             [makeToolButton(.eraser, "Eraser E"), makeToolButton(.fill, "Fill F")],
             [makeToolButton(.eyedropper, "Picker I"), NSView()],
         ])
-        toolGrid.rowSpacing = 4
-        toolGrid.columnSpacing = 4
-        sidebar.addArrangedSubview(toolGrid)
-        sidebar.addArrangedSubview(sliderRow("Size", sizeSlider, sizeValueLabel))
-        sidebar.addArrangedSubview(sliderRow("Density", densitySlider, densityValueLabel))
-        sidebar.addArrangedSubview(sliderRow("Hardness", hardnessSlider, hardnessValueLabel))
-        sidebar.addArrangedSubview(sliderRow("Stabilizer", stabilizerSlider, stabilizerValueLabel))
+        toolGrid.rowSpacing = StudioTheme.spacingXS
+        toolGrid.columnSpacing = StudioTheme.spacingXS
         for slider in [sizeSlider, densitySlider, hardnessSlider, stabilizerSlider] {
             slider.target = self
             slider.action = #selector(brushSlidersChanged)
-            slider.controlSize = .small
+            StudioTheme.styleSlider(slider)
         }
-        sidebar.addArrangedSubview(sectionLabel("GLASS LUNG PALETTE"))
-        sidebar.addArrangedSubview(makePaletteGrid())
-        let toolHint = NSTextField(labelWithString: "[ ] size · ⌥+Eraser deletes strokes")
-        toolHint.font = NSFont.systemFont(ofSize: 10)
-        toolHint.textColor = .tertiaryLabelColor
-        sidebar.addArrangedSubview(toolHint)
-        sidebar.heightAnchor.constraint(equalToConstant: 640).isActive = true
-        workspace.addArrangedSubview(sidebar)
+        let toolHint = StudioTheme.caption("[ ] size · ⌥+Eraser deletes strokes")
+        let toolsStack = NSStackView(views: [
+            toolGrid,
+            sliderRow("Size", sizeSlider, sizeValueLabel),
+            sliderRow("Density", densitySlider, densityValueLabel),
+            sliderRow("Hardness", hardnessSlider, hardnessValueLabel),
+            sliderRow("Stabilizer", stabilizerSlider, stabilizerValueLabel),
+            toolHint,
+        ])
+        toolsStack.orientation = .vertical
+        toolsStack.alignment = .leading
+        toolsStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Drawing Tools", content: toolsStack))
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Glass Lung Palette", content: makePaletteGrid()))
+
+        let sidebarScroll = NSScrollView()
+        sidebarScroll.hasVerticalScroller = true
+        sidebarScroll.autohidesScrollers = true
+        sidebarScroll.drawsBackground = false
+        sidebarScroll.borderType = .noBorder
+        sidebarScroll.translatesAutoresizingMaskIntoConstraints = false
+        sidebarScroll.documentView = sidebar
+        NSLayoutConstraint.activate([
+            sidebar.leadingAnchor.constraint(equalTo: sidebarScroll.contentView.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: sidebarScroll.contentView.topAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 264),
+            sidebarScroll.widthAnchor.constraint(equalToConstant: 264),
+        ])
+        workspace.addArrangedSubview(sidebarScroll)
+        sidebarScroll.heightAnchor.constraint(equalTo: workspace.heightAnchor).isActive = true
 
         canvasView.translatesAutoresizingMaskIntoConstraints = false
         canvasView.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
@@ -1098,20 +1144,20 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         selectTool(.greasePencil)
         workspace.addArrangedSubview(canvasView)
-        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
+        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 480).isActive = true
+        canvasView.heightAnchor.constraint(equalTo: workspace.heightAnchor).isActive = true
         root.addArrangedSubview(workspace)
         workspace.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
-        let sheetHint = NSTextField(labelWithString: "Sheet: double-click = new cel · drag bar = hold · right-click = options")
-        sheetHint.font = NSFont.systemFont(ofSize: 10)
-        sheetHint.textColor = .tertiaryLabelColor
-        sheetHint.lineBreakMode = .byTruncatingTail
-        sheetHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sheetHint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let sheetHint = StudioTheme.caption("Sheet: double-click = new cel · drag bar = hold · right-click = options")
+        let previousButton = makeButton("", symbol: "chevron.left", #selector(previousFrame))
+        previousButton.toolTip = "Previous frame"
+        let nextButton = makeButton("", symbol: "chevron.right", #selector(nextFrame))
+        nextButton.toolTip = "Next frame"
         let transport = makeToolbarRow([
-            makeButton("‹", #selector(previousFrame)),
+            previousButton,
             playButton,
-            makeButton("›", #selector(nextFrame)),
+            nextButton,
             labeledControl("Frame", frameField),
             makeSeparator(),
             onionCheckbox,
@@ -1124,8 +1170,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Apply Timing", #selector(applyTiming)),
             sheetHint,
         ])
-        root.addArrangedSubview(transport)
-        transport.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
+        let transportBar = StudioTheme.card(wrapping: transport, padding: StudioTheme.spacingM)
+        root.addArrangedSubview(transportBar)
+        transportBar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
         exposureSheet.translatesAutoresizingMaskIntoConstraints = false
         exposureSheet.onSelect = { [weak self] frame, layerID in
@@ -1151,9 +1198,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let exposureContainer = NSView()
         exposureContainer.translatesAutoresizingMaskIntoConstraints = false
         exposureContainer.wantsLayer = true
-        exposureContainer.layer?.borderColor = NSColor.separatorColor.cgColor
+        exposureContainer.layer?.backgroundColor = StudioTheme.panel.cgColor
+        exposureContainer.layer?.borderColor = StudioTheme.hairline.cgColor
         exposureContainer.layer?.borderWidth = 1
-        exposureContainer.layer?.cornerRadius = 4
+        exposureContainer.layer?.cornerRadius = StudioTheme.cornerRadius
+        exposureContainer.layer?.masksToBounds = true
         exposureContainer.addSubview(exposureSheet)
         let heightConstraint = exposureSheet.heightAnchor.constraint(equalToConstant: 110)
         exposureHeightConstraint = heightConstraint
@@ -1188,20 +1237,33 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func makeToolButton(_ tool: TwoDDrawingTool, _ title: String) -> NSButton {
-        let button = NSButton(title: title, target: self, action: #selector(toolButtonPressed(_:)))
+        let button = ThemedButton(title: title, target: self, action: #selector(toolButtonPressed(_:)))
         button.setButtonType(.toggle)
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        let symbol: String
+        switch tool {
+        case .ink: symbol = "paintbrush.pointed"
+        case .greasePencil: symbol = "pencil"
+        case .paint: symbol = "paintbrush.fill"
+        case .airbrush: symbol = "wind"
+        case .eraser: symbol = "eraser"
+        case .fill: symbol = "drop.fill"
+        case .eyedropper: symbol = "eyedropper"
+        }
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        button.imagePosition = .imageLeading
         button.tag = tool.rawValue
         button.toolTip = tool.displayName
+        StudioTheme.style(button, as: .tool)
+        button.widthAnchor.constraint(equalToConstant: 118).isActive = true
         toolButtons[tool] = button
         return button
     }
 
     private func sliderRow(_ title: String, _ slider: NSSlider, _ value: NSTextField) -> NSStackView {
-        slider.widthAnchor.constraint(equalToConstant: 128).isActive = true
-        value.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        slider.widthAnchor.constraint(equalToConstant: 104).isActive = true
+        value.font = StudioTheme.monoFont
+        value.textColor = StudioTheme.textPrimary
+        value.alignment = .right
         value.widthAnchor.constraint(equalToConstant: 40).isActive = true
         let label = fieldLabel(title)
         label.widthAnchor.constraint(equalToConstant: 62).isActive = true
@@ -1215,7 +1277,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             for index in chunkStart..<min(chunkStart + 6, GlassLungPalette.colors.count) {
                 let palette = GlassLungPalette.colors[index]
                 let button = NSButton(title: "", target: self, action: #selector(paletteSwatchPressed(_:)))
-                button.bezelStyle = .rounded
+                button.isBordered = false
                 button.tag = index
                 button.toolTip = palette.name
                 button.wantsLayer = true
@@ -1223,22 +1285,30 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 button.layer?.backgroundColor = NSColor(
                     srgbRed: CGFloat(c.x), green: CGFloat(c.y),
                     blue: CGFloat(c.z), alpha: 1).cgColor
-                button.layer?.cornerRadius = 3
-                button.widthAnchor.constraint(equalToConstant: 34).isActive = true
-                button.heightAnchor.constraint(equalToConstant: 20).isActive = true
+                button.layer?.cornerRadius = 6
+                button.layer?.borderColor = StudioTheme.hairline.cgColor
+                button.layer?.borderWidth = 1
+                button.widthAnchor.constraint(equalToConstant: 36).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+                paletteButtons.append(button)
                 row.append(button)
             }
             while row.count < 6 { row.append(NSView()) }
             rows.append(row)
         }
         let grid = NSGridView(views: rows)
-        grid.rowSpacing = 4
-        grid.columnSpacing = 4
+        grid.rowSpacing = StudioTheme.spacingXS
+        grid.columnSpacing = StudioTheme.spacingXS
         return grid
     }
 
     @objc private func paletteSwatchPressed(_ sender: NSButton) {
         guard GlassLungPalette.colors.indices.contains(sender.tag) else { return }
+        for button in paletteButtons {
+            let selected = button === sender
+            button.layer?.borderColor = (selected ? StudioTheme.accent : StudioTheme.hairline).cgColor
+            button.layer?.borderWidth = selected ? 2 : 1
+        }
         let c = GlassLungPalette.colors[sender.tag].vec4
         colorWell.color = NSColor(
             srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
@@ -1254,7 +1324,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         drawingTool = tool
         canvasView.tool = tool
         for (candidate, button) in toolButtons {
-            button.state = candidate == tool ? .on : .off
+            StudioTheme.setSelected(candidate == tool, on: button)
         }
         if let kind = tool.brushKind, let settings = toolSettings[kind] {
             sizeSlider.doubleValue = Double(settings.size)
@@ -1289,16 +1359,20 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func styleField(_ field: NSTextField) {
-        field.controlSize = .small
-        field.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        field.alignment = .center
+        StudioTheme.styleField(field)
     }
 
     private func makeButton(_ title: String, _ action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        makeButton(title, symbol: nil, action)
+    }
+
+    private func makeButton(_ title: String, symbol: String?, _ action: Selector) -> NSButton {
+        let button = ThemedButton(title: title, target: self, action: action)
+        if let symbol {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        }
+        StudioTheme.style(button, as: title.isEmpty ? .icon : .secondary)
         return button
     }
 
@@ -1323,9 +1397,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolTip: String
     ) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        StudioTheme.stylePopup(button)
         let menu = NSMenu(title: title)
         menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
@@ -1341,43 +1413,22 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func makeSeparator() -> NSView {
-        let line = NSView()
-        line.wantsLayer = true
-        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 1),
-            line.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        return line
-    }
-
-    private func sectionLabel(_ title: String) -> NSTextField {
-        let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        return label
+        StudioTheme.toolbarSeparator()
     }
 
     private func fieldLabel(_ title: String) -> NSTextField {
-        let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        label.textColor = .secondaryLabelColor
-        return label
+        StudioTheme.fieldLabel(title)
     }
 
     private func makeToolbarRow(_ views: [NSView]) -> NSStackView {
-        let row = NSStackView(views: views)
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 5
-        return row
+        StudioTheme.row(views)
     }
 
     private func labeledControl(_ title: String, _ control: NSView) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = 4
+        row.spacing = StudioTheme.spacingXS
         row.setHuggingPriority(.required, for: .horizontal)
         row.addArrangedSubview(fieldLabel(title))
         row.addArrangedSubview(control)
@@ -1435,7 +1486,7 @@ private final class TwoDCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(calibratedWhite: 0.13, alpha: 1).setFill()
+        StudioTheme.background.setFill()
         bounds.fill()
         let rect = artboardRect
         let background = document.look.graded(document.backgroundColor)
@@ -1444,7 +1495,7 @@ private final class TwoDCanvasView: NSView {
                 blue: CGFloat(background.z),
                 alpha: 1).setFill()
         rect.fill()
-        NSColor(calibratedWhite: 0.55, alpha: 1).setStroke()
+        StudioTheme.textTertiary.setStroke()
         NSBezierPath(rect: rect).stroke()
 
         guard rect.width > 0, rect.height > 0 else { return }
@@ -1967,7 +2018,7 @@ private final class TwoDExposureSheetView: NSView {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor(calibratedWhite: 0.16, alpha: 1)
+        scrollView.backgroundColor = StudioTheme.panel
         rowsView.document = document
         rowsView.selectedLayerID = selectedLayerID
         rowsView.currentFrame = currentFrame
@@ -2023,18 +2074,18 @@ private final class TwoDExposureSheetView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(calibratedWhite: 0.20, alpha: 1).setFill()
+        StudioTheme.raised.setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight).fill()
-        NSColor(calibratedWhite: 0.38, alpha: 1).setFill()
+        StudioTheme.hairline.setFill()
         NSRect(x: 0, y: headerHeight - 1, width: bounds.width, height: 1).fill()
-        NSColor(calibratedWhite: 0.30, alpha: 1).setFill()
+        StudioTheme.hairline.setFill()
         NSRect(x: labelWidth, y: 0, width: 1, height: bounds.height).fill()
 
         ("Exposure Sheet" as NSString).draw(
             at: NSPoint(x: 8, y: 7),
             withAttributes: [
                 .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: StudioTheme.textSecondary,
             ]
         )
 
@@ -2043,7 +2094,7 @@ private final class TwoDExposureSheetView: NSView {
         var frame = document.startFrame
         while frame <= document.endFrame {
             let x = rowsView.slotMinX(for: frame, in: metricsWidth)
-            NSColor(calibratedWhite: 0.36, alpha: 1).setStroke()
+            StudioTheme.textTertiary.setStroke()
             let tick = NSBezierPath()
             tick.move(to: NSPoint(x: x + 0.5, y: headerHeight - 6))
             tick.line(to: NSPoint(x: x + 0.5, y: headerHeight))
@@ -2052,7 +2103,7 @@ private final class TwoDExposureSheetView: NSView {
                 at: NSPoint(x: x + 2, y: 5),
                 withAttributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: StudioTheme.textSecondary,
                 ]
             )
             if document.endFrame - frame < tickStep { break }
@@ -2060,7 +2111,7 @@ private final class TwoDExposureSheetView: NSView {
         }
         let clampedFrame = min(max(currentFrame, document.startFrame), document.endFrame)
         let playheadX = rowsView.slotCenterX(for: clampedFrame, in: metricsWidth)
-        NSColor.systemYellow.setStroke()
+        StudioTheme.accent.setStroke()
         let playhead = NSBezierPath()
         playhead.move(to: NSPoint(x: playheadX, y: 0))
         playhead.line(to: NSPoint(x: playheadX, y: headerHeight))
@@ -2134,7 +2185,7 @@ private final class TwoDExposureRowsView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(calibratedWhite: 0.16, alpha: 1).setFill()
+        StudioTheme.panel.setFill()
         bounds.fill()
 
         let layers = entries
@@ -2151,10 +2202,10 @@ private final class TwoDExposureRowsView: NSView {
             let entry = layers[row]
             let layer = entry.layer
             if layer.id == selectedLayerID {
-                NSColor(calibratedWhite: 0.24, alpha: 1).setFill()
+                StudioTheme.accentSoft.setFill()
                 NSRect(x: 0, y: y, width: width, height: rowHeight).fill()
             }
-            NSColor(calibratedWhite: 0.25, alpha: 1).setFill()
+            StudioTheme.hairline.setFill()
             NSRect(x: 0, y: y + rowHeight - 1, width: width, height: 1).fill()
 
             let indent = CGFloat(min(entry.depth, 3)) * 6
@@ -2181,9 +2232,9 @@ private final class TwoDExposureRowsView: NSView {
                 let endX = min(slotMinX(for: endFrame, in: width), maxX)
                 let barWidth = max(endX - startX - 2, 2)
                 let alpha: CGFloat = layer.id == selectedLayerID ? 0.85 : 0.4
-                NSColor.systemOrange.withAlphaComponent(alpha).setFill()
+                StudioTheme.accent.withAlphaComponent(alpha).setFill()
                 NSRect(x: startX + 1, y: midY - 2, width: barWidth, height: 4).fill()
-                NSColor.systemOrange.setFill()
+                StudioTheme.accent.setFill()
                 let dotSize = min(6, max(slot * 0.6, 3))
                 NSBezierPath(
                     ovalIn: NSRect(
@@ -2206,7 +2257,7 @@ private final class TwoDExposureRowsView: NSView {
                     baseEndFrame = document.endFrame + drag.delta + 1
                 }
                 let endX = min(slotMinX(for: max(baseEndFrame, cel.frame + 1), in: width), maxX)
-                NSColor.systemYellow.withAlphaComponent(0.75).setFill()
+                StudioTheme.accent.withAlphaComponent(0.75).setFill()
                 NSRect(x: startX + 1, y: midY - 3, width: max(endX - startX - 2, 2), height: 6).fill()
                 NSColor.white.withAlphaComponent(0.9).setFill()
                 NSRect(x: max(endX - 2, startX + 1), y: y + 3, width: 2, height: rowHeight - 6).fill()
@@ -2224,16 +2275,16 @@ private final class TwoDExposureRowsView: NSView {
                 at: NSPoint(x: labelWidth + frameInset, y: 8),
                 withAttributes: [
                     .font: NSFont.systemFont(ofSize: 10, weight: .regular),
-                    .foregroundColor: NSColor.tertiaryLabelColor,
+                    .foregroundColor: StudioTheme.textTertiary,
                 ]
             )
         }
 
         let clampedFrame = min(max(currentFrame, document.startFrame), document.endFrame)
         let playheadX = slotCenterX(for: clampedFrame, in: width)
-        NSColor.systemYellow.withAlphaComponent(0.10).setFill()
+        StudioTheme.accent.withAlphaComponent(0.10).setFill()
         NSRect(x: playheadX - slot / 2, y: 0, width: max(slot, 1), height: bounds.height).fill()
-        NSColor.systemYellow.setStroke()
+        StudioTheme.accent.setStroke()
         let playhead = NSBezierPath()
         playhead.move(to: NSPoint(x: playheadX, y: 0))
         playhead.line(to: NSPoint(x: playheadX, y: bounds.height))

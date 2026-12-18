@@ -221,3 +221,18 @@ Still to do: paint-bucket UI on raster cels (flood fill is core-only),
 2D audio tracks for movie export, reusable rig controls, lip-sync visemes,
 a scene-library panel in the 2D window, and integration with `.toonproj`
 shot and movie assembly workflows.
+
+## Interface redesign (0.7.0, 2026-12-18)
+
+Dylan: buttons messy/primitive, needs to look sellable. Added a design
+system (`StudioTheme.swift`): forced dark appearance, charcoal panels,
+raised surfaces, hairlines, one sodium-amber accent for primary actions
+and selection, 8pt grid, consistent 28/32pt controls, hover + selected
+states (`ThemedButton`). Both windows reorganized: grouped icon toolbars
+in panel bars (Help pinned top-right), 2D sidebar as scrolling titled
+cards (Layers / Transform / Drawing Tools icon grid / palette chips with
+selection ring), amber transport Play, themed inspector/timeline/
+exposure sheet/movie windows/Help guide. No controls or shortcuts
+removed. Version bumped 0.6.0 → 0.7.0 per the every-update rule. Needs
+Mac eyeball (README check 16): layout at min size, hover/selected
+states, sidebar scrolling.

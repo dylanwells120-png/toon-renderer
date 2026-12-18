@@ -49,7 +49,7 @@ final class TimelineView: NSView {
         context.saveGState()
 
         // Background
-        NSColor(calibratedWhite: 0.12, alpha: 1).setFill()
+        StudioTheme.panel.setFill()
         bounds.fill()
 
         // Frame range bar
@@ -59,17 +59,17 @@ final class TimelineView: NSView {
             width: usableWidth,
             height: 8
         )
-        NSColor(calibratedWhite: 0.24, alpha: 1).setFill()
+        StudioTheme.raised.setFill()
         NSBezierPath(roundedRect: barRect, xRadius: 4, yRadius: 4).fill()
 
         // Ruler ticks and labels
         let frameCount = max(endFrame - startFrame, 0)
         let major = majorStep(for: frameCount)
         let minor = max(1, major / 4)
-        let tickColor = NSColor(calibratedWhite: 0.45, alpha: 1)
+        let tickColor = StudioTheme.textTertiary
         let labelAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .foregroundColor: StudioTheme.textSecondary,
         ]
 
         var frame = startFrame
@@ -89,7 +89,7 @@ final class TimelineView: NSView {
                 let textX = min(max(tickX - size.width / 2, 2), bounds.width - size.width - 2)
                 text.draw(at: NSPoint(x: textX, y: 3), withAttributes: labelAttributes)
             } else if isMinor && frameCount <= 2000 {
-                NSColor(calibratedWhite: 0.32, alpha: 1).setStroke()
+                StudioTheme.hairline.setStroke()
                 let tick = NSBezierPath()
                 tick.move(to: NSPoint(x: tickX, y: 21))
                 tick.line(to: NSPoint(x: tickX, y: 26))
@@ -124,7 +124,7 @@ final class TimelineView: NSView {
             diamond.line(to: NSPoint(x: centerX, y: diamondY + diamondHalf))
             diamond.line(to: NSPoint(x: centerX - diamondHalf, y: diamondY))
             diamond.close()
-            NSColor.systemOrange.setFill()
+            StudioTheme.accent.setFill()
             diamond.fill()
             NSColor(calibratedWhite: 0.1, alpha: 0.8).setStroke()
             diamond.lineWidth = 1
@@ -148,7 +148,7 @@ final class TimelineView: NSView {
             let line = NSBezierPath()
             line.move(to: NSPoint(x: playX, y: 16))
             line.line(to: NSPoint(x: playX, y: bounds.height - 4))
-            NSColor.systemYellow.setStroke()
+            StudioTheme.accent.setStroke()
             line.lineWidth = 2
             line.stroke()
 
@@ -157,7 +157,7 @@ final class TimelineView: NSView {
             handle.line(to: NSPoint(x: playX + 5, y: 14))
             handle.line(to: NSPoint(x: playX, y: 22))
             handle.close()
-            NSColor.systemYellow.setFill()
+            StudioTheme.accent.setFill()
             handle.fill()
         }
 
