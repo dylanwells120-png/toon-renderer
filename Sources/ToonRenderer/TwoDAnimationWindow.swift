@@ -53,7 +53,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let layerScroll = NSScrollView()
     private let canvasView = TwoDCanvasView()
     private let exposureSheet = TwoDExposureSheetView()
-    private let playButton = ThemedButton(title: "Play", target: nil, action: nil)
+    private let playButton = ThemedButton(title: "", target: nil, action: nil)
     private var paletteButtons: [NSButton] = []
     private var lookButton: NSButton?
     private let frameField = NSTextField(string: "0")
@@ -763,8 +763,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             stopPlayback()
         } else {
             isPlaying = true
-            StudioTheme.setTitle("Pause", on: playButton, color: StudioTheme.onAccent)
-            playButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "Pause")
+            playButton.image = StudioTheme.symbolImage("pause.fill", accessibilityDescription: "Pause")
+            playButton.toolTip = "Pause"
+            playButton.setAccessibilityLabel("Pause")
             playTimer = Timer.scheduledTimer(withTimeInterval: 1 / document.fps, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
@@ -802,8 +803,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         playTimer?.invalidate()
         playTimer = nil
         isPlaying = false
-        StudioTheme.setTitle("Play", on: playButton, color: StudioTheme.onAccent)
-        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+        playButton.image = StudioTheme.symbolImage("play.fill", accessibilityDescription: "Play")
+        playButton.toolTip = "Play (exposure sheet timing)"
+        playButton.setAccessibilityLabel("Play")
     }
 
     private func seek(to frame: Int) {
@@ -959,11 +961,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
         playButton.target = self
         playButton.action = #selector(togglePlayback)
-        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
-        playButton.imagePosition = .imageLeading
-        playButton.toolTip = "Play or pause (exposure sheet timing)"
-        StudioTheme.style(playButton, as: .primary)
-        playButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
+        StudioTheme.configureIconOnly(
+            playButton, symbol: "play.fill",
+            toolTip: "Play (exposure sheet timing)", as: .primary)
 
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
@@ -977,21 +977,24 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         if let themed = newProjectButton as? ThemedButton { themed.kind = .primary }
         let lookButton = makeButton("Glass Lung Look", symbol: "wand.and.stars", #selector(toggleGlassLungLook))
         lookButton.setButtonType(.toggle)
-        lookButton.toolTip = "Toggle the Glass Lung film look (grain, weave, halation, grade)"
+        if let themed = lookButton as? ThemedButton { themed.kind = .tool }
+        lookButton.toolTip = "Glass Lung Look — toggle the film look (grain, weave, halation, grade)"
+        lookButton.setAccessibilityLabel("Glass Lung Look")
         self.lookButton = lookButton
+        StudioTheme.setSelected(document.look == .glassLung, on: lookButton)
         let fileRow = makeToolbarRow([
             newProjectButton,
             makeButton("Open…", symbol: "folder", #selector(openDocument)),
-            makeButton("Save", symbol: "square.and.arrow.down", #selector(saveDocumentAction)),
+            makeButton("Save (Cmd+S)", symbol: "square.and.arrow.down", #selector(saveDocumentAction)),
             makeSeparator(),
-            makeButton("+ Drawing", symbol: "square.3.layers.3d", #selector(addDrawingLayer)),
-            makeButton("+ Cutout", symbol: "scissors", #selector(addCutoutLayer)),
-            makeButton("+ Child", symbol: "arrow.turn.down.right", #selector(addChildLayer)),
+            makeButton("Add Drawing Layer", symbol: "square.3.layers.3d", #selector(addDrawingLayer)),
+            makeButton("Add Cutout Layer", symbol: "scissors", #selector(addCutoutLayer)),
+            makeButton("Add Child Layer", symbol: "arrow.turn.down.right", #selector(addChildLayer)),
             makeButton("Delete Layer", symbol: "trash", #selector(removeLayer)),
-            makeButton("Show/Hide", symbol: "eye", #selector(toggleLayerVisibility)),
+            makeButton("Show/Hide Layer", symbol: "eye", #selector(toggleLayerVisibility)),
             makeSeparator(),
             makeMenuButton(
-                "Import",
+                "Import", symbol: "tray.and.arrow.down",
                 items: [
                     ("Image…", #selector(importRasterImages)),
                     ("Video…", #selector(importVideo)),
@@ -1000,7 +1003,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 toolTip: "Import an image, video clip, or production sheet as cels"
             ),
             makeMenuButton(
-                "Export",
+                "Export", symbol: "tray.and.arrow.up",
                 items: [
                     ("Celpack…", #selector(exportCelpack)),
                     ("Movie…", #selector(exportMovie)),
@@ -1016,10 +1019,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolbar.addArrangedSubview(makeToolbarRow([
             makeButton("New Cel", symbol: "plus.rectangle", #selector(addCel)),
             makeButton("Duplicate Cel", symbol: "doc.on.doc", #selector(duplicateCel)),
-            makeButton("Delete Cel", symbol: "trash", #selector(deleteCel)),
+            makeButton("Delete Cel", symbol: "minus.rectangle", #selector(deleteCel)),
             makeSeparator(),
-            makeButton("Hold −", symbol: "minus", #selector(decreaseHold)),
-            makeButton("Hold +", symbol: "plus", #selector(increaseHold)),
+            makeButton("Decrease Hold", symbol: "minus", #selector(decreaseHold)),
+            makeButton("Increase Hold", symbol: "plus", #selector(increaseHold)),
             holdLabel,
             makeSeparator(),
             labeledControl("Lag", lagField),
@@ -1074,7 +1077,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         let transformStack = NSStackView(views: [
             transformGrid,
-            makeButton("Set Transform Key", symbol: "diamond", #selector(setTransformKey)),
+            makeButton("Set Transform Key", symbol: "diamond", #selector(setTransformKey), iconOnly: false),
         ])
         transformStack.orientation = .vertical
         transformStack.alignment = .leading
@@ -1182,10 +1185,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         workspace.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
         let sheetHint = StudioTheme.caption("Sheet: double-click = new cel · drag bar = hold · right-click = options")
-        let previousButton = makeButton("", symbol: "chevron.left", #selector(previousFrame))
-        previousButton.toolTip = "Previous frame"
-        let nextButton = makeButton("", symbol: "chevron.right", #selector(nextFrame))
-        nextButton.toolTip = "Next frame"
+        let previousButton = makeButton("Previous Frame", symbol: "chevron.left", #selector(previousFrame))
+        let nextButton = makeButton("Next Frame", symbol: "chevron.right", #selector(nextFrame))
         let transport = makeToolbarRow([
             previousButton,
             playButton,
@@ -1199,7 +1200,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             labeledControl("FPS", fpsField),
             labeledControl("Start", startFrameField),
             labeledControl("End", endFrameField),
-            makeButton("Apply Timing", #selector(applyTiming)),
+            makeButton("Apply Timing", symbol: "checkmark.circle", #selector(applyTiming)),
             sheetHint,
         ])
         let transportBar = StudioTheme.card(wrapping: transport, padding: StudioTheme.spacingM)
@@ -1394,29 +1395,32 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         StudioTheme.styleField(field)
     }
 
-    private func makeButton(_ title: String, _ action: Selector) -> NSButton {
-        makeButton(title, symbol: nil, action)
-    }
-
-    private func makeButton(_ title: String, symbol: String?, _ action: Selector) -> NSButton {
+    /// Toolbar/transport button: icon-only, `title` is the hover tooltip
+    /// and accessibility label. Pass `iconOnly: false` for sidebar buttons
+    /// that keep their text label.
+    private func makeButton(
+        _ title: String, symbol: String?, _ action: Selector, iconOnly: Bool = true
+    ) -> NSButton {
+        if iconOnly, let symbol {
+            let button = ThemedButton(title: "", target: self, action: action)
+            StudioTheme.configureIconOnly(button, symbol: symbol, toolTip: title)
+            return button
+        }
         let button = ThemedButton(title: title, target: self, action: action)
         if let symbol {
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button.image = StudioTheme.symbolImage(symbol, accessibilityDescription: title)
+            button.imagePosition = .imageLeading
         }
-        StudioTheme.style(button, as: title.isEmpty ? .icon : .secondary)
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        StudioTheme.style(button, as: .secondary)
         return button
     }
 
     private func makeHelpButton() -> NSButton {
-        let button = makeButton("Help", #selector(showHelpGuide))
-        button.image = NSImage(
-            systemSymbolName: "questionmark.circle",
-            accessibilityDescription: "Open the Toon Studio guide"
-        )
-        button.imagePosition = .imageLeading
-        button.toolTip = "How to use Toon Studio (guide)"
-        return button
+        makeButton(
+            "Help — how to use Toon Studio (Cmd+Shift+?)",
+            symbol: "questionmark.circle", #selector(showHelpGuide))
     }
 
     @objc private func showHelpGuide() {
@@ -1424,14 +1428,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func makeTemplateButton() -> NSButton {
-        let button = makeButton("Template", #selector(showTemplate))
-        button.image = NSImage(
-            systemSymbolName: "sparkles",
-            accessibilityDescription: "Open the Glass Lung episode template"
-        )
-        button.imagePosition = .imageLeading
-        button.toolTip = "Glass Lung episode template/guide: scene list, workflow, start a new anime scene"
-        return button
+        makeButton(
+            "Glass Lung Template — episode guide, scene list, start a new anime scene",
+            symbol: "sparkles", #selector(showTemplate))
     }
 
     @objc private func showTemplate() {
@@ -1442,15 +1441,24 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    /// Icon-only dropdown: the symbol plus the popup chevron; `title`
+    /// names the menu and the hover tooltip says what it does.
     private func makeMenuButton(
         _ title: String,
+        symbol: String,
         items: [(String, Selector)],
         toolTip: String
     ) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
-        StudioTheme.stylePopup(button)
+        button.controlSize = .regular
+        button.font = StudioTheme.smallFont
+        button.heightAnchor.constraint(equalToConstant: StudioTheme.toolbarHeight).isActive = true
+        button.widthAnchor.constraint(equalToConstant: 48).isActive = true
         let menu = NSMenu(title: title)
-        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        // Pull-down popups display their first item: icon only, no text.
+        let header = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        header.image = StudioTheme.symbolImage(symbol, accessibilityDescription: title)
+        menu.addItem(header)
         menu.addItem(.separator())
         for (itemTitle, action) in items {
             let item = NSMenuItem(title: itemTitle, action: action, keyEquivalent: "")
@@ -1458,8 +1466,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.addItem(item)
         }
         button.menu = menu
-        button.title = title
-        button.toolTip = toolTip
+        button.toolTip = "\(title)… — \(toolTip)"
+        button.setAccessibilityLabel(title)
         return button
     }
 

@@ -43,7 +43,9 @@ Delete to remove the cel at the selected frame, and right-click a cell for
 **New Cel**, **Duplicate Exposed Cel**, **Delete Cel** and **Hold +1 / −1**.
 The 2D window keeps the top toolbar to two grouped rows in a panel bar:
 file, layer and **Import ▾** / **Export ▾** commands with **Help** pinned
-right, then cel, hold, mirror-lag and look commands. The left sidebar is a
+right, then cel, hold, mirror-lag and look commands. Toolbar buttons are
+icon-only — hover any icon and a tooltip names the action (with its
+shortcut where it has one); sidebar cards keep their text labels. The left sidebar is a
 scrolling stack of titled cards — Layers, Layer Transform, Drawing Tools,
 Glass Lung Palette. Playback and timing controls sit in a transport bar
 above the exposure sheet, and the sheet hint shows in that row. Onion skin shows the two previous
@@ -62,7 +64,8 @@ deep charcoal panels, raised surfaces with hairline borders, and a single
 warm-amber accent reserved for primary actions (New Project, Play),
 selection (active drawing tool, Glass Lung Look, camera view), palette
 selection rings, and timeline/exposure-sheet playheads. Toolbars are
-grouped with separators and SF Symbol icons, every control has a tooltip,
+icon-only square buttons grouped with separators; hovering an icon shows
+a tooltip naming the action, and every control has a tooltip,
 side panels are titled section cards on an 8pt spacing grid, and the
 canvas surround is darker than the panels so artwork pops. Both windows,
 the inspector, movie assembly/preview, and the Help guide share the theme;
@@ -319,11 +322,12 @@ swift build -c release
 | Cmd+Option+Shift+R | Render every project shot's PNG range            |
 | View > Reset Free View | Restore the scene's default orbit camera    |
 
-The 3D window uses the same two-row compact toolbar as the 2D window. The
-first row holds **New Project** (2D or 3D production), Open/Save,
-previous/next shot, camera view, framing and transform mode, with the
-project title and version at the right. The second row holds add/remove key,
-**Capture Pose**, **Interp** and the render shortcuts. Buttons, fields, color
+The 3D window uses the same two-row compact, icon-only toolbar as the 2D
+window (hover an icon for its name). The first row holds **New Project**
+(2D or 3D production), Open/Save, previous/next shot, camera view, framing
+and transform mode, with the project title and version at the right. The
+second row holds add/remove key, **Capture Pose**, **Interp** and the
+render shortcuts. Buttons, fields, color
 wells and popups in the Scene, Lighting, Clay Look and Library sidebar tabs
 use small controls with grouped section labels, and the timeline strip uses
 the same small style with separators. Menus provide the same shot navigation
@@ -916,6 +920,13 @@ and builds do not verify runtime shader compilation or sustained performance):
     Template** creates a 1920×1080/24 fps scene with Background / Cels /
     Paint-fixes layers and the Glass Lung Look on (amber toggle).
     Unsaved work prompts before either replaces the open document.
+18. Icon-only toolbars (0.8.2): both windows' toolbars and transport bars
+    show icons only (no text labels); hovering any icon shows a tooltip
+    naming the action. 2D: New Project is the amber square, Import/Export
+    are tray icons with a chevron, Template (sparkles) and Help (?) sit
+    top-right, Glass Lung Look is solid amber while on, Hold readout and
+    Lag field remain. Main window: transform-mode segments are icons with
+    per-segment tooltips. Sidebar cards still show text labels.
 
 ## What was verified, and what was not
 

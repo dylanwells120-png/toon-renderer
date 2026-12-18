@@ -4,7 +4,7 @@ import Foundation
 /// reads these values into the app bundle's `Info.plist`.
 public enum ToonStudioVersion {
     public static let name = "Toon Studio"
-    public static let version = "0.8.1"
-    public static let build = "15"
+    public static let version = "0.8.2"
+    public static let build = "16"
     public static var displayString: String { "\(name) \(version)" }
 }

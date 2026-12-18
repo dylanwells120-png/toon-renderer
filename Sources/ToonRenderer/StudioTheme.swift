@@ -90,12 +90,37 @@ enum StudioTheme {
 
     static func style(_ button: NSButton, as kind: ButtonKind) {
         paint(button, as: kind)
+        // Icon-only buttons (empty title) are always square toolbar buttons,
+        // including amber primaries like New Project and Play.
+        let iconOnly = kind == .icon || button.title.isEmpty
         button.heightAnchor.constraint(
-            equalToConstant: kind == .icon ? toolbarHeight : controlHeight
+            equalToConstant: iconOnly ? toolbarHeight : controlHeight
         ).isActive = true
-        if kind == .icon {
+        if iconOnly {
             button.widthAnchor.constraint(equalToConstant: toolbarHeight).isActive = true
         }
+    }
+
+    /// SF Symbol image at a consistent toolbar size.
+    static func symbolImage(_ name: String, accessibilityDescription: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)
+        return image?.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 15, weight: .medium))
+    }
+
+    /// Make a toolbar button icon-only: no text label, the action is named
+    /// by the hover tooltip (and the accessibility label, for VoiceOver).
+    /// Call once, before the button is laid out; adds the square size.
+    static func configureIconOnly(
+        _ button: NSButton, symbol: String, toolTip: String, as kind: ButtonKind = .icon
+    ) {
+        button.title = ""
+        button.attributedTitle = NSAttributedString(string: "")
+        button.image = symbolImage(symbol, accessibilityDescription: toolTip)
+        button.imagePosition = .imageOnly
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(toolTip)
+        style(button, as: kind)
     }
 
     /// Repaint a button for its kind/state. `ThemedButton` calls this on
@@ -284,7 +309,7 @@ enum StudioTheme {
         control.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         control.segmentStyle = .rounded
         control.selectedSegmentBezelColor = accentSoft
-        control.heightAnchor.constraint(equalToConstant: controlHeight).isActive = true
+        control.heightAnchor.constraint(equalToConstant: toolbarHeight).isActive = true
     }
 
     static func styleSlider(_ slider: NSSlider) {

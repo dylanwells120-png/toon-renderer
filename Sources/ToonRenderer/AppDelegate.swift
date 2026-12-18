@@ -1242,10 +1242,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         return row
     }
 
-    private func styleSmallButton(_ button: NSButton) {
-        StudioTheme.style(button, as: .secondary)
-    }
-
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
@@ -1255,21 +1251,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         func toolButton(_ title: String, symbol: String, _ action: Selector) -> NSButton {
             let button = ThemedButton(title: "", target: self, action: action)
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            button.imagePosition = .imageOnly
-            button.toolTip = title
-            StudioTheme.style(button, as: .icon)
+            StudioTheme.configureIconOnly(button, symbol: symbol, toolTip: title)
             return button
         }
 
-        let newProjectButton = ThemedButton(title: "New Project", target: self, action: #selector(startNewProjectAction))
-        newProjectButton.image = NSImage(systemSymbolName: "plus.square.on.square", accessibilityDescription: "Start New Project")
-        newProjectButton.imagePosition = .imageLeading
-        StudioTheme.style(newProjectButton, as: .primary)
-        newProjectButton.toolTip = "Start a new 2D or 3D production"
+        let newProjectButton = ThemedButton(title: "", target: self, action: #selector(startNewProjectAction))
+        StudioTheme.configureIconOnly(
+            newProjectButton, symbol: "plus.square.on.square",
+            toolTip: "New Project — start a new 2D or 3D production (Cmd+N)", as: .primary)
 
-        let openButton = toolButton("Open Scene", symbol: "folder", #selector(openScene))
-        let saveButton = toolButton("Save", symbol: "square.and.arrow.down", #selector(saveScene))
+        let openButton = toolButton("Open Scene… (Cmd+O)", symbol: "folder", #selector(openScene))
+        let saveButton = toolButton("Save (Cmd+S)", symbol: "square.and.arrow.down", #selector(saveScene))
 
         let previousShotButton = toolButton("Previous Shot", symbol: "chevron.left", #selector(previousShot))
         self.previousShotButton = previousShotButton
@@ -1282,23 +1274,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         shotPositionLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 130).isActive = true
         self.shotPositionLabel = shotPositionLabel
 
-        let addKeyButton = toolButton("Add Key", symbol: "plus", #selector(addKeyframeAction))
-        let removeKeyButton = toolButton("Remove Key", symbol: "minus", #selector(removeKeyframeAction))
-        let capturePoseButton = toolButton("Capture Pose", symbol: "figure.stand", #selector(capturePoseAction))
+        let addKeyButton = toolButton("Add Key (Cmd+K)", symbol: "plus", #selector(addKeyframeAction))
+        let removeKeyButton = toolButton("Remove Key (Cmd+Shift+K)", symbol: "minus", #selector(removeKeyframeAction))
+        let capturePoseButton = toolButton("Capture Pose (Cmd+Shift+P)", symbol: "figure.stand", #selector(capturePoseAction))
         let cameraButton = toolButton("Look Through Shot Camera", symbol: "camera", #selector(toggleCameraView))
         cameraButton.setButtonType(.pushOnPushOff)
         self.cameraButton = cameraButton
         let frameShotButton = toolButton("Frame Shot Camera from View", symbol: "viewfinder", #selector(frameShotAction))
-        let renderFrameButton = toolButton("Render Current Frame", symbol: "photo", #selector(renderCurrentFrame))
-        let renderRangeButton = toolButton("Render Current Shot Range", symbol: "film", #selector(renderCurrentShotSequence))
+        let renderFrameButton = toolButton("Render Current Frame (Cmd+R)", symbol: "photo", #selector(renderCurrentFrame))
+        let renderRangeButton = toolButton("Render Current Shot Range (Cmd+Shift+R)", symbol: "film", #selector(renderCurrentShotSequence))
 
+        // Icon-only transform modes; hover names each segment.
         let modeControl = NSSegmentedControl(
-            labels: ["Select", "Move", "Rotate"],
+            images: [
+                StudioTheme.symbolImage("cursorarrow", accessibilityDescription: "Select") ?? NSImage(),
+                StudioTheme.symbolImage(
+                    "arrow.up.and.down.and.arrow.left.and.right",
+                    accessibilityDescription: "Move") ?? NSImage(),
+                StudioTheme.symbolImage("rotate.right", accessibilityDescription: "Rotate") ?? NSImage(),
+            ],
             trackingMode: .selectOne,
             target: self,
             action: #selector(transformModeChanged(_:))
         )
         modeControl.selectedSegment = 0
+        for (segment, name) in ["Select", "Move", "Rotate"].enumerated() {
+            modeControl.setWidth(36, forSegment: segment)
+            modeControl.setToolTip("\(name) mode", forSegment: segment)
+        }
         modeControl.toolTip = "Transform mode for the selected object"
         StudioTheme.styleSegmented(modeControl)
         self.modeControl = modeControl
@@ -1332,14 +1335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        let helpButton = ThemedButton(title: "Help", target: self, action: #selector(showHelpGuide))
-        helpButton.image = NSImage(
-            systemSymbolName: "questionmark.circle",
-            accessibilityDescription: "Open the Toon Studio guide"
-        )
-        helpButton.imagePosition = .imageLeading
-        styleSmallButton(helpButton)
-        helpButton.toolTip = "How to use Toon Studio (guide)"
+        let helpButton = ThemedButton(title: "", target: self, action: #selector(showHelpGuide))
+        StudioTheme.configureIconOnly(
+            helpButton, symbol: "questionmark.circle",
+            toolTip: "Help — how to use Toon Studio (Cmd+Shift+?)")
 
         let titleRow = makeToolbarRow([
             newProjectButton, openButton, saveButton, makeToolbarSeparator(),
@@ -1441,29 +1440,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         timelineContainer.layer?.borderWidth = 1
         timelineContainer.heightAnchor.constraint(equalToConstant: 138).isActive = true
 
-        func transportButton(_ title: String, symbol: String, _ action: Selector) -> ThemedButton {
-            let button = ThemedButton(title: title, target: self, action: action)
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        func transportButton(
+            _ title: String, symbol: String, _ action: Selector,
+            kind: StudioTheme.ButtonKind = .icon
+        ) -> ThemedButton {
+            let button = ThemedButton(title: "", target: self, action: action)
+            StudioTheme.configureIconOnly(button, symbol: symbol, toolTip: title, as: kind)
             return button
         }
-        let jumpStart = transportButton("", symbol: "backward.end.fill", #selector(jumpToStart))
-        StudioTheme.style(jumpStart, as: .icon)
-        jumpStart.toolTip = "Jump to start frame"
-        let back = transportButton("Frame", symbol: "chevron.left", #selector(stepBackward))
-        styleSmallButton(back)
-        back.toolTip = "Step one frame back"
-        let play = transportButton("Play", symbol: "play.fill", #selector(togglePlayback))
-        StudioTheme.style(play, as: .primary)
-        play.toolTip = "Play or pause the timeline"
-        play.widthAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
-        let forward = transportButton("Frame", symbol: "chevron.right", #selector(stepForward))
-        forward.imagePosition = .imageTrailing
-        styleSmallButton(forward)
-        forward.toolTip = "Step one frame forward"
-        let jumpEnd = transportButton("", symbol: "forward.end.fill", #selector(jumpToEnd))
-        StudioTheme.style(jumpEnd, as: .icon)
-        jumpEnd.toolTip = "Jump to end frame"
+        let jumpStart = transportButton("Jump to Start Frame", symbol: "backward.end.fill", #selector(jumpToStart))
+        let back = transportButton("Step One Frame Back", symbol: "chevron.left", #selector(stepBackward))
+        let play = transportButton(
+            "Play (Space)", symbol: "play.fill", #selector(togglePlayback), kind: .primary)
+        let forward = transportButton("Step One Frame Forward", symbol: "chevron.right", #selector(stepForward))
+        let jumpEnd = transportButton("Jump to End Frame", symbol: "forward.end.fill", #selector(jumpToEnd))
         playButton = play
 
         let frameTitle = NSTextField(labelWithString: "Frame")
@@ -1525,10 +1515,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         stepPopup.widthAnchor.constraint(equalToConstant: 84).isActive = true
         self.stepPopup = stepPopup
 
-        let render = ThemedButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
-        styleSmallButton(render)
-        let reset = ThemedButton(title: "Reset View", target: self, action: #selector(resetView))
-        styleSmallButton(reset)
+        let render = transportButton(
+            "Render Frame (Cmd+R)", symbol: "photo", #selector(renderCurrentFrame))
+        let reset = transportButton(
+            "Reset View", symbol: "arrow.counterclockwise", #selector(resetView))
 
         let statusText = NSTextField(labelWithString: "Click a mesh to select. Drag to orbit in Select mode; drag the selection in Move or Rotate mode.")
         statusText.font = StudioTheme.smallFont
@@ -1694,6 +1684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         lookThroughCamera = false
         if let cameraButton { StudioTheme.setSelected(false, on: cameraButton) }
         cameraButton?.toolTip = "Look Through Shot Camera"
+            cameraButton?.setAccessibilityLabel("Look Through Shot Camera")
         cameraViewMenuItem?.state = .off
         undoHistory.clear()
         isDirty = false
@@ -2565,6 +2556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         lookThroughCamera.toggle()
         if let cameraButton { StudioTheme.setSelected(lookThroughCamera, on: cameraButton) }
         cameraButton?.toolTip = lookThroughCamera ? "Return to Free View" : "Look Through Shot Camera"
+        cameraButton?.setAccessibilityLabel(lookThroughCamera ? "Return to Free View" : "Look Through Shot Camera")
         cameraViewMenuItem?.state = lookThroughCamera ? .on : .off
         renderView?.needsDisplay = true
         statusMessage(lookThroughCamera ? "Looking through the shot camera" : "Free view")
@@ -2647,10 +2639,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             timeline.effectiveFPS
         )
         if let playButton {
-            StudioTheme.setTitle(timeline.isPlaying ? "Pause" : "Play", on: playButton, color: StudioTheme.onAccent)
-            playButton.image = NSImage(
-                systemSymbolName: timeline.isPlaying ? "pause.fill" : "play.fill",
+            playButton.image = StudioTheme.symbolImage(
+                timeline.isPlaying ? "pause.fill" : "play.fill",
                 accessibilityDescription: timeline.isPlaying ? "Pause" : "Play")
+            playButton.toolTip = timeline.isPlaying ? "Pause (Space)" : "Play (Space)"
+            playButton.setAccessibilityLabel(timeline.isPlaying ? "Pause" : "Play")
         }
     }
 

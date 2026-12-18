@@ -22,7 +22,7 @@ public enum StudioGuide {
         Section(
             title: "New 2D Anime Project: the Glass Lung template",
             body: """
-            Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template button at the top of the 2D window, or Help → Glass Lung Template any time.
+            Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template (sparkles) icon at the top of the 2D window, or Help → Glass Lung Template any time.
 
             The template window shows the episode overview, every scene with its status (finished clip, cel artwork complete, key cels with inbetweens pending, timing reference, not started), the character locks, the palette, and the 9-step workflow: storyboard sheet → key cels → inbetweens → import sequence → exposure-sheet timing → paint fixes → camera/parallax → Glass Lung Look → export.
 
@@ -33,7 +33,7 @@ public enum StudioGuide {
         Section(
             title: "Quick start: open a Glass Lung cel scene",
             body: """
-            The real Glass Lung artwork ships as cel scenes in the repo's samples folder. In the 2D window, click Open… and pick one:
+            The real Glass Lung artwork ships as cel scenes in the repo's samples folder. Toolbars are icon-only — hover any icon and a tooltip names it. In the 2D window, click the Open (folder) icon and pick one:
 
             - samples/glass-lung-catwalk-cels.toon2d — Catwalk Discovery, 8 cels (keys + inbetweens), 128 frames
             - samples/glass-lung-sheet10-cels.toon2d — Sheet 10 The Approaching Shadow, 8 cels, 116 frames
@@ -78,7 +78,7 @@ public enum StudioGuide {
         Section(
             title: "Importing artwork",
             body: """
-            Use the Import menu at the top of the 2D window. Imported images become raster cels on the selected layer; keep the image files next to your .toon2d (paths are stored relative when possible).
+            Use the Import (tray with down arrow) dropdown at the top of the 2D window. Imported images become raster cels on the selected layer; keep the image files next to your .toon2d (paths are stored relative when possible).
 
             - Import ▾ Image… — one image fitted to the stage at the current frame; several images become consecutive drawings held on twos.
             - Import ▾ Video… — extracts a clip's frames as PNGs beside the .toon2d and imports them as cels on twos (12 drawings/sec). The fastest way to match the generated Glass Lung clips exactly.
@@ -97,7 +97,7 @@ public enum StudioGuide {
             title: "Camera, parallax, and the Glass Lung look",
             body: """
             - Camera keyframes (center, zoom, rotation, ease/linear/constant) make push-ins and pans; per-layer parallax makes backgrounds drift slower than foregrounds (multiplane). The catwalk and Sheet 11 cel scenes already carry a gentle push-in. Camera moves are set via the MCP tools (studio_2d_set_camera / build-scene camera keys) — drawing with the mouse stays accurate under a moved camera.
-            - Glass Lung Look (second toolbar row, highlighted amber while on) toggles the film finish: grain, gate weave, halation glow, vignette, and teal-shadows/amber-highlights grade. The canvas previews grain/weave/vignette/grade; export renders the full halation glow.
+            - Glass Lung Look (wand icon, second toolbar row, solid amber while on) toggles the film finish: grain, gate weave, halation glow, vignette, and teal-shadows/amber-highlights grade. The canvas previews grain/weave/vignette/grade; export renders the full halation glow.
             """
         ),
         Section(
