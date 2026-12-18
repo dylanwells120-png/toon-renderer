@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         case rotateJoint(UUID, Int)
     }
 
+    private static let default3DModelPath = "samples/toon_sample.glb"
     private let options: CLIOptions
     private let animator: StopMotionAnimator
 
@@ -166,6 +167,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         StudioTheme.applyToApp()
         StudioWorkspace.ensureFolders()
+        // Opening a scene file or passing --glb goes straight to the 3D
+        // window. A normal launch opens the 2D studio; the hidden 3D window
+        // keeps its prepared renderer for later 3D projects and scene opens.
+        let explicit3DLaunch = options.scenePath != nil
+            || CommandLine.arguments.contains("--glb")
+        let launchInto2D = !explicit3DLaunch
         let loadedDocument: SceneDocument
         let loadedBase: Scene
         let loadedURL: URL?
@@ -177,10 +184,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 loadedDocument = doc
                 loadedBase = base
                 loadedURL = url
-            } else {
+            } else if explicit3DLaunch {
                 let url = resolveInitialGLBURL(options.glbPath)
                 let base = try GLBLoader.load(contentsOf: url)
                 loadedDocument = makeDefaultSceneDocument(from: base)
+                loadedBase = base
+                loadedURL = nil
+            } else {
+                let url = resolveInitialGLBURL(Self.default3DModelPath)
+                let base = try GLBLoader.load(contentsOf: url)
+                loadedDocument = makeDefaultSceneDocument(
+                    from: base, glbPath: Self.default3DModelPath, style: .toon)
                 loadedBase = base
                 loadedURL = nil
             }
@@ -237,6 +251,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         NSApp.activate(ignoringOtherApps: true)
         checkForUpdatesAutomatically()
         startMCPBridge()
+        if launchInto2D {
+            new2DAnimationAction()
+        }
     }
 
     /// Finds a model relative to the launch folder or inside the app bundle
@@ -1930,12 +1947,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func startNew3DProject() {
         guard confirmDiscardIfNeeded() else { return }
-        let url = resolveInitialGLBURL(options.glbPath)
+        let url = resolveInitialGLBURL(Self.default3DModelPath)
         let base: Scene
         let doc: SceneDocument
         do {
             base = try GLBLoader.load(contentsOf: url)
-            doc = makeDefaultSceneDocument(from: base)
+            doc = makeDefaultSceneDocument(
+                from: base, glbPath: Self.default3DModelPath, style: .toon)
         } catch {
             presentError("Could not start 3D production", error.localizedDescription)
             return
@@ -1962,12 +1980,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func makeDefaultSceneDocument(from base: Scene) -> SceneDocument {
-        let settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
+    private func makeDefaultSceneDocument(
+        from base: Scene, glbPath: String? = nil, style: RenderStyle? = nil
+    ) -> SceneDocument {
+        let settings = RenderSettings(
+            mode: style ?? options.style, clay: ClayStyle(), toon: ToonStyle())
         var doc = SceneDocument(
             importing: base,
             name: base.name,
-            glbPath: options.glbPath,
+            glbPath: glbPath ?? options.glbPath,
             settings: settings
         )
         doc.fps = options.fps

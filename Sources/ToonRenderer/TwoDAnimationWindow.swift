@@ -2942,7 +2942,7 @@ private final class TwoDCanvasView: NSView {
         guard let cg = imageCache.warpedImage(
             raster, documentDirectory: base) else { return }
         let image = NSImage(cgImage: cg, size: NSSize(
-            width: raster.size.x, height: raster.size.y))
+            width: CGFloat(raster.size.x), height: CGFloat(raster.size.y)))
         guard let origin = document.worldPoint(raster.position, onLayer: layer.id, atFrame: frame),
               let corner = document.worldPoint(
                 TwoDPoint(raster.position.x + raster.size.x, raster.position.y + raster.size.y),

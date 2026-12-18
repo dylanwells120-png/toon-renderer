@@ -335,7 +335,7 @@ Build a drag-to-install disk image with one command:
 
 ```sh
 scripts/build_dmg.sh
-open dist/"Toon Studio-0.13.0.dmg"
+open dist/"Toon Studio-0.15.0.dmg"
 ```
 
 The DMG holds one **Toon Studio** folder with `Toon Studio.app` and ready
@@ -350,9 +350,11 @@ All saved work stays in that folder:
 - `Assets/` — imported images, clips, audio and `.glb` models
 - `Renders/` — rendered PNG frames, movies and exports
 
-Save, Open, Import and Export dialogs start in these folders. Imported
-images, clips, audio and models are copied into `Assets/`. **File > Reveal
-Studio Folder** opens the folder in Finder. The prop library also scans
+A normal launch opens the 2D studio directly. The Sakerton clay sample scene
+is not bundled in the app; pass `--glb <path>` to the command-line binary to
+open a 3D scene. Save, Open, Import and Export dialogs start in these folders.
+Imported images, clips, audio and models are copied into `Assets/`. **File >
+Reveal Studio Folder** opens the folder in Finder. The prop library also scans
 `Assets/`. If the app runs from somewhere else (for example `swift run` or
 `~/Applications/Toon Studio.app`), it uses `~/Toon Studio` with the same
 subfolders and creates them on first launch. Set `TOON_STUDIO_FOLDER` to use
@@ -421,7 +423,8 @@ git clone https://github.com/dylanwells120-png/toon-renderer.git
 cd toon-renderer
 
 swift test                 # logic tests: math, .glb loading, timeline, styles, CLI
-swift run ToonRenderer     # opens the window with samples/sakerton_state_a_set01.glb
+swift run ToonRenderer     # opens the 2D studio window
+swift run ToonRenderer --glb samples/sakerton_state_a_set01.glb  # opens the 3D clay sample
 ```
 
 If `swift` is not found, install the tools once, then open a new Terminal:
@@ -676,8 +679,10 @@ so Swift does not read them.
 
 ## SAKERTON sample: State A on Set 01
 
-`samples/sakerton_state_a_set01.glb` is the default scene. It follows the
-film's preproduction notes:
+`samples/sakerton_state_a_set01.glb` is the 3D clay sample for tests and
+command-line rendering (`--glb ...`). It is not bundled in the DMG app, and a
+normal app launch opens the 2D studio instead. It follows the film's
+preproduction notes:
 
 - **Sakerton State A:** husky–German Shepherd clay dog, metric scale
   (shoulder height about 0.56 m, nose-to-rump about 0.78 m), charcoal saddle
@@ -866,7 +871,7 @@ blender/make_sakerton_sample_scene.py  builds the Sakerton sample in Blender and
 blender/make_sample_scene.py           builds the toon sample in Blender and exports .glb
 tools/generate_sakerton_sample_glb.py  writes samples/sakerton_state_a_set01.glb without Blender
 tools/generate_sample_glb.py           writes samples/toon_sample.glb without Blender
-samples/sakerton_state_a_set01.glb     default scene: Sakerton State A on Set 01
+samples/sakerton_state_a_set01.glb     3D clay sample for tests/CLI (not bundled in the DMG app)
 samples/toon_sample.glb                original toon sample scene
 dist/                                  DMG output from scripts/build_dmg.sh (ignored by git)
 out/                                   CLI --out default frames (created on demand, ignored by git)
@@ -983,9 +988,11 @@ On the target MacBook Air M2, run these manual smoke checks (automated tests
 and builds do not verify runtime shader compilation or sustained performance):
 
 1. `swift test` passes.
-2. `swift run ToonRenderer` opens a window showing Sakerton (charcoal clay
-   dog with mustard scarf) in the attic workshop, with warm light, soft
-   shadows, matte clay surfaces and a blurred background.
+2. `swift run ToonRenderer` opens the 2D studio window (Untitled 2D
+   Animation). `swift run ToonRenderer --glb samples/sakerton_state_a_set01.glb`
+   opens the 3D clay sample showing Sakerton (charcoal clay dog with mustard
+   scarf) in the attic workshop, with warm light, soft shadows, matte clay
+   surfaces and a blurred background.
 3. Drag and scroll: the view orbits and zooms smoothly. "Reset View" returns
    to the hero camera.
 4. Space plays/pauses; the frame counter advances and loops 1..24 at 24 fps,

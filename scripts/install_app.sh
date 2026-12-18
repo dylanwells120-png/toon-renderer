@@ -33,6 +33,10 @@ chmod +x "$STAGE/Contents/MacOS/ToonRenderer"
 # when opened from Finder.
 /usr/bin/ditto "$REPO/samples" "$STAGE/Contents/Resources/samples"
 /usr/bin/ditto "$REPO/library" "$STAGE/Contents/Resources/library"
+# Keep the Sakerton clay sample and rig out of the installed app; the repo
+# keeps them for tests and command-line 3D rendering.
+rm -f "$STAGE/Contents/Resources/samples/sakerton_state_a_set01.glb"
+rm -f "$STAGE/Contents/Resources/library/sakerton_rigged.glb"
 cp "$REPO/scripts/app_update.sh" "$STAGE/Contents/Resources/update.sh"
 chmod +x "$STAGE/Contents/Resources/update.sh"
 cp "$BUILD_DIR/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"

@@ -399,3 +399,15 @@ renders 1280x720 previews; nested parallelism (frames x halation)
 relies on GCD balancing. README manual check 22. Version
 0.13.0 -> 0.14.0 build 22 (Freebuff shipped DMG/workspace as 0.13.0
 build 21 while this was in flight; rebased onto it).
+
+## Remove Sakerton clay scene from app startup and DMG (0.15.0, 2026-12-18)
+
+Dylan: the SakertonSet01 (clay) scene should not be on the app; remove it.
+A normal app launch now opens the 2D studio window (Untitled 2D Animation)
+instead of loading the 3D clay scene. `--scene` and `--glb` still open a 3D
+scene directly for command-line and development use, and 3D Production uses
+the non-clay toon sample. `install_app.sh` leaves
+`samples/sakerton_state_a_set01.glb` and `library/sakerton_rigged.glb` out
+of the app bundle, so the DMG no longer contains the Sakerton clay scene or
+rig; the repo keeps them for tests and CLI rendering. README updated.
+Version 0.14.0 -> 0.15.0 build 23.
