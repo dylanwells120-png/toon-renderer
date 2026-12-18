@@ -10,19 +10,54 @@ var products: [Product] = [
     .library(name: "ToonCore", targets: ["ToonCore"]),
 ]
 
+var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
     .target(name: "ToonCore", path: "Sources/ToonCore"),
     .testTarget(name: "ToonCoreTests", dependencies: ["ToonCore"], path: "Tests/ToonCoreTests"),
 ]
 
 #if os(macOS)
+dependencies.append(
+    .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1")
+)
 products += [
     .library(name: "ToonMetal", targets: ["ToonMetal"]),
     .executable(name: "ToonRenderer", targets: ["ToonRenderer"]),
+    .executable(name: "ToonStudioMCP", targets: ["ToonStudioMCP"]),
 ]
 targets += [
     .target(name: "ToonMetal", dependencies: ["ToonCore"], path: "Sources/ToonMetal"),
-    .executableTarget(name: "ToonRenderer", dependencies: ["ToonCore", "ToonMetal"], path: "Sources/ToonRenderer"),
+    .target(name: "StudioMCPBridge", path: "Sources/StudioMCPBridge"),
+    .executableTarget(
+        name: "ToonRenderer",
+        dependencies: ["ToonCore", "ToonMetal", "StudioMCPBridge"],
+        path: "Sources/ToonRenderer"
+    ),
+    .executableTarget(
+        name: "ToonStudioMCP",
+        dependencies: [
+            "ToonCore",
+            "ToonMetal",
+            "StudioMCPBridge",
+            .product(name: "MCP", package: "swift-sdk"),
+        ],
+        path: "Sources/ToonStudioMCP"
+    ),
+    .testTarget(
+        name: "StudioMCPBridgeTests",
+        dependencies: ["StudioMCPBridge"],
+        path: "Tests/StudioMCPBridgeTests"
+    ),
+    .testTarget(
+        name: "ToonStudioMCPTests",
+        dependencies: ["ToonStudioMCP", "ToonCore"],
+        path: "Tests/ToonStudioMCPTests"
+    ),
+    .testTarget(
+        name: "ToonMetalTests",
+        dependencies: ["ToonMetal"],
+        path: "Tests/ToonMetalTests"
+    ),
 ]
 #endif
 
@@ -32,5 +67,6 @@ let package = Package(
         .macOS(.v14),
     ],
     products: products,
+    dependencies: dependencies,
     targets: targets
 )

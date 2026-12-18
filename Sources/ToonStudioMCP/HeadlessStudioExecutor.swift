@@ -1,0 +1,635 @@
+import Foundation
+import MCP
+import ToonCore
+import ToonMetal
+
+private struct HeadlessRenderShot: Sendable {
+    var name: String
+    var document: SceneDocument
+    var sourceURL: URL?
+}
+
+private struct HeadlessRenderProgress: Codable, Sendable {
+    var jobID: UUID
+    var state: String
+    var completedFrames: Int
+    var totalFrames: Int
+    var outputPath: String
+    var error: String?
+}
+
+private final class RenderCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+    }
+}
+
+actor HeadlessStudioExecutor: StudioMCPToolExecutor {
+    private var document: SceneDocument?
+    private var baseScene: Scene?
+    private var documentURL: URL?
+    private var project: EpisodeProject?
+    private var activeShotID: UUID?
+    private var currentFrame = 0
+    private var renderProgress: HeadlessRenderProgress?
+    private var renderCancellation: RenderCancellation?
+    private var renderTask: Task<Void, Never>?
+
+    func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
+        do {
+            switch tool {
+            case "studio_get_state":
+                return try success(state())
+            case "studio_get_scene_document":
+                return textSuccess(try encode(documentRequired()))
+            case "studio_replace_scene_document":
+                try replaceSceneDocument(requiredString("document_json", arguments))
+                return try success(state())
+            case "studio_open_scene":
+                try requireDiscardConfirmation(arguments)
+                try openScene(at: requiredURL("path", arguments))
+                return try success(state())
+            case "studio_open_project":
+                try requireDiscardConfirmation(arguments)
+                try openProject(at: requiredURL("path", arguments))
+                return try success(state())
+            case "studio_create_project":
+                try createProject(
+                    at: requiredURL("path", arguments),
+                    name: arguments["name"]?.stringValue,
+                    confirmDiscard: arguments["confirm_discard"]?.boolValue == true,
+                    overwrite: arguments["overwrite"]?.boolValue == true
+                )
+                return try success(state())
+            case "studio_save":
+                try save()
+                return try success(["saved": true, "path": documentURL?.path ?? ""])
+            case "studio_list_shots":
+                return try success(shotList())
+            case "studio_select_shot":
+                try selectShot(requiredUUID("shot_id", arguments))
+                return try success(state())
+            case "studio_manage_shot":
+                try manageShot(arguments)
+                return try success(state())
+            case "studio_set_timeline":
+                try setTimeline(arguments)
+                return try success(state())
+            case "studio_import_asset":
+                try importAsset(at: requiredURL("path", arguments))
+                return try success(state())
+            case "studio_render_frame":
+                return try success(try renderFrame(arguments))
+            case "studio_start_render":
+                return try success(try startRender(scope: requiredString("scope", arguments)))
+            case "studio_render_status":
+                return try success(renderProgress.map(renderDictionary) ?? ["state": "idle"])
+            case "studio_cancel_render":
+                guard let renderCancellation else {
+                    throw StudioMCPError("There is no active render to cancel.")
+                }
+                renderCancellation.cancel()
+                return try success(["cancelled": true, "job_id": renderProgress?.jobID.uuidString ?? ""])
+            case "studio_set_view":
+                throw StudioMCPError("Preview view controls are available only when Toon Studio is running.")
+            default:
+                throw StudioMCPError("Unknown studio tool: \(tool)")
+            }
+        } catch {
+            return failure(error.localizedDescription)
+        }
+    }
+
+    private func state() throws -> [String: Any] {
+        guard let document else {
+            return [
+                "mode": "headless",
+                "document_open": false,
+                "project_open": false,
+                "render": renderProgress.map(renderDictionary) ?? ["state": "idle"],
+            ]
+        }
+        let shotIndex = project?.shots.firstIndex(where: { $0.id == activeShotID }) ?? -1
+        return [
+            "mode": "headless",
+            "document_open": true,
+            "scene_name": document.name,
+            "scene_path": documentURL?.path as Any? ?? NSNull(),
+            "project_name": project?.name as Any? ?? NSNull(),
+            "active_shot_id": activeShotID?.uuidString as Any? ?? NSNull(),
+            "shot_index": shotIndex >= 0 ? shotIndex + 1 : 0,
+            "shot_count": project?.shots.count ?? 0,
+            "style": document.style.rawValue,
+            "frame": currentFrame,
+            "pose_frame": Timeline(
+                fps: document.fps,
+                startFrame: document.startFrame,
+                endFrame: document.endFrame,
+                currentFrame: currentFrame,
+                stepSize: document.stepSize,
+                stepOffset: document.stepOffset
+            ).steppedCurrentFrame,
+            "fps": document.fps,
+            "start_frame": document.startFrame,
+            "end_frame": document.endFrame,
+            "step_size": document.stepSize,
+            "object_count": document.objects.count,
+            "character_count": document.sceneCharacters.count,
+            "light_count": document.lights.count,
+            "camera_count": document.cameras.count,
+            "render": renderProgress.map(renderDictionary) ?? ["state": "idle"],
+        ]
+    }
+
+    private func shotList() throws -> [[String: Any]] {
+        guard let project else { throw StudioMCPError("Open an episode project first.") }
+        return project.shots.enumerated().map { index, shot in
+            [
+                "id": shot.id.uuidString,
+                "name": shot.name,
+                "index": index + 1,
+                "active": shot.id == activeShotID,
+                "start_frame": shot.sceneDocument.startFrame,
+                "end_frame": shot.sceneDocument.endFrame,
+            ]
+        }
+    }
+
+    private func openScene(at url: URL) throws {
+        if url.pathExtension.lowercased() == "glb" {
+            let base = try GLBLoader.load(contentsOf: url)
+            let sceneDocument = SceneDocument(
+                importing: base,
+                name: base.name,
+                glbPath: url.standardizedFileURL.path
+            )
+            document = sceneDocument
+            baseScene = base
+        } else {
+            let sceneDocument = try SceneDocument.load(from: url)
+            let base = try sceneDocument.loadBaseScene(relativeTo: url)
+            document = sceneDocument
+            baseScene = base
+        }
+        documentURL = url.standardizedFileURL
+        project = nil
+        activeShotID = nil
+        currentFrame = document?.startFrame ?? 0
+    }
+
+    private func openProject(at url: URL) throws {
+        let loadedProject = try EpisodeProject.load(from: url)
+        guard let firstShot = loadedProject.shots.first else {
+            throw StudioMCPError("The episode project does not contain any shots.")
+        }
+        let base = try loadedProject.loadBaseScene(forShot: firstShot.id, relativeTo: url)
+        project = loadedProject
+        activeShotID = firstShot.id
+        document = firstShot.sceneDocument
+        baseScene = base
+        documentURL = url.standardizedFileURL
+        currentFrame = firstShot.sceneDocument.startFrame
+    }
+
+    private func createProject(at url: URL, name: String?, confirmDiscard: Bool, overwrite: Bool) throws {
+        let sceneDocument = try documentRequired()
+        if project != nil, !confirmDiscard {
+            throw StudioMCPError("Creating a project from this shot will replace the active project session. Set confirm_discard=true to continue.")
+        }
+        guard overwrite || !FileManager.default.fileExists(atPath: url.path) else {
+            throw StudioMCPError("The destination already exists. Choose another path.")
+        }
+        let projectName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var newProject = EpisodeProject(
+            name: projectName.flatMap { $0.isEmpty ? nil : $0 } ?? sceneDocument.name,
+            shots: [EpisodeShot(name: "Shot 01", sceneDocument: sceneDocument)]
+        )
+        newProject = try newProject.savePackaged(to: url, resolvingAssetsRelativeTo: documentURL)
+        project = newProject
+        activeShotID = newProject.shots.first?.id
+        document = newProject.shots.first?.sceneDocument
+        documentURL = url.standardizedFileURL
+    }
+
+    private func save() throws {
+        guard let documentURL else {
+            throw StudioMCPError("No current file path. Open a file or create a project first.")
+        }
+        if var project {
+            guard let activeShotID,
+                  let index = project.shots.firstIndex(where: { $0.id == activeShotID }),
+                  let document else {
+                throw StudioMCPError("The active project shot is unavailable.")
+            }
+            project.shots[index].sceneDocument = document
+            self.project = try project.savePackaged(
+                to: documentURL,
+                resolvingAssetsRelativeTo: documentURL
+            )
+            self.document = self.project?.shots[index].sceneDocument
+        } else {
+            try documentRequired().save(to: documentURL)
+        }
+    }
+
+    private func replaceSceneDocument(_ json: String) throws {
+        let data = Data(json.utf8)
+        let replacement = try SceneDocument.decode(data)
+        let base = try replacement.loadBaseScene(relativeTo: documentURL)
+        document = replacement
+        baseScene = base
+        currentFrame = min(max(currentFrame, replacement.startFrame), replacement.endFrame)
+        storeActiveDocumentInProject()
+    }
+
+    private func selectShot(_ id: UUID) throws {
+        guard let project,
+              let shot = project.shots.first(where: { $0.id == id }),
+              let projectURL = documentURL else {
+            throw StudioMCPError("The requested shot does not exist in the active project.")
+        }
+        storeActiveDocumentInProject()
+        guard let updatedProject = self.project else {
+            throw StudioMCPError("The active project is unavailable.")
+        }
+        let base = try updatedProject.loadBaseScene(forShot: id, relativeTo: projectURL)
+        document = shot.sceneDocument
+        baseScene = base
+        activeShotID = id
+        currentFrame = shot.sceneDocument.startFrame
+    }
+
+    private func manageShot(_ arguments: [String: Value]) throws {
+        guard var project, var document else {
+            throw StudioMCPError("Open or create an episode project first.")
+        }
+        let action = try requiredString("action", arguments)
+        switch action {
+        case "add":
+            let name = arguments["name"]?.stringValue ?? "Shot \(String(format: "%02d", project.shots.count + 1))"
+            let shot = project.addShot(name: name, sceneDocument: document)
+            activeShotID = shot.id
+        case "rename":
+            let id = try requiredUUID("shot_id", arguments)
+            guard project.renameShot(id, to: try requiredString("name", arguments)) else {
+                throw StudioMCPError("The shot could not be renamed; check its ID and non-empty name.")
+            }
+        case "duplicate":
+            let id = arguments["shot_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? activeShotID
+            guard let id, let copy = project.duplicateShot(id) else {
+                throw StudioMCPError("The shot could not be duplicated.")
+            }
+            activeShotID = copy.id
+        case "delete":
+            guard arguments["confirm"]?.boolValue == true else {
+                throw StudioMCPError("Deleting a shot requires confirm=true.")
+            }
+            guard let projectURL = documentURL else {
+                throw StudioMCPError("The project must be saved before deleting a shot.")
+            }
+            let id = try requiredUUID("shot_id", arguments)
+            guard project.shots.count > 1,
+                  let index = project.shots.firstIndex(where: { $0.id == id }) else {
+                throw StudioMCPError("The shot does not exist, or it is the project's last shot.")
+            }
+            let replacement = project.shots[index == 0 ? 1 : index - 1]
+            project.removeShot(id)
+            activeShotID = replacement.id
+            document = replacement.sceneDocument
+            baseScene = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+            currentFrame = replacement.sceneDocument.startFrame
+        default:
+            throw StudioMCPError("Unsupported shot action: \(action)")
+        }
+        self.project = project
+        self.document = document
+        storeActiveDocumentInProject()
+    }
+
+    private func setTimeline(_ arguments: [String: Value]) throws {
+        guard var document else { throw StudioMCPError("Open a scene or project first.") }
+        if let value = arguments["fps"]?.doubleValue { document.fps = value }
+        if let value = arguments["start_frame"]?.intValue { document.startFrame = value }
+        if let value = arguments["end_frame"]?.intValue { document.endFrame = value }
+        if let value = arguments["step_size"]?.intValue { document.stepSize = value }
+        if let value = arguments["step_offset"]?.intValue { document.stepOffset = value }
+        let encoded = try JSONEncoder().encode(document)
+        document = try SceneDocument.decode(encoded)
+        self.document = document
+        currentFrame = min(
+            max(arguments["frame"]?.intValue ?? currentFrame, document.startFrame),
+            document.endFrame
+        )
+        storeActiveDocumentInProject()
+    }
+
+    private func importAsset(at url: URL) throws {
+        guard url.pathExtension.lowercased() == "glb",
+              var document,
+              var baseScene else {
+            throw StudioMCPError("Import requires an open scene and a .glb file.")
+        }
+        let assetScene = try GLBLoader.load(contentsOf: url)
+        let name = url.deletingPathExtension().lastPathComponent
+        _ = document.addAsset(
+            from: assetScene,
+            baseScene: &baseScene,
+            name: name,
+            glbPath: url.standardizedFileURL.path,
+            placement: .zero
+        )
+        self.document = document
+        self.baseScene = baseScene
+        storeActiveDocumentInProject()
+    }
+
+    private func renderFrame(_ arguments: [String: Value]) throws -> [String: Any] {
+        let document = try documentRequired()
+        guard let baseScene else { throw StudioMCPError("The active scene geometry is unavailable.") }
+        let frame = arguments["frame"]?.intValue ?? currentFrame
+        let timeline = Timeline(
+            fps: document.fps,
+            startFrame: document.startFrame,
+            endFrame: document.endFrame,
+            currentFrame: frame,
+            stepSize: document.stepSize,
+            stepOffset: document.stepOffset
+        )
+        let evaluated = document.evaluated(atFrame: timeline.steppedCurrentFrame)
+        let animator = StopMotionAnimator(enabled: evaluated.animationEnabled)
+        let scene = animator.animatedScene(
+            evaluated.makeScene(base: baseScene),
+            time: timeline.steppedCurrentTime
+        )
+        let outputURL: URL
+        if let path = arguments["output_path"]?.stringValue {
+            outputURL = try absoluteURL(path)
+        } else {
+            outputURL = outputDirectory().appendingPathComponent(String(format: "frame_%04ld.png", frame))
+        }
+        if FileManager.default.fileExists(atPath: outputURL.path),
+           arguments["overwrite"]?.boolValue != true {
+            throw StudioMCPError("The output PNG already exists. Set overwrite=true to replace it.")
+        }
+        try FrameExporter.writePNG(
+            scene: scene,
+            camera: evaluated.shotCamera(sceneCenter: baseScene.bounds.center),
+            width: evaluated.width,
+            height: evaluated.height,
+            to: outputURL,
+            settings: evaluated.renderSettings
+        )
+        return ["frame": frame, "output_path": outputURL.path]
+    }
+
+    private func startRender(scope: String) throws -> [String: Any] {
+        guard renderTask == nil else { throw StudioMCPError("A render is already running.") }
+        let shots: [HeadlessRenderShot]
+        switch scope {
+        case "current_shot":
+            guard let document else { throw StudioMCPError("Open a scene or project first.") }
+            shots = [HeadlessRenderShot(name: document.name, document: document, sourceURL: documentURL)]
+        case "project":
+            guard let documentURL else {
+                throw StudioMCPError("Open an episode project to render all shots.")
+            }
+            storeActiveDocumentInProject()
+            guard let project else {
+                throw StudioMCPError("Open an episode project to render all shots.")
+            }
+            shots = project.shots.map {
+                HeadlessRenderShot(name: $0.name, document: $0.sceneDocument, sourceURL: documentURL)
+            }
+        default:
+            throw StudioMCPError("Render scope must be current_shot or project.")
+        }
+        guard let total = frameCount(shots), total > 0 else {
+            throw StudioMCPError("The render range is invalid or too large.")
+        }
+
+        let outputRoot = outputDirectory()
+            .appendingPathComponent("renders-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+        let jobID = UUID()
+        let cancellation = RenderCancellation()
+        renderCancellation = cancellation
+        renderProgress = HeadlessRenderProgress(
+            jobID: jobID,
+            state: "running",
+            completedFrames: 0,
+            totalFrames: total,
+            outputPath: outputRoot.path,
+            error: nil
+        )
+
+        renderTask = Task.detached { [weak self] in
+            var completed = 0
+            var failure: String?
+            do {
+                for (shotIndex, shot) in shots.enumerated() {
+                    if cancellation.isCancelled { break }
+                    let base = try shot.document.loadBaseScene(relativeTo: shot.sourceURL)
+                    let timeline = Timeline(
+                        fps: shot.document.fps,
+                        startFrame: shot.document.startFrame,
+                        endFrame: shot.document.endFrame,
+                        currentFrame: shot.document.startFrame,
+                        stepSize: shot.document.stepSize,
+                        stepOffset: shot.document.stepOffset
+                    )
+                    let firstDocument = shot.document.evaluated(atFrame: timeline.steppedCurrentFrame)
+                    let firstScene = firstDocument.makeScene(base: base)
+                    let exporter = try FrameSequenceExporter(
+                        scene: firstScene,
+                        settings: firstDocument.renderSettings
+                    )
+                    let animator = StopMotionAnimator(enabled: shot.document.animationEnabled)
+                    let shotDirectory = outputRoot.appendingPathComponent(
+                        String(format: "shot_%02ld", shotIndex + 1),
+                        isDirectory: true
+                    )
+
+                    var frame = shot.document.startFrame
+                    while true {
+                        if cancellation.isCancelled { break }
+                        let poseFrame = timeline.steppedFrame(forFrame: frame)
+                        let evaluated = shot.document.evaluated(atFrame: poseFrame)
+                        let scene = animator.animatedScene(
+                            evaluated.makeScene(base: base),
+                            time: timeline.steppedTime(forFrame: frame)
+                        )
+                        let outputURL = shotDirectory.appendingPathComponent(
+                            String(format: "frame_%04ld.png", frame)
+                        )
+                        _ = try autoreleasepool {
+                            try exporter.writePNG(
+                                scene: scene,
+                                camera: evaluated.shotCamera(sceneCenter: base.bounds.center),
+                                width: evaluated.width,
+                                height: evaluated.height,
+                                to: outputURL,
+                                settings: evaluated.renderSettings,
+                                updateMeshes: !evaluated.sceneCharacters.isEmpty
+                            )
+                        }
+                        completed += 1
+                        await self?.updateProgress(completedFrames: completed)
+                        if frame == shot.document.endFrame { break }
+                        frame += 1
+                    }
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            await self?.completeRender(
+                completedFrames: completed,
+                cancelled: cancellation.isCancelled,
+                error: failure
+            )
+        }
+        return ["job_id": jobID.uuidString, "output_path": outputRoot.path, "total_frames": total]
+    }
+
+    private func updateProgress(completedFrames: Int) {
+        renderProgress?.completedFrames = completedFrames
+    }
+
+    private func completeRender(completedFrames: Int, cancelled: Bool, error: String?) {
+        if var progress = renderProgress {
+            progress.completedFrames = completedFrames
+            progress.state = error == nil ? (cancelled ? "cancelled" : "completed") : "failed"
+            progress.error = error
+            renderProgress = progress
+        }
+        renderTask = nil
+        renderCancellation = nil
+    }
+
+    private func frameCount(_ shots: [HeadlessRenderShot]) -> Int? {
+        var total = 0
+        for shot in shots {
+            let range = shot.document.endFrame.subtractingReportingOverflow(shot.document.startFrame)
+            guard !range.overflow, range.partialValue >= 0 else { return nil }
+            let count = range.partialValue.addingReportingOverflow(1)
+            guard !count.overflow else { return nil }
+            let nextTotal = total.addingReportingOverflow(count.partialValue)
+            guard !nextTotal.overflow else { return nil }
+            total = nextTotal.partialValue
+        }
+        return total
+    }
+
+    private func outputDirectory() -> URL {
+        let parent = documentURL?.deletingLastPathComponent()
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        return parent.appendingPathComponent("out", isDirectory: true)
+    }
+
+    private func storeActiveDocumentInProject() {
+        guard var project, let activeShotID, let document,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else { return }
+        project.shots[index].sceneDocument = document
+        self.project = project
+    }
+
+    private func documentRequired() throws -> SceneDocument {
+        guard let document else { throw StudioMCPError("Open a scene or project first.") }
+        return document
+    }
+
+    private func requiredString(_ key: String, _ arguments: [String: Value]) throws -> String {
+        guard let value = arguments[key]?.stringValue, !value.isEmpty else {
+            throw StudioMCPError("Missing required string argument '\(key)'.")
+        }
+        return value
+    }
+
+    private func requiredUUID(_ key: String, _ arguments: [String: Value]) throws -> UUID {
+        guard let value = arguments[key]?.stringValue, let id = UUID(uuidString: value) else {
+            throw StudioMCPError("Argument '\(key)' must be a UUID.")
+        }
+        return id
+    }
+
+    private func requiredURL(_ key: String, _ arguments: [String: Value]) throws -> URL {
+        try absoluteURL(requiredString(key, arguments))
+    }
+
+    private func absoluteURL(_ path: String) throws -> URL {
+        guard path.hasPrefix("/") else { throw StudioMCPError("File paths must be absolute.") }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    private func requireDiscardConfirmation(_ arguments: [String: Value]) throws {
+        if document != nil, arguments["confirm_discard"]?.boolValue != true {
+            throw StudioMCPError("An active document exists. Pass confirm_discard=true to replace it.")
+        }
+    }
+
+    private func encode<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+
+    private func success(_ value: Any) throws -> CallTool.Result {
+        guard JSONSerialization.isValidJSONObject(value) else {
+            throw StudioMCPError("Could not encode the tool result.")
+        }
+        let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+        return textSuccess(String(decoding: data, as: UTF8.self))
+    }
+
+    private func textSuccess(_ text: String) -> CallTool.Result {
+        .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+    }
+
+    private func failure(_ message: String) -> CallTool.Result {
+        .init(content: [.text(text: message, annotations: nil, _meta: nil)], isError: true)
+    }
+
+    private func renderDictionary(_ progress: HeadlessRenderProgress) -> [String: Any] {
+        [
+            "job_id": progress.jobID.uuidString,
+            "state": progress.state,
+            "completed_frames": progress.completedFrames,
+            "total_frames": progress.totalFrames,
+            "output_path": progress.outputPath,
+            "error": progress.error as Any? ?? NSNull(),
+        ]
+    }
+}
+
+private struct StudioMCPError: LocalizedError {
+    var message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var errorDescription: String? { message }
+}
+
+private extension HeadlessRenderProgress {
+    subscript(key: String) -> Any {
+        switch key {
+        case "state": state
+        case "job_id": jobID.uuidString
+        case "completed_frames": completedFrames
+        case "total_frames": totalFrames
+        case "output_path": outputPath
+        default: NSNull()
+        }
+    }
+}

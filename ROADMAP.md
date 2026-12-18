@@ -71,6 +71,34 @@ panel reports each saved frame and can cancel between frames. Each run writes
 to a unique `out/renders-<id>/` directory grouped by shot; completed frames are
 preserved when cancelled or when a later frame fails.
 
-Still to do: resume interrupted runs, video/audio delivery, sequence thumbnails
-and playback preview, plus visual and sustained-performance validation on the
-target MacBook Air M2.
+Still to do: resume interrupted runs, sequence thumbnails and playback
+preview, plus visual and sustained-performance validation on the target
+MacBook Air M2. Final video encoding and audio composition are tracked in
+Phase 7.
+
+## Phase 6 — MCP control (in progress)
+
+An MCP stdio server exposes live-app control through a protected local Unix
+socket and a separate headless mode for project, timeline, shot, asset and
+render workflows. Tools include explicit confirmation for replacing documents
+or output files, plus read/edit access to the complete scene document.
+
+Implemented: server/client configuration guidance, live and headless tool
+execution, bridge locking and permissions, project/PNG overwrite safeguards,
+headless tests, and an MCP protocol smoke test.
+
+Still to do: runtime-test the bridge against the installed GUI app, add
+dedicated tools for object transforms, materials, lights, cameras, rig joints
+and keyframes, and validate longer renders and cancellation through MCP.
+
+## Phase 7 — Movie assembly (in progress)
+
+The Project menu opens a movie assembly editor with a persisted cut list:
+reorder or repeat shots, trim inclusive frame ranges, set output frame rate,
+and add audio clips with timeline offsets and volume. Export renders those
+cuts from their source scenes, encodes H.264 QuickTime video, and mixes audio
+using AVFoundation. Audio sources are packaged with the episode project.
+
+Still to do: preview playback, transitions, audio source trimming and fades,
+subtitle/caption support, and validation of full-length exports on the target
+MacBook Air M2.

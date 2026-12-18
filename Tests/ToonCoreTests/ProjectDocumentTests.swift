@@ -74,6 +74,96 @@ final class ProjectDocumentTests: XCTestCase {
         XCTAssertEqual(project.shots, [original])
     }
 
+    func testMovieTimelinePersistsOrderTrimsAndAudioClips() throws {
+        let first = EpisodeShot(name: "Establishing", sceneDocument: makeSceneDocument())
+        let second = EpisodeShot(name: "Close-up", sceneDocument: makeSceneDocument())
+        var timeline = MovieTimeline(project: EpisodeProject(name: "The Attic", shots: [first, second]))
+        let firstClipID = try XCTUnwrap(timeline.clips.first?.id)
+        XCTAssertTrue(timeline.trimClip(firstClipID, inFrame: 4, outFrame: 20))
+        XCTAssertTrue(timeline.moveClip(firstClipID, by: 1))
+        timeline.addClip(for: first)
+        let appendedClipID = try XCTUnwrap(timeline.clips.last?.id)
+        XCTAssertTrue(timeline.removeClip(appendedClipID))
+        XCTAssertFalse(timeline.removeClip(appendedClipID))
+        timeline.audioClips = [
+            MovieAudioClip(path: "Assets/movie-audio/theme.wav", timelineStartFrame: 12, volume: 0.6),
+        ]
+        let project = EpisodeProject(
+            name: "The Attic",
+            shots: [first, second],
+            movieTimeline: timeline
+        )
+        let url = try tempDirectory().appendingPathComponent("episode.toonproj")
+
+        try project.save(to: url)
+        let loaded = try EpisodeProject.load(from: url)
+
+        XCTAssertEqual(loaded.movieTimeline, timeline)
+        XCTAssertEqual(loaded.movieTimeline?.clips.map(\.shotID), [second.id, first.id])
+        XCTAssertEqual(loaded.movieTimeline?.clips[1].inFrame, 4)
+        XCTAssertEqual(loaded.movieTimeline?.clips[1].frameCount, 17)
+    }
+
+    func testMovieTimelineRejectsOutOfRangeClipAndInvalidAudioSettings() throws {
+        let shot = EpisodeShot(name: "Establishing", sceneDocument: makeSceneDocument())
+        let badClip = MovieClip(shotID: shot.id, inFrame: 0, outFrame: 48)
+        let invalidRangeProject = EpisodeProject(
+            name: "The Attic",
+            shots: [shot],
+            movieTimeline: MovieTimeline(frameRate: 24, clips: [badClip])
+        )
+        XCTAssertThrowsError(try invalidRangeProject.save(to: tempDirectory().appendingPathComponent("bad.toonproj")))
+
+        var timeline = MovieTimeline(project: EpisodeProject(name: "The Attic", shots: [shot]))
+        timeline.audioClips = [MovieAudioClip(path: "music.wav", volume: 1.5)]
+        let invalidAudioProject = EpisodeProject(
+            name: "The Attic",
+            shots: [shot],
+            movieTimeline: timeline
+        )
+        XCTAssertThrowsError(try invalidAudioProject.save(to: tempDirectory().appendingPathComponent("bad-audio.toonproj")))
+    }
+
+    func testSavePackagedIncludesMovieAudioAssets() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sample = root.appendingPathComponent("samples/toon_sample.glb")
+        guard FileManager.default.fileExists(atPath: sample.path) else {
+            throw XCTSkip("sample GLB is not next to the package")
+        }
+
+        let directory = try tempDirectory()
+        let audioURL = directory.appendingPathComponent("theme.wav")
+        try Data("audio placeholder".utf8).write(to: audioURL)
+        var scene = makeSceneDocument(path: sample.path)
+        scene.endFrame = 2
+        let shot = EpisodeShot(name: "Opening", sceneDocument: scene)
+        var movieTimeline = MovieTimeline(project: EpisodeProject(name: "The Attic", shots: [shot]))
+        movieTimeline.audioClips = [MovieAudioClip(path: audioURL.path)]
+        let project = EpisodeProject(
+            name: "The Attic",
+            shots: [shot],
+            movieTimeline: movieTimeline
+        )
+        let projectURL = directory.appendingPathComponent("Episode/episode.toonproj")
+
+        let packaged = try project.savePackaged(to: projectURL)
+
+        let packagedAudioPath = try XCTUnwrap(packaged.movieTimeline?.audioClips.first?.path)
+        XCTAssertEqual(packagedAudioPath, "Assets/movie-audio/\(movieTimeline.audioClips[0].id.uuidString).wav")
+        let packagedAudioURL = projectURL.deletingLastPathComponent().appendingPathComponent(packagedAudioPath)
+        XCTAssertEqual(try Data(contentsOf: packagedAudioURL), try Data(contentsOf: audioURL))
+        XCTAssertEqual(try EpisodeProject.load(from: projectURL).movieTimeline, packaged.movieTimeline)
+        let resaved = try packaged.savePackaged(to: projectURL, resolvingAssetsRelativeTo: projectURL)
+        let resavedAudioPath = try XCTUnwrap(resaved.movieTimeline?.audioClips.first?.path)
+        XCTAssertEqual(
+            try Data(contentsOf: projectURL.deletingLastPathComponent().appendingPathComponent(resavedAudioPath)),
+            try Data(contentsOf: audioURL)
+        )
+    }
+
     func testRelativeGeometryPathResolvesFromProjectDirectory() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

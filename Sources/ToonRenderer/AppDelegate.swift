@@ -6,12 +6,23 @@ import QuartzCore
 import UniformTypeIdentifiers
 import ToonCore
 import ToonMetal
+import StudioMCPBridge
 
 /// What a viewport drag does.
 enum TransformMode: Int {
     case select = 0
     case move = 1
     case rotate = 2
+}
+
+private struct StudioControlError: LocalizedError {
+    var message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var errorDescription: String? { message }
 }
 
 private struct RenderQueueShot: Sendable {
@@ -113,6 +124,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var renderQueueProgress: NSProgressIndicator?
     private var renderQueueCancelButton: NSButton?
     private var renderQueueCancellation: RenderQueueCancellationToken?
+    private var renderQueueState = "idle"
+    private var renderQueueCompletedFrames = 0
+    private var renderQueueTotalFrames = 0
+    private var renderQueueOutputURL: URL?
+    private var renderQueueError: String?
+    private var mcpBridge: StudioBridgeServer?
+    private var movieAssemblyWindow: MovieAssemblyWindow?
+    private var movieExportWindow: NSPanel?
+    private var movieExportStatus: NSTextField?
+    private var movieExportProgress: NSProgressIndicator?
+    private var movieExportCancelButton: NSButton?
+    private var movieExportCancellation: RenderQueueCancellationToken?
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -214,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         renderView?.needsDisplay = true
         NSApp.activate(ignoringOtherApps: true)
         checkForUpdatesAutomatically()
+        startMCPBridge()
     }
 
     /// Finds a model relative to the launch folder or inside the app bundle
@@ -239,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stopTimer()
+        mcpBridge?.stop()
+        mcpBridge = nil
         NotificationCenter.default.removeObserver(self)
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
@@ -268,6 +294,480 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return .terminateCancel
         }
         return .terminateNow
+    }
+
+    // MARK: - MCP bridge
+
+    private func startMCPBridge() {
+        let bridge = StudioBridgeServer { [weak self] request in
+            guard let self else {
+                return StudioBridgeResponse(id: request.id, error: "Toon Studio is shutting down.")
+            }
+            return await self.handleMCPRequest(request)
+        }
+        do {
+            try bridge.start()
+            mcpBridge = bridge
+            statusMessage("Local MCP control is available")
+        } catch {
+            statusMessage("MCP bridge unavailable: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func handleMCPRequest(_ request: StudioBridgeRequest) -> StudioBridgeResponse {
+        do {
+            let arguments = try JSONSerialization.jsonObject(
+                with: request.arguments,
+                options: [.fragmentsAllowed]
+            ) as? [String: Any] ?? [:]
+            let value = try executeMCPTool(request.tool, arguments: arguments)
+            let data = try JSONSerialization.data(
+                withJSONObject: value,
+                options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]
+            )
+            return StudioBridgeResponse(id: request.id, result: data)
+        } catch {
+            return StudioBridgeResponse(id: request.id, error: error.localizedDescription)
+        }
+    }
+
+    private func executeMCPTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+        switch tool {
+        case "studio_get_state":
+            guard let document else { throw StudioControlError("No scene is currently open.") }
+            let shots = episodeProject?.shots.enumerated().map { index, shot in
+                [
+                    "id": shot.id.uuidString,
+                    "name": shot.name,
+                    "index": index + 1,
+                    "active": shot.id == activeShotID,
+                ] as [String: Any]
+            } ?? []
+            return [
+                "mode": "live",
+                "scene_name": document.name,
+                "scene_path": currentSceneURL?.path as Any? ?? NSNull(),
+                "project_name": episodeProject?.name as Any? ?? NSNull(),
+                "active_shot_id": activeShotID?.uuidString as Any? ?? NSNull(),
+                "shots": shots,
+                "style": document.style.rawValue,
+                "frame": timeline.currentFrame,
+                "pose_frame": timeline.steppedCurrentFrame,
+                "fps": document.fps,
+                "start_frame": document.startFrame,
+                "end_frame": document.endFrame,
+                "step_size": document.stepSize,
+                "objects": document.objects.map { ["id": $0.id.uuidString, "name": $0.name] },
+                "characters": document.sceneCharacters.map { ["id": $0.id.uuidString, "name": $0.name] },
+                "lights": document.lights.map { ["id": $0.id.uuidString, "name": $0.name] },
+                "cameras": document.cameras.map { ["id": $0.id.uuidString, "name": $0.name] },
+                "materials": document.materials.map(\.name),
+                "render": [
+                    "state": renderQueueState,
+                    "completed_frames": renderQueueCompletedFrames,
+                    "total_frames": renderQueueTotalFrames,
+                    "output_path": renderQueueOutputURL?.path as Any? ?? NSNull(),
+                    "error": renderQueueError as Any? ?? NSNull(),
+                ],
+            ] as [String: Any]
+
+        case "studio_get_scene_document":
+            guard let document else { throw StudioControlError("No scene is currently open.") }
+            return try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(document),
+                options: [.fragmentsAllowed]
+            )
+
+        case "studio_replace_scene_document":
+            guard let json = arguments["document_json"] as? String else {
+                throw StudioControlError("document_json must be a JSON string.")
+            }
+            let replacement = try SceneDocument.decode(Data(json.utf8))
+            let base = try replacement.loadBaseScene(relativeTo: currentSceneURL)
+            baseScene = base
+            applyDocument(replacement, base: base, url: currentSceneURL)
+            isDirty = true
+            _ = storeActiveShotInProject()
+            updateTitle()
+            return ["updated": true, "scene_name": replacement.name]
+
+        case "studio_open_scene":
+            try requireDiscardConfirmation(arguments)
+            let url = try requiredMCPURL("path", arguments)
+            let loadedDocument: SceneDocument
+            let base: Scene
+            if url.pathExtension.lowercased() == "glb" {
+                base = try GLBLoader.load(contentsOf: url)
+                loadedDocument = SceneDocument(
+                    importing: base,
+                    name: base.name,
+                    glbPath: url.path
+                )
+            } else if url.pathExtension.lowercased() == "toonscene" {
+                loadedDocument = try SceneDocument.load(from: url)
+                base = try loadedDocument.loadBaseScene(relativeTo: url)
+            } else {
+                throw StudioControlError("Open a .toonscene or .glb file.")
+            }
+            episodeProject = nil
+            activeShotID = nil
+            applyDocument(loadedDocument, base: base, url: url)
+            return ["opened": url.path, "scene_name": loadedDocument.name]
+
+        case "studio_open_project":
+            try requireDiscardConfirmation(arguments)
+            let url = try requiredMCPURL("path", arguments)
+            let loadedProject = try EpisodeProject.load(from: url)
+            guard let shot = loadedProject.shots.first else {
+                throw StudioControlError("The project contains no shots.")
+            }
+            let base = try loadedProject.loadBaseScene(forShot: shot.id, relativeTo: url)
+            episodeProject = loadedProject
+            activeShotID = shot.id
+            applyDocument(shot.sceneDocument, base: base, url: url)
+            return ["opened": url.path, "project_name": loadedProject.name, "shot_id": shot.id.uuidString]
+
+        case "studio_create_project":
+            guard let document, let baseScene else {
+                throw StudioControlError("Open a scene before creating a project.")
+            }
+            if episodeProject != nil,
+               isDirty,
+               (arguments["confirm_discard"] as? Bool) != true {
+                throw StudioControlError("Creating a project will replace unsaved project changes. Pass confirm_discard=true.")
+            }
+            let url = try requiredMCPURL("path", arguments)
+            guard url.pathExtension.lowercased() == "toonproj" else {
+                throw StudioControlError("The project path must end in .toonproj.")
+            }
+            if FileManager.default.fileExists(atPath: url.path),
+               (arguments["overwrite"] as? Bool) != true {
+                throw StudioControlError("The destination already exists. Pass overwrite=true to replace it.")
+            }
+            let projectName = (arguments["name"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let shot = EpisodeShot(name: "Shot 01", sceneDocument: document)
+            let project = EpisodeProject(
+                name: projectName.flatMap { $0.isEmpty ? nil : $0 } ?? document.name,
+                shots: [shot]
+            )
+            let packaged = try project.savePackaged(to: url, resolvingAssetsRelativeTo: currentSceneURL)
+            guard let packagedShot = packaged.shots.first else {
+                throw StudioControlError("Could not create the initial project shot.")
+            }
+            episodeProject = packaged
+            activeShotID = packagedShot.id
+            applyDocument(packagedShot.sceneDocument, base: baseScene, url: url)
+            return ["created": url.path, "project_name": packaged.name, "shot_id": shot.id.uuidString]
+
+        case "studio_save":
+            if let path = arguments["path"] as? String {
+                let url = try absoluteMCPURL(path)
+                if var project = episodeProject {
+                    guard let document, let activeShotID,
+                          let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
+                        throw StudioControlError("The active project shot is unavailable.")
+                    }
+                    project.shots[index].sceneDocument = document
+                    episodeProject = try project.savePackaged(
+                        to: url,
+                        resolvingAssetsRelativeTo: currentSceneURL
+                    )
+                    self.document = episodeProject?.shots[index].sceneDocument
+                } else {
+                    guard let document else { throw StudioControlError("No scene is currently open.") }
+                    try document.save(to: url)
+                }
+                currentSceneURL = url
+                isDirty = false
+                refreshLibrary()
+                updateTitle()
+                return ["saved": url.path]
+            }
+            guard currentSceneURL != nil else {
+                throw StudioControlError("Provide path to save this unsaved scene or project.")
+            }
+            guard saveCurrentDocument(forceDialog: false) else {
+                throw StudioControlError("The scene or project could not be saved.")
+            }
+            return ["saved": currentSceneURL?.path ?? ""]
+
+        case "studio_list_shots":
+            guard let project = episodeProject else {
+                throw StudioControlError("Open an episode project first.")
+            }
+            return project.shots.enumerated().map { index, shot in
+                [
+                    "id": shot.id.uuidString,
+                    "name": shot.name,
+                    "index": index + 1,
+                    "active": shot.id == activeShotID,
+                    "start_frame": shot.sceneDocument.startFrame,
+                    "end_frame": shot.sceneDocument.endFrame,
+                ] as [String: Any]
+            }
+
+        case "studio_select_shot":
+            let id = try requiredMCPUUID("shot_id", arguments)
+            guard let project = episodeProject,
+                  let shot = project.shots.first(where: { $0.id == id }),
+                  let projectURL = currentSceneURL else {
+                throw StudioControlError("The requested shot does not exist in the active project.")
+            }
+            _ = storeActiveShotInProject()
+            guard let currentProject = episodeProject else {
+                throw StudioControlError("The active project is unavailable.")
+            }
+            let base = try currentProject.loadBaseScene(forShot: id, relativeTo: projectURL)
+            activeShotID = id
+            applyDocument(shot.sceneDocument, base: base, url: projectURL)
+            isDirty = true
+            updateTitle()
+            return ["selected_shot_id": id.uuidString, "name": shot.name]
+
+        case "studio_manage_shot":
+            try manageShotFromMCP(arguments)
+            return ["shots": try executeMCPTool("studio_list_shots", arguments: [:])]
+
+        case "studio_set_timeline":
+            try setTimelineFromMCP(arguments)
+            return [
+                "frame": timeline.currentFrame,
+                "pose_frame": timeline.steppedCurrentFrame,
+                "start_frame": timeline.startFrame,
+                "end_frame": timeline.endFrame,
+                "step_size": timeline.stepSize,
+            ]
+
+        case "studio_import_asset":
+            try importAssetFromMCP(at: requiredMCPURL("path", arguments))
+            return ["imported": (arguments["path"] as? String) ?? ""]
+
+        case "studio_render_frame":
+            return try renderFrameFromMCP(arguments)
+
+        case "studio_start_render":
+            let scope = try requiredMCPString("scope", arguments)
+            let shots: [RenderQueueShot]
+            if scope == "current_shot" {
+                guard let document else { throw StudioControlError("No scene is currently open.") }
+                if episodeProject != nil, !storeActiveShotInProject() {
+                    throw StudioControlError("Could not store the active shot.")
+                }
+                let name = episodeProject?.shots.first(where: { $0.id == activeShotID })?.name ?? document.name
+                shots = [RenderQueueShot(name: name, document: document, sourceURL: currentSceneURL)]
+            } else if scope == "project" {
+                guard episodeProject != nil, currentSceneURL != nil, storeActiveShotInProject(),
+                      let project = self.episodeProject else {
+                    throw StudioControlError("Open an episode project before rendering all shots.")
+                }
+                shots = project.shots.map {
+                    RenderQueueShot(name: $0.name, document: $0.sceneDocument, sourceURL: currentSceneURL)
+                }
+            } else {
+                throw StudioControlError("scope must be current_shot or project.")
+            }
+            guard startRenderQueue(shots: shots), let outputURL = renderQueueOutputURL else {
+                throw StudioControlError("Could not start the render queue.")
+            }
+            return [
+                "state": renderQueueState,
+                "output_path": outputURL.path,
+                "total_frames": renderQueueTotalFrames,
+            ]
+
+        case "studio_render_status":
+            return [
+                "state": renderQueueState,
+                "completed_frames": renderQueueCompletedFrames,
+                "total_frames": renderQueueTotalFrames,
+                "output_path": renderQueueOutputURL?.path as Any? ?? NSNull(),
+                "error": renderQueueError as Any? ?? NSNull(),
+            ]
+
+        case "studio_cancel_render":
+            guard renderQueueCancellation != nil else {
+                throw StudioControlError("There is no active render queue.")
+            }
+            cancelRenderQueue()
+            return ["state": renderQueueState]
+
+        case "studio_set_view":
+            switch try requiredMCPString("action", arguments) {
+            case "reset":
+                resetView()
+            case "toggle_shot_camera":
+                toggleCameraView()
+            default:
+                throw StudioControlError("View action must be reset or toggle_shot_camera.")
+            }
+            return ["look_through_shot_camera": lookThroughCamera]
+
+        default:
+            throw StudioControlError("Unknown studio tool: \(tool)")
+        }
+    }
+
+    private func requireDiscardConfirmation(_ arguments: [String: Any]) throws {
+        if isDirty, (arguments["confirm_discard"] as? Bool) != true {
+            throw StudioControlError("Unsaved changes exist. Save them or pass confirm_discard=true.")
+        }
+    }
+
+    private func requiredMCPURL(_ key: String, _ arguments: [String: Any]) throws -> URL {
+        try absoluteMCPURL(requiredMCPString(key, arguments))
+    }
+
+    private func absoluteMCPURL(_ path: String) throws -> URL {
+        guard path.hasPrefix("/") else { throw StudioControlError("File paths must be absolute.") }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    private func requiredMCPString(_ key: String, _ arguments: [String: Any]) throws -> String {
+        guard let value = arguments[key] as? String, !value.isEmpty else {
+            throw StudioControlError("Missing required string argument '\(key)'.")
+        }
+        return value
+    }
+
+    private func requiredMCPUUID(_ key: String, _ arguments: [String: Any]) throws -> UUID {
+        guard let value = arguments[key] as? String, let id = UUID(uuidString: value) else {
+            throw StudioControlError("Argument '\(key)' must be a UUID.")
+        }
+        return id
+    }
+
+    private func manageShotFromMCP(_ arguments: [String: Any]) throws {
+        _ = storeActiveShotInProject()
+        guard var project = episodeProject, let document else {
+            throw StudioControlError("Open an episode project first.")
+        }
+        let action = try requiredMCPString("action", arguments)
+        switch action {
+        case "add":
+            let name = (arguments["name"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let shot = project.addShot(
+                name: name.flatMap { $0.isEmpty ? nil : $0 } ?? String(format: "Shot %02d", project.shots.count + 1),
+                sceneDocument: document
+            )
+            episodeProject = project
+            activeShotID = shot.id
+        case "rename":
+            let id = try requiredMCPUUID("shot_id", arguments)
+            guard project.renameShot(id, to: try requiredMCPString("name", arguments)) else {
+                throw StudioControlError("The shot could not be renamed.")
+            }
+            episodeProject = project
+        case "duplicate":
+            let id = try requiredMCPUUID("shot_id", arguments)
+            guard let copy = project.duplicateShot(id) else {
+                throw StudioControlError("The shot could not be duplicated.")
+            }
+            episodeProject = project
+            activeShotID = copy.id
+        case "delete":
+            guard (arguments["confirm"] as? Bool) == true else {
+                throw StudioControlError("Deleting a shot requires confirm=true.")
+            }
+            let id = try requiredMCPUUID("shot_id", arguments)
+            guard project.shots.count > 1,
+                  let index = project.shots.firstIndex(where: { $0.id == id }),
+                  let projectURL = currentSceneURL else {
+                throw StudioControlError("The shot does not exist, or it is the project's last shot.")
+            }
+            let replacement = project.shots[index == 0 ? 1 : index - 1]
+            let base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+            _ = project.removeShot(id)
+            episodeProject = project
+            activeShotID = replacement.id
+            applyDocument(replacement.sceneDocument, base: base, url: projectURL)
+        default:
+            throw StudioControlError("Unsupported shot action: \(action)")
+        }
+        isDirty = true
+        updateTitle()
+    }
+
+    private func setTimelineFromMCP(_ arguments: [String: Any]) throws {
+        guard var document else { throw StudioControlError("No scene is currently open.") }
+        if let value = arguments["fps"] as? Double { document.fps = value }
+        if let value = arguments["start_frame"] as? Int { document.startFrame = value }
+        if let value = arguments["end_frame"] as? Int { document.endFrame = value }
+        if let value = arguments["step_size"] as? Int { document.stepSize = value }
+        if let value = arguments["step_offset"] as? Int { document.stepOffset = value }
+        document = try SceneDocument.decode(JSONEncoder().encode(document))
+        let frame = arguments["frame"] as? Int ?? timeline.currentFrame
+        timeline = makeTimeline(for: document, currentFrame: frame)
+        applyAnimationDocument(document)
+        _ = storeActiveShotInProject()
+    }
+
+    private func importAssetFromMCP(at url: URL) throws {
+        guard url.pathExtension.lowercased() == "glb",
+              var document,
+              var baseScene else {
+            throw StudioControlError("Import requires an open scene and a .glb file.")
+        }
+        let extra = try GLBLoader.load(contentsOf: url)
+        pushUndo()
+        let name = url.deletingPathExtension().lastPathComponent
+        let added = document.addAsset(
+            from: extra,
+            baseScene: &baseScene,
+            name: name,
+            glbPath: url.path,
+            placement: camera.target
+        )
+        self.baseScene = baseScene
+        let evaluated = document.evaluated(atFrame: timeline.steppedCurrentFrame)
+        self.document = evaluated
+        editorPanel?.skeletons = baseScene.skeletons
+        editorPanel?.document = evaluated
+        if let characterID = added.characterID {
+            editorPanel?.select(row: .character(characterID))
+        } else if let objectID = added.objectIDs.first {
+            editorPanel?.select(row: .object(objectID))
+        }
+        _ = installRenderScene(evaluated)
+        markDirty()
+        _ = storeActiveShotInProject()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+    }
+
+    private func renderFrameFromMCP(_ arguments: [String: Any]) throws -> [String: Any] {
+        guard let document, let baseScene else {
+            throw StudioControlError("No scene is currently open.")
+        }
+        let frame = arguments["frame"] as? Int ?? timeline.currentFrame
+        let frameTimeline = makeTimeline(for: document, currentFrame: frame)
+        let evaluated = document.evaluated(atFrame: frameTimeline.steppedCurrentFrame)
+        let animator = StopMotionAnimator(enabled: options.animationEnabled && evaluated.animationEnabled)
+        let scene = animator.animatedScene(
+            evaluated.makeScene(base: baseScene),
+            time: frameTimeline.steppedCurrentTime
+        )
+        let outputURL: URL
+        if let path = arguments["output_path"] as? String {
+            outputURL = try absoluteMCPURL(path)
+        } else {
+            outputURL = renderOutputDirectory().appendingPathComponent(String(format: "frame_%04ld.png", frame))
+        }
+        if FileManager.default.fileExists(atPath: outputURL.path),
+           (arguments["overwrite"] as? Bool) != true {
+            throw StudioControlError("The output PNG already exists. Pass overwrite=true to replace it.")
+        }
+        try FrameExporter.writePNG(
+            scene: scene,
+            camera: evaluated.shotCamera(sceneCenter: baseScene.bounds.center),
+            width: evaluated.width,
+            height: evaluated.height,
+            to: outputURL,
+            settings: evaluated.renderSettings
+        )
+        return ["frame": frame, "pose_frame": frameTimeline.steppedCurrentFrame, "output_path": outputURL.path]
     }
 
     // MARK: - Menu
@@ -371,6 +871,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let nextShot = NSMenuItem(title: "Next Shot", action: #selector(nextShot), keyEquivalent: "")
         nextShot.target = self
         projectMenu.addItem(nextShot)
+
+        projectMenu.addItem(.separator())
+
+        let movieAssembly = NSMenuItem(
+            title: "Movie Assembly…",
+            action: #selector(openMovieAssembly),
+            keyEquivalent: ""
+        )
+        movieAssembly.target = self
+        projectMenu.addItem(movieAssembly)
 
         let renderItem = NSMenuItem()
         mainMenu.addItem(renderItem)
@@ -2266,6 +2776,234 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             .appendingPathComponent("out", isDirectory: true)
     }
 
+    @objc private func openMovieAssembly() {
+        guard storeActiveShotInProject(),
+              let project = episodeProject,
+              currentSceneURL != nil else {
+            statusMessage("Save or open an episode project before assembling a movie.", isError: true)
+            return
+        }
+        let movieTimeline = project.movieTimeline ?? MovieTimeline(project: project)
+        movieAssemblyWindow = MovieAssemblyWindow(
+            project: project,
+            timeline: movieTimeline,
+            onChange: { [weak self] updatedTimeline in
+                guard let self, var currentProject = self.episodeProject else { return }
+                currentProject.movieTimeline = updatedTimeline
+                self.episodeProject = currentProject
+                self.markDirty()
+            },
+            onExport: { [weak self] updatedTimeline, outputURL, overwrite in
+                self?.exportMovie(
+                    timeline: updatedTimeline,
+                    to: outputURL,
+                    overwrite: overwrite
+                )
+            }
+        )
+        movieAssemblyWindow?.show()
+    }
+
+    private func exportMovie(timeline: MovieTimeline, to outputURL: URL, overwrite: Bool) {
+        guard movieExportCancellation == nil,
+              renderQueueCancellation == nil,
+              !timeline.clips.isEmpty,
+              var project = episodeProject,
+              currentSceneURL != nil else {
+            statusMessage("Open a saved episode project, add movie clips, and finish any current render first.", isError: true)
+            return
+        }
+        project.movieTimeline = timeline
+        episodeProject = project
+        markDirty()
+        guard saveProject(forceDialog: false),
+              let savedProject = episodeProject,
+              let savedProjectURL = currentSceneURL else {
+            return
+        }
+        guard timeline.frameRate.isFinite,
+              (1...120).contains(timeline.frameRate),
+              timeline.clips.allSatisfy({ clip in
+                  guard let shot = savedProject.shots.first(where: { $0.id == clip.shotID }) else { return false }
+                  return clip.inFrame >= shot.sceneDocument.startFrame
+                      && clip.outFrame <= shot.sceneDocument.endFrame
+                      && clip.frameCount != nil
+              }) else {
+            presentError("Could not export movie", "The movie timeline has an invalid shot or frame range.")
+            return
+        }
+        let workDirectory = renderOutputDirectory()
+            .appendingPathComponent("movie-work-\(UUID().uuidString)", isDirectory: true)
+        let token = RenderQueueCancellationToken()
+        movieExportCancellation = token
+        var totalFrames = 0
+        for clip in timeline.clips {
+            guard let count = clip.frameCount else {
+                presentError("Could not export movie", "A shot has an invalid frame range.")
+                return
+            }
+            let sum = totalFrames.addingReportingOverflow(count)
+            guard !sum.overflow, sum.partialValue <= 1_000_000 else {
+                presentError("Could not export movie", "Movie exports are limited to 1,000,000 frames.")
+                return
+            }
+            totalFrames = sum.partialValue
+        }
+        let animationEnabled = options.animationEnabled
+        showMovieExportProgress(totalFrames: totalFrames, outputURL: outputURL)
+
+        Task.detached { [weak self] in
+            var failure: String?
+            do {
+                let rendered = try MovieFrameRenderer.render(
+                    project: savedProject,
+                    projectURL: savedProjectURL,
+                    timeline: timeline,
+                    outputDirectory: workDirectory,
+                    animationEnabled: animationEnabled,
+                    isCancelled: { token.isCancelled },
+                    progress: { completed, total, shotName in
+                        guard completed.isMultiple(of: 12) || completed == total else { return }
+                        DispatchQueue.main.async {
+                            self?.updateMovieExportProgress(
+                                completed: completed,
+                                total: total * 2,
+                                detail: "Rendering \(shotName) — \(completed) of \(total)"
+                            )
+                        }
+                    }
+                )
+                let audio = try timeline.audioClips.map { clip -> MovieAudioSource in
+                    let url: URL
+                    if clip.path.hasPrefix("/") {
+                        url = URL(fileURLWithPath: clip.path).standardizedFileURL
+                    } else {
+                        url = savedProjectURL.deletingLastPathComponent()
+                            .appendingPathComponent(clip.path).standardizedFileURL
+                    }
+                    guard FileManager.default.fileExists(atPath: url.path) else {
+                        throw EpisodeProjectError.assetNotFound(url.path)
+                    }
+                    return MovieAudioSource(
+                        url: url,
+                        timelineStartFrame: clip.timelineStartFrame,
+                        sourceStartSeconds: clip.sourceStartSeconds,
+                        sourceEndSeconds: clip.sourceEndSeconds,
+                        volume: clip.volume
+                    )
+                }
+                try await MovieExporter.export(
+                    frames: rendered.urls,
+                    frameRate: timeline.frameRate,
+                    width: rendered.width,
+                    height: rendered.height,
+                    audio: audio,
+                    to: outputURL,
+                    overwrite: overwrite,
+                    isCancelled: { token.isCancelled },
+                    progress: { completed, total in
+                        guard completed.isMultiple(of: 12) || completed == total else { return }
+                        DispatchQueue.main.async {
+                            self?.updateMovieExportProgress(
+                                completed: total + completed,
+                                total: total * 2,
+                                detail: "Encoding movie — \(completed) of \(total)"
+                            )
+                        }
+                    }
+                )
+            } catch {
+                if !token.isCancelled {
+                    failure = error.localizedDescription
+                }
+            }
+            do {
+                try FileManager.default.removeItem(at: workDirectory)
+            } catch {
+                let cleanupMessage = "Could not remove temporary movie frames at \(workDirectory.path): \(error.localizedDescription)"
+                failure = [failure, cleanupMessage].compactMap { $0 }.joined(separator: "\n")
+            }
+            let wasCancelled = token.isCancelled
+            DispatchQueue.main.async {
+                self?.finishMovieExport(
+                    outputURL: outputURL,
+                    failure: failure,
+                    cancelled: wasCancelled
+                )
+            }
+        }
+    }
+
+    private func showMovieExportProgress(totalFrames: Int, outputURL: URL) {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 128),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Movie Export"
+        panel.isReleasedWhenClosed = false
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 128))
+        let status = NSTextField(labelWithString: "Preparing \(totalFrames) frames…")
+        status.frame = NSRect(x: 20, y: 82, width: 400, height: 20)
+        status.lineBreakMode = .byTruncatingMiddle
+        let progress = NSProgressIndicator(frame: NSRect(x: 20, y: 52, width: 400, height: 16))
+        progress.minValue = 0
+        progress.maxValue = Double(max(totalFrames, 1) * 2)
+        progress.isIndeterminate = false
+        progress.style = .bar
+        let destination = NSTextField(labelWithString: outputURL.path)
+        destination.frame = NSRect(x: 20, y: 25, width: 310, height: 18)
+        destination.font = NSFont.systemFont(ofSize: 10)
+        destination.textColor = .secondaryLabelColor
+        destination.lineBreakMode = .byTruncatingMiddle
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelMovieExport))
+        cancel.bezelStyle = .rounded
+        cancel.frame = NSRect(x: 342, y: 18, width: 78, height: 30)
+        content.addSubview(status)
+        content.addSubview(progress)
+        content.addSubview(destination)
+        content.addSubview(cancel)
+        panel.contentView = content
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        movieExportWindow = panel
+        movieExportStatus = status
+        movieExportProgress = progress
+        movieExportCancelButton = cancel
+    }
+
+    private func updateMovieExportProgress(completed: Int, total: Int, detail: String) {
+        movieExportProgress?.maxValue = Double(max(total, 1))
+        movieExportProgress?.doubleValue = Double(completed)
+        movieExportStatus?.stringValue = detail
+    }
+
+    @objc private func cancelMovieExport() {
+        guard let movieExportCancellation else { return }
+        movieExportCancellation.cancel()
+        movieExportCancelButton?.isEnabled = false
+        movieExportCancelButton?.title = "Cancelling…"
+        movieExportStatus?.stringValue = "Cancelling after the current frame…"
+    }
+
+    private func finishMovieExport(outputURL: URL, failure: String?, cancelled: Bool) {
+        movieExportWindow?.close()
+        movieExportWindow = nil
+        movieExportStatus = nil
+        movieExportProgress = nil
+        movieExportCancelButton = nil
+        movieExportCancellation = nil
+        if let failure {
+            statusMessage("Movie export failed: \(failure)", isError: true)
+            presentError("Movie export failed", failure)
+        } else if cancelled {
+            statusMessage("Movie export cancelled.")
+        } else {
+            statusMessage("Exported movie to \(outputURL.path)")
+        }
+    }
+
     @objc private func showRenderOutputFolder() {
         let outputURL = renderOutputDirectory()
         do {
@@ -2334,14 +3072,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         startRenderQueue(shots: shots)
     }
 
-    private func startRenderQueue(shots: [RenderQueueShot]) {
+    @discardableResult
+    private func startRenderQueue(shots: [RenderQueueShot]) -> Bool {
         guard renderQueueCancellation == nil else {
             statusMessage("A render queue is already running.", isError: true)
-            return
+            return false
         }
         guard !shots.isEmpty, let totalFrames = renderQueueFrameCount(shots) else {
             statusMessage("The render range is empty or too large.", isError: true)
-            return
+            return false
         }
 
         let outputRoot = renderOutputDirectory()
@@ -2350,11 +3089,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
         } catch {
             presentError("Could not create render output folder", error.localizedDescription)
-            return
+            return false
         }
 
         let token = RenderQueueCancellationToken()
         renderQueueCancellation = token
+        renderQueueState = "running"
+        renderQueueCompletedFrames = 0
+        renderQueueTotalFrames = totalFrames
+        renderQueueOutputURL = outputRoot
+        renderQueueError = nil
         showRenderQueueProgress(totalFrames: totalFrames, outputRoot: outputRoot)
         let animate = options.animationEnabled
 
@@ -2437,7 +3181,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     break
                 }
             }
-
             let cancelled = token.isCancelled
             let completed = completedFrames
             DispatchQueue.main.async {
@@ -2449,6 +3192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 )
             }
         }
+        return true
     }
 
     private func renderQueueFrameCount(_ shots: [RenderQueueShot]) -> Int? {
@@ -2512,6 +3256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     private func updateRenderQueueProgress(completed: Int, total: Int, shot: String, frame: Int) {
+        renderQueueCompletedFrames = completed
+        renderQueueTotalFrames = total
         renderQueueProgress?.doubleValue = Double(completed)
         renderQueueStatus?.stringValue = "\(shot) — frame \(frame) (\(completed) of \(total))"
     }
@@ -2519,6 +3265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     @objc private func cancelRenderQueue() {
         guard let cancellation = renderQueueCancellation else { return }
         cancellation.cancel()
+        renderQueueState = "cancelling"
         renderQueueCancelButton?.isEnabled = false
         renderQueueCancelButton?.title = "Cancelling…"
         renderQueueStatus?.stringValue = "Cancelling after the current frame…"
@@ -2538,11 +3285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         renderQueueCancellation = nil
 
         if let failureMessage = failureMessage {
+            renderQueueState = "failed"
+            renderQueueError = failureMessage
             statusMessage(failureMessage, isError: true)
             presentError("Render queue failed", failureMessage)
         } else if cancelled {
+            renderQueueState = "cancelled"
             statusMessage("Render queue cancelled after \(completedFrames) frames. Output: \(outputRoot.path)")
         } else {
+            renderQueueState = "completed"
             statusMessage("Rendered \(completedFrames) frames to \(outputRoot.path)")
         }
     }

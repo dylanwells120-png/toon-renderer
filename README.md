@@ -131,6 +131,49 @@ provide the same shot navigation and rendering actions, plus project,
 animation, and view commands. **Render > Show Output Folder** opens the
 destination in Finder.
 
+### MCP control
+
+Toon Studio provides an MCP stdio server with two modes:
+
+- **Live app:** start Toon Studio, then configure the MCP client to launch
+  `.build/release/ToonStudioMCP`. Build it first with
+  `swift build -c release`. The server forwards tools to the running app.
+- **Headless:** add `--headless` to the server arguments. It opens scene and
+  episode files itself and supports timeline changes, shot management, asset
+  import and Metal still/sequence rendering without opening a window.
+
+Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "toon-studio": {
+      "command": "/Users/you/Developer/toon-renderer/.build/release/ToonStudioMCP",
+      "args": []
+    }
+  }
+}
+```
+
+For headless use, set `"args": ["--headless"]`. The MCP server uses stdout
+only for protocol messages; diagnostics go to stderr.
+
+Available tools cover reading/replacing the full scene document, opening,
+saving and creating projects, listing/selecting/managing shots, timeline
+settings, GLB import, still and sequence rendering, render progress/cancel,
+and live preview camera controls. For detailed object/material/light/camera
+edits, read `studio_get_scene_document`, edit its JSON, and pass the complete
+document to `studio_replace_scene_document`. Opening another document or
+replacing a project session requires `confirm_discard=true`; creating a
+project over an existing file or rendering a still over an existing PNG
+requires `overwrite=true`.
+
+Live control uses a Unix-domain socket under
+`~/Library/Application Support/Toon Studio/MCP/`; the directory is restricted
+to the current user, the socket is mode `0600`, and no network listener is
+opened. Only one app instance can own the bridge at a time. This is local
+process control, not remote access.
+
 Notes:
 
 - The window starts at the scene camera's position and direction, so the
@@ -288,6 +331,21 @@ a new `out/renders-<id>/` folder, with frames grouped under `shot_01/`,
 `shot_02/`, and so on. Cancelling leaves completed frames in that folder; the
 queue does not yet resume an earlier run.
 
+## Movie assembly
+
+Open an episode project and choose **Project → Movie Assembly…**. The cut list
+starts with every project shot in order. Add or remove clips, move them up or
+down, set inclusive in/out frames, and choose the output frame rate. Add one
+or more audio files, then set each clip's timeline start frame and volume.
+Export renders the edited shot ranges from their source scenes and writes an
+H.264 QuickTime `.mov`; it does not depend on a prior PNG render queue. Audio
+files are copied into the project's `Assets/movie-audio/` folder when the
+project is saved.
+
+The current editor uses hard cuts, has no preview playback or audio fades, and
+limits a movie to 1,000,000 output frames. It uses the first movie shot's
+resolution for the complete export (rounding odd dimensions up for H.264).
+
 ## Render sequences
 
 The queue renders each shot's inclusive start-to-end frame range using its
@@ -295,7 +353,8 @@ timeline stepping, keyframes, camera, render settings, rig poses, and enabled
 procedural stop-motion motion. It reuses the Metal renderer for each shot and
 updates progress after every saved PNG. A failure is reported with the shot
 name and error, and leaves completed frames available. Video encoding, audio,
-and resume support are not implemented yet.
+and resume are not part of this sequence-queue workflow. Use Movie Assembly
+to render project shots and encode a finished video with audio.
 
 ## Project layout
 
@@ -306,7 +365,7 @@ Sources/
     Math.swift                   Vec3, Vec4, Quaternion, Mat4 (column-major, orthographic)
     Scene.swift                  materials (roughness, emissive), meshes, instances, camera
     GLBLoader.swift              .glb container + glTF scene reader
-    ProjectDocument.swift        episode project and ordered shot model
+    ProjectDocument.swift        episode shots + persisted movie cut/audio timeline
     Timeline.swift               frame-accurate timeline + stop-motion stepping
     StopMotion.swift             procedural stop-motion idle motion for Sakerton nodes
     Style.swift                  RenderStyle (clay/toon), ClayStyle, ToonStyle, RenderSettings
@@ -316,9 +375,12 @@ Sources/
     Shaders.swift                Metal shader source (clay, toon, outline, shadow, post/DoF)
     MetalRenderer.swift          pipelines, shadow map, off-screen targets, draw encoding
     FrameExporter.swift          off-screen render + PNG writer
+    MovieExporter.swift           AVFoundation H.264 and audio-mix exporter
   ToonRenderer/                  macOS only: app + CLI entry point
     main.swift                   CLI parsing, frame export mode, window mode
     AppDelegate.swift            window, controls, timeline playback, MTKView drawing
+    MovieAssemblyWindow.swift     cut list, trims, audio tracks and movie export UI
+    MovieFrameRenderer.swift      renders selected project cuts for movie export
     RenderView.swift             MTKView subclass with orbit/zoom mouse input
 Tests/ToonCoreTests/             XCTest: core, studio workflow, project persistence and .glb loading
 blender/make_sakerton_sample_scene.py  builds the Sakerton sample in Blender and exports .glb
@@ -383,7 +445,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-146 tests cover:
+The cross-platform `ToonCore` target has 149 tests; macOS adds four MCP tests
+and two movie-export tests (155 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -409,7 +472,13 @@ swift test
   persistence and validation, editor workflows, asset import, and viewport
   picking/drag math.
 - `ProjectDocumentTests`: ordered shot persistence, duplicate/remove
-  operations, relative geometry resolution and invalid project rejection.
+  operations, movie shot order and trims, audio asset packaging, relative
+  geometry resolution and invalid project rejection.
+- `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
+  request/response and owner locking, headless project creation safeguards,
+  and document replacement confirmation.
+- `MovieExporterTests` (macOS): valid H.264 QuickTime output and audio-track
+  muxing.
 
 On the target MacBook Air M2, run these manual smoke checks (automated tests
 and builds do not verify runtime shader compilation or sustained performance):
@@ -430,15 +499,24 @@ and builds do not verify runtime shader compilation or sustained performance):
 7. Run the command line exports above and open the PNGs.
 8. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
    the old cel + outline look.
-9. Optional: run the Blender script and load the exported `.glb`.
+9. Open **Project → Movie Assembly…**, reorder and trim shots, add a short
+    audio clip, and export a `.mov`. Check the image, audio placement, and
+    resulting duration in QuickTime Player.
+10. Optional: run the Blender script and load the exported `.glb`.
+11. For MCP, run a client with the live app open, then try `studio_get_state`
+    and `studio_list_shots`; or launch the server with `--headless` and
+    inspect its state with `studio_get_state`.
 
 ## What was verified, and what was not
 
-In the current macOS environment, `swift test` passes all 146 tests and
+In the current macOS environment, `swift test` passes all 155 tests and
 `swift build` succeeds. These checks do not launch the app or exercise runtime
-Metal shader compilation. The app's visual output, Blender scripts, and
-sustained performance on the target MacBook Air M2 still need the manual
-checks above.
+Metal shader compilation. MCP initialization, tool discovery, a headless
+state call and clean stdin-close exit have been smoke-tested. Live GUI bridge
+behavior, the app's visual output, Blender scripts, and sustained performance
+on the target MacBook Air M2 still need the manual checks above. The movie
+encoder and audio muxer have automated smoke coverage; full scene rendering
+through the Movie Assembly window still needs a manual check.
 
 ## Known limits (on purpose, for now)
 
@@ -453,5 +531,11 @@ checks above.
   shapes (spheres, organic sculpts) look best.
 - GLB import reads only the first perspective camera in the file (additional
   cameras can be created in the editor).
-- Video and audio export, render resume, output playback, and sequence
-  thumbnails are not implemented yet.
+- Render resume, output playback, and sequence thumbnails are not implemented
+  yet.
+- Movie Assembly currently exports H.264 `.mov` files with hard cuts and
+  simple audio clips. It has no transitions, audio fades/source trimming,
+  subtitles, or movie preview playback yet.
+- MCP scene editing is currently full-document JSON replacement rather than
+  dedicated per-object, rig-joint, material and keyframe tools. Live GUI
+  control still needs a runtime smoke test with the installed app.
