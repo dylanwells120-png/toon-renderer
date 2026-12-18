@@ -69,6 +69,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let guidesCheckbox = NSButton(checkboxWithTitle: "Guides", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
+    private let colorWheel = ColorWheelView()
     private let switchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let easingPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let fxKindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -2817,7 +2818,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         switchPopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
         switchPopup.addItem(withTitle: "—")
 
-        colorWell.color = .black
+        colorWell.color = Self.nsColor(from: colorWheel.rgba)
         colorWell.colorWellStyle = .minimal
         colorWell.controlSize = .small
         colorWell.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -3010,6 +3011,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolsStack.alignment = .leading
         toolsStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Drawing Tools", content: toolsStack))
+        colorWheel.onColorChanged = { [weak self] color in
+            guard let self else { return }
+            self.colorWell.color = Self.nsColor(from: color)
+            self.canvasView.brushColor = color
+        }
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Color", content: colorWheel))
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Project Palette", content: makePaletteCard()))
         StudioTheme.stylePopup(fxKindPopup)
         fxKindPopup.removeAllItems()
@@ -3815,7 +3822,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc private func brushSettingsChanged() {
-        canvasView.brushColor = vec4(from: colorWell.color)
+        let color = vec4(from: colorWell.color)
+        if colorWheel.rgba != color {
+            colorWheel.setColor(color)
+        }
+        canvasView.brushColor = color
         guard let width = Float(brushWidthField.stringValue), width.isFinite, width > 0 else {
             showError("Invalid Brush Size", "Enter a positive finite brush size.")
             brushWidthField.stringValue = String(Int(sizeSlider.doubleValue))
@@ -4051,6 +4062,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private func vec4(from color: NSColor) -> Vec4 {
         guard let color = color.usingColorSpace(.sRGB) else { return Vec4(0, 0, 0, 1) }
         return Vec4(Float(color.redComponent), Float(color.greenComponent), Float(color.blueComponent), Float(color.alphaComponent))
+    }
+
+    private static func nsColor(from color: Vec4) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+            blue: CGFloat(color.z), alpha: CGFloat(color.w))
     }
 
     private func styleField(_ field: NSTextField) {
