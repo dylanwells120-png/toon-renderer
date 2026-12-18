@@ -38,17 +38,96 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// A raster image placed on a cel: a production sheet, a generated frame, or
+/// a scanned drawing. The document stores a file reference (relative to the
+/// `.toon2d` file when possible) plus placement in stage coordinates, so the
+/// image itself stays an ordinary PNG/JPEG next to the project.
+public struct TwoDRasterImage: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    /// Path to the image file, relative to the document or absolute.
+    public var filePath: String
+    /// Top-left corner in stage coordinates.
+    public var position: TwoDPoint
+    /// Display size in stage coordinates.
+    public var size: TwoDPoint
+    public var opacity: Float
+
+    public init(
+        id: UUID = UUID(),
+        filePath: String,
+        position: TwoDPoint = .zero,
+        size: TwoDPoint = TwoDPoint(1920, 1080),
+        opacity: Float = 1
+    ) {
+        self.id = id
+        self.filePath = filePath
+        self.position = position
+        self.size = size
+        self.opacity = opacity
+    }
+
+    public var isValid: Bool {
+        !filePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && position.x.isFinite && position.y.isFinite
+            && size.x.isFinite && size.y.isFinite && size.x > 0 && size.y > 0
+            && opacity.isFinite && (0...1).contains(opacity)
+    }
+}
+
 /// A drawing exposure begins at `frame` and holds until the next cel.
 public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var frame: Int
     public var strokes: [TwoDStroke]
+    /// Imported raster images shown under this cel's strokes.
+    public var images: [TwoDRasterImage]
 
-    public init(id: UUID = UUID(), frame: Int, strokes: [TwoDStroke] = []) {
+    public init(
+        id: UUID = UUID(),
+        frame: Int,
+        strokes: [TwoDStroke] = [],
+        images: [TwoDRasterImage] = []
+    ) {
         self.id = id
         self.frame = frame
         self.strokes = strokes
+        self.images = images
     }
+
+    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images }
+
+    // Custom decoding so `.toon2d` files written before raster import
+    // (no `images` key) still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        frame = try container.decode(Int.self, forKey: .frame)
+        strokes = try container.decodeIfPresent([TwoDStroke].self, forKey: .strokes) ?? []
+        images = try container.decodeIfPresent([TwoDRasterImage].self, forKey: .images) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(frame, forKey: .frame)
+        try container.encode(strokes, forKey: .strokes)
+        try container.encode(images, forKey: .images)
+    }
+}
+
+/// A layer that shows another layer's exposed cel delayed by a fixed number
+/// of frames — the Glass Lung mirror rule: the reflection is the *same*
+/// drawing and expression, only its timing lags. It never draws its own cels.
+public struct TwoDLagFollow: Codable, Equatable, Sendable {
+    public var sourceLayerID: UUID
+    public var delayFrames: Int
+
+    public init(sourceLayerID: UUID, delayFrames: Int = 3) {
+        self.sourceLayerID = sourceLayerID
+        self.delayFrames = delayFrames
+    }
+
+    public var isValid: Bool { (0...10_000).contains(delayFrames) }
 }
 
 public enum TwoDLayerKind: String, Codable, Sendable, CaseIterable {
@@ -134,6 +213,9 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     public var opacity: Float
     public var cels: [TwoDCel]
     public var transformKeyframes: [TwoDTransformKeyframe]
+    /// When set, this layer mirrors the source layer's cel `delayFrames`
+    /// later instead of exposing its own cels (see `TwoDLagFollow`).
+    public var follow: TwoDLagFollow?
 
     public init(
         id: UUID = UUID(),
@@ -143,7 +225,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         isVisible: Bool = true,
         opacity: Float = 1,
         cels: [TwoDCel] = [],
-        transformKeyframes: [TwoDTransformKeyframe] = []
+        transformKeyframes: [TwoDTransformKeyframe] = [],
+        follow: TwoDLagFollow? = nil
     ) {
         self.id = id
         self.name = name
@@ -153,6 +236,41 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.opacity = opacity
         self.cels = cels
         self.transformKeyframes = transformKeyframes
+        self.follow = follow
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow
+    }
+
+    // Custom decoding so `.toon2d` files written before lag-follow layers
+    // (no `follow` key) still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decode(TwoDLayerKind.self, forKey: .kind)
+        parentID = try container.decodeIfPresent(UUID.self, forKey: .parentID)
+        isVisible = try container.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+        opacity = try container.decodeIfPresent(Float.self, forKey: .opacity) ?? 1
+        cels = try container.decodeIfPresent([TwoDCel].self, forKey: .cels) ?? []
+        transformKeyframes = try container.decodeIfPresent(
+            [TwoDTransformKeyframe].self, forKey: .transformKeyframes
+        ) ?? []
+        follow = try container.decodeIfPresent(TwoDLagFollow.self, forKey: .follow)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(parentID, forKey: .parentID)
+        try container.encode(isVisible, forKey: .isVisible)
+        try container.encode(opacity, forKey: .opacity)
+        try container.encode(cels, forKey: .cels)
+        try container.encode(transformKeyframes, forKey: .transformKeyframes)
+        try container.encodeIfPresent(follow, forKey: .follow)
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -307,7 +425,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func removeLeafLayer(_ id: UUID) -> Bool {
         guard let index = layers.firstIndex(where: { $0.id == id }),
-              !layers.contains(where: { $0.parentID == id }) else {
+              !layers.contains(where: { $0.parentID == id }),
+              !layers.contains(where: { $0.follow?.sourceLayerID == id }) else {
             return false
         }
         layers.remove(at: index)
@@ -317,7 +436,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public mutating func setCel(_ cel: TwoDCel, forLayer id: UUID) -> Bool {
         guard (startFrame...endFrame).contains(cel.frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
-              cel.strokes.allSatisfy(\.isValid) else {
+              cel.strokes.allSatisfy(\.isValid),
+              cel.images.allSatisfy(\.isValid) else {
             return false
         }
         if let index = layers[layerIndex].cels.firstIndex(where: { $0.frame == cel.frame }) {
@@ -388,7 +508,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
               !layers[layerIndex].cels.contains(where: { $0.frame == targetFrame }) else {
             return false
         }
-        layers[layerIndex].cels.append(TwoDCel(frame: targetFrame, strokes: source.strokes))
+        layers[layerIndex].cels.append(
+            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images)
+        )
         layers[layerIndex].cels.sort { $0.frame < $1.frame }
         return true
     }
@@ -544,8 +666,24 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             }
             guard Set(layer.cels.map(\.frame)).count == layer.cels.count,
                   layer.cels.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
-                  layer.cels.allSatisfy({ $0.strokes.allSatisfy(\.isValid) }) else {
-                throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames or strokes")
+                  layer.cels.allSatisfy({ $0.strokes.allSatisfy(\.isValid) }),
+                  layer.cels.allSatisfy({ $0.images.allSatisfy(\.isValid) }) else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames, strokes or images")
+            }
+            if let follow = layer.follow {
+                guard follow.isValid, follow.sourceLayerID != layer.id,
+                      ids.contains(follow.sourceLayerID) else {
+                    throw TwoDAnimationDocumentError.invalidDocument("layer follow source is missing, self-referential or has an invalid delay")
+                }
+                var seen = Set<UUID>([layer.id])
+                var next: UUID? = follow.sourceLayerID
+                while let id = next {
+                    guard seen.insert(id).inserted,
+                          let source = layers.first(where: { $0.id == id }) else {
+                        throw TwoDAnimationDocumentError.invalidDocument("layer follow chain contains a cycle")
+                    }
+                    next = source.follow?.sourceLayerID
+                }
             }
             guard Set(layer.transformKeyframes.map(\.frame)).count == layer.transformKeyframes.count,
                   layer.transformKeyframes.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),

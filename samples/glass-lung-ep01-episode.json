@@ -1,0 +1,184 @@
+{
+  "characterLocks": [
+    "Kai: short messy dark black hair like the color concept board; never white/silver/platinum. Olive/khaki work jacket, blue work pants.",
+    "Mara: short dark bob, maroon/burgundy suit.",
+    "Mirror rule: reflection only lags in timing; exact same facial expression as Kai, no independent smile."
+  ],
+  "drawingRate": 12,
+  "episode": "EP01 - The Second Shadow",
+  "fps": 24,
+  "project": "GLASS LUNG",
+  "scenes": [
+    {
+      "clipFile": "glass-lung-ep01-cold-open.mp4",
+      "durationSeconds": 15,
+      "id": "cold-open",
+      "sheetFile": "01_sheet_the_awakening.png",
+      "status": "done",
+      "title": "Cold Open"
+    },
+    {
+      "clipFile": "glass-lung-ep01-mirror-anomaly.mp4",
+      "durationSeconds": 12,
+      "id": "mirror-anomaly",
+      "sheetFile": "04_sheet_the_mirror_anomaly.png",
+      "status": "done",
+      "title": "Mirror Anomaly"
+    },
+    {
+      "clipFile": "glass-lung-ep01-transit.mp4",
+      "durationSeconds": 15,
+      "id": "transit",
+      "sheetFile": "07_sheet_transit_subway_delay.png",
+      "status": "done",
+      "title": "Transit"
+    },
+    {
+      "clipFile": "glass-lung-ep01-plant7.mp4",
+      "durationSeconds": 15,
+      "id": "plant-7",
+      "sheetFile": "00_concept_board_60min.png",
+      "status": "done",
+      "title": "Plant 7"
+    },
+    {
+      "clipFile": "glass-lung-ep01-glass-slide-discovery.mp4",
+      "durationSeconds": 15,
+      "id": "glass-slide",
+      "sheetFile": "00_concept_board_60min.png",
+      "status": "done",
+      "title": "Glass Slide Discovery"
+    },
+    {
+      "clipFile": "glass-lung-ep01-archive-discovery.mp4",
+      "durationSeconds": 15,
+      "id": "archive",
+      "sheetFile": "05_sheet_the_archive_discovery.png",
+      "status": "done",
+      "title": "Archive Discovery"
+    },
+    {
+      "clipFile": "glass-lung-ep01-tearing-wall.mp4",
+      "durationSeconds": 15,
+      "id": "tearing-wall",
+      "sheetFile": "08_sheet_the_tearing_wall.png",
+      "status": "done",
+      "title": "Tearing Wall"
+    },
+    {
+      "id": "catwalk-discovery",
+      "notes": "Blocked on the 7-day video generation limit; refs and brief saved for an exact retry.",
+      "sheetFile": "09_sheet_the_catwalk_discovery.png",
+      "status": "blocked",
+      "title": "Catwalk Discovery"
+    },
+    {
+      "id": "approaching-shadow",
+      "sheetFile": "10_sheet_the_approaching_shadow.png",
+      "status": "not-started",
+      "title": "The Approaching Shadow"
+    },
+    {
+      "id": "inspection",
+      "sheetFile": "11_sheet_the_inspection.png",
+      "status": "not-started",
+      "title": "The Inspection"
+    },
+    {
+      "id": "escape-attempt",
+      "sheetFile": "12_sheet_the_escape_attempt.png",
+      "status": "not-started",
+      "title": "The Escape Attempt"
+    },
+    {
+      "id": "stairwell-flight",
+      "sheetFile": "13_sheet_the_stairwell_flight.png",
+      "status": "not-started",
+      "title": "The Stairwell Flight"
+    },
+    {
+      "id": "lower-hatch",
+      "sheetFile": "14_sheet_the_lower_hatch.png",
+      "status": "not-started",
+      "title": "The Lower Hatch"
+    },
+    {
+      "id": "utility-crawl",
+      "sheetFile": "15_sheet_the_utility_crawl.png",
+      "status": "not-started",
+      "title": "The Utility Crawl"
+    },
+    {
+      "id": "vertical-climb",
+      "sheetFile": "16_sheet_vertical_climb.png",
+      "status": "not-started",
+      "title": "Vertical Climb"
+    },
+    {
+      "id": "upper-mezzanine",
+      "sheetFile": "17_sheet_the_upper_mezzanine.png",
+      "status": "not-started",
+      "title": "The Upper Mezzanine"
+    },
+    {
+      "id": "louvers",
+      "sheetFile": "18_sheet_peering_through_the_louvers.png",
+      "status": "not-started",
+      "title": "Peering Through the Louvers"
+    },
+    {
+      "id": "overheard-command",
+      "sheetFile": "19_sheet_the_overheard_command.png",
+      "status": "not-started",
+      "title": "The Overheard Command"
+    },
+    {
+      "id": "discovery-recoil",
+      "sheetFile": "20_sheet_the_discovery_recoil.png",
+      "status": "not-started",
+      "title": "The Discovery Recoil"
+    },
+    {
+      "id": "system-core",
+      "sheetFile": "21_sheet_into_the_system_core.png",
+      "status": "not-started",
+      "title": "Into the System Core"
+    },
+    {
+      "id": "central-core",
+      "sheetFile": "22_sheet_reaching_the_central_core.png",
+      "status": "not-started",
+      "title": "Reaching the Central Core"
+    },
+    {
+      "id": "confrontation",
+      "sheetFile": "23_sheet_the_confrontation.png",
+      "status": "not-started",
+      "title": "The Confrontation"
+    },
+    {
+      "id": "iteration-14",
+      "sheetFile": "24_sheet_iteration_14.png",
+      "status": "not-started",
+      "title": "Iteration 14"
+    },
+    {
+      "id": "final-stand",
+      "sheetFile": "25_sheet_the_final_stand.png",
+      "status": "not-started",
+      "title": "The Final Stand"
+    },
+    {
+      "id": "circuit-smash",
+      "sheetFile": "26_sheet_the_circuit_smash.png",
+      "status": "not-started",
+      "title": "The Circuit Smash"
+    },
+    {
+      "id": "reset",
+      "sheetFile": "27_sheet_the_reset.png",
+      "status": "not-started",
+      "title": "The Reset"
+    }
+  ]
+}

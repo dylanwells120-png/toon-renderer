@@ -30,6 +30,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
     private let holdLabel = NSTextField(labelWithString: "Hold: –")
+    private let lagField = NSTextField(string: "3")
     private let fpsField = NSTextField(string: "24")
     private let startFrameField = NSTextField(string: "0")
     private let endFrameField = NSTextField(string: "47")
@@ -355,6 +356,117 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         markChanged()
     }
 
+    /// Imports production sheets / generated frames as raster cels on the
+    /// selected layer. Multiple images become consecutive drawings held on
+    /// twos starting at the current frame.
+    @objc private func importRasterImages() {
+        guard let selectedLayerID else {
+            showError("No Layer Selected", "Select a layer before importing images.")
+            return
+        }
+        stopPlayback()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = "Choose sheet or frame images to import as cels (held on twos)."
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let paths = panel.urls.map { storedPath(for: $0) }
+        let previous = document
+        let imported: Bool
+        if paths.count == 1, let url = panel.urls.first,
+           let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 {
+            let scale = min(
+                CGFloat(document.width) / image.size.width,
+                CGFloat(document.height) / image.size.height
+            )
+            let size = TwoDPoint(
+                Float(image.size.width * scale), Float(image.size.height * scale)
+            )
+            let origin = TwoDPoint(
+                (Float(document.width) - size.x) / 2,
+                (Float(document.height) - size.y) / 2
+            )
+            imported = document.importRasterImage(
+                TwoDRasterImage(filePath: paths[0], position: origin, size: size),
+                toLayer: selectedLayerID,
+                atFrame: currentFrame
+            )
+        } else {
+            imported = document.importRasterSequence(
+                filePaths: paths,
+                toLayer: selectedLayerID,
+                startingAtFrame: currentFrame,
+                holdFrames: 2
+            )
+        }
+        guard imported else {
+            showError("Could Not Import Images", "The images could not be placed on this layer at frame \(currentFrame).")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    private func storedPath(for url: URL) -> String {
+        guard let documentURL else { return url.path }
+        let folder = documentURL.deletingLastPathComponent().path
+        if url.path.hasPrefix(folder + "/") {
+            return String(url.path.dropFirst(folder.count + 1))
+        }
+        return url.path
+    }
+
+    /// Adds a mirror layer following the selected layer, delayed by the Lag
+    /// field — same drawing and expression, only the timing lags. When the
+    /// selected layer already is a mirror, updates its delay instead.
+    @objc private func addMirrorLag() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }) else {
+            showError("No Layer Selected", "Select the layer the mirror should follow.")
+            return
+        }
+        guard let delay = Int(lagField.stringValue), (0...10_000).contains(delay) else {
+            showError("Invalid Lag", "Enter a whole number of frames, 0 or more.")
+            return
+        }
+        let previous = document
+        if layer.follow != nil {
+            guard document.setLagDelay(delay, forLayer: selectedLayerID) else {
+                showError("Could Not Set Lag", "The mirror delay could not be updated.")
+                return
+            }
+        } else {
+            guard let mirrorID = document.addLagFollowLayer(
+                name: "Mirror (lag \(delay))",
+                following: selectedLayerID,
+                delayFrames: delay,
+                opacity: 0.85
+            ) else {
+                showError("Could Not Add Mirror", "The mirror layer could not be created.")
+                return
+            }
+            self.selectedLayerID = mirrorID
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func exportCelpack() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(document.name).celpack"
+        if let documentURL {
+            panel.directoryURL = documentURL.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try document.saveCelpack(to: url)
+        } catch {
+            showError("Could Not Export Celpack", error.localizedDescription)
+        }
+    }
+
     @objc private func removeLayer() {
         guard let selectedLayerID else { return }
         let previous = document
@@ -524,6 +636,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         isUpdatingControls = false
         canvasView.document = document
+        canvasView.documentBaseURL = documentURL?.deletingLastPathComponent()
         canvasView.selectedLayerID = selectedLayerID
         canvasView.currentFrame = currentFrame
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
@@ -626,7 +739,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Hold −", #selector(decreaseHold)),
             makeButton("Hold +", #selector(increaseHold)),
             holdLabel,
+            makeButton("Import Image…", #selector(importRasterImages)),
+            labeledControl("Lag", lagField),
+            makeButton("Add Mirror Lag", #selector(addMirrorLag)),
+            makeButton("Export Celpack…", #selector(exportCelpack)),
         ]))
+        lagField.alignment = .center
+        lagField.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        lagField.toolTip = "Mirror delay in frames (3 = the Glass Lung reflection lag)"
 
         let playbackRow = makeToolbarRow([
             makeButton("‹", #selector(previousFrame)),
@@ -812,6 +932,9 @@ private final class TwoDCanvasView: NSView {
     var brushColor = Vec4(0, 0, 0, 1)
     var brushWidth: Float = 4
     var onStrokeFinished: ((TwoDStroke) -> Void)?
+    /// Folder relative raster paths resolve against (the .toon2d folder).
+    var documentBaseURL: URL? { didSet { imageCache.removeAll(); needsDisplay = true } }
+    private var imageCache: [String: NSImage] = [:]
     private var activePoints: [TwoDPoint] = []
 
     override var isFlipped: Bool { true }
@@ -831,7 +954,8 @@ private final class TwoDCanvasView: NSView {
 
         guard rect.width > 0, rect.height > 0 else { return }
         if onionSkinEnabled, let selectedLayerID,
-           let selected = document.layers.first(where: { $0.id == selectedLayerID }) {
+           let selected = document.layers.first(where: { $0.id == selectedLayerID }),
+           selected.follow == nil {
             let cels = selected.cels.sorted { $0.frame < $1.frame }
             let drawingFrame = selected.exposedCel(atFrame: currentFrame)?.frame ?? currentFrame
             let previous = Array(cels.filter { $0.frame < drawingFrame }.suffix(2))
@@ -847,7 +971,8 @@ private final class TwoDCanvasView: NSView {
         for entry in document.flattenedLayers {
             guard isEffectivelyVisible(entry.layer.id),
                   let layer = document.layers.first(where: { $0.id == entry.layer.id }),
-                  let cel = layer.exposedCel(atFrame: currentFrame) else { continue }
+                  let cel = document.resolvedCel(forLayer: layer.id, atFrame: currentFrame)
+            else { continue }
             drawCel(cel, layer: layer, frame: currentFrame, tint: nil)
         }
 
@@ -925,9 +1050,58 @@ private final class TwoDCanvasView: NSView {
 
     private func drawCel(_ cel: TwoDCel, layer: TwoDLayer, frame: Int, tint: Vec4?) {
         let opacity = effectiveOpacity(for: layer.id)
+        if tint == nil {
+            for image in cel.images {
+                drawRasterImage(image, layer: layer, frame: frame, opacity: opacity)
+            }
+        }
         for stroke in cel.strokes {
             drawStroke(stroke, layer: layer, frame: frame, tint: tint, opacity: opacity)
         }
+    }
+
+    private func drawRasterImage(
+        _ raster: TwoDRasterImage, layer: TwoDLayer, frame: Int, opacity: Float
+    ) {
+        let url = raster.filePath.hasPrefix("/")
+            ? URL(fileURLWithPath: raster.filePath)
+            : documentBaseURL?.appendingPathComponent(raster.filePath)
+        guard let url else { return }
+        let image: NSImage
+        if let cached = imageCache[url.path] {
+            image = cached
+        } else if let loaded = NSImage(contentsOf: url) {
+            imageCache[url.path] = loaded
+            image = loaded
+        } else {
+            return
+        }
+        guard let origin = document.worldPoint(raster.position, onLayer: layer.id, atFrame: frame),
+              let corner = document.worldPoint(
+                TwoDPoint(raster.position.x + raster.size.x, raster.position.y + raster.size.y),
+                onLayer: layer.id, atFrame: frame
+              ) else { return }
+        let rect = artboardRect
+        let mapped = NSRect(
+            x: rect.minX + CGFloat(min(origin.x, corner.x)) / CGFloat(document.width) * rect.width,
+            y: rect.minY + CGFloat(min(origin.y, corner.y)) / CGFloat(document.height) * rect.height,
+            width: CGFloat(abs(corner.x - origin.x)) / CGFloat(document.width) * rect.width,
+            height: CGFloat(abs(corner.y - origin.y)) / CGFloat(document.height) * rect.height
+        )
+        guard mapped.width > 0, mapped.height > 0 else { return }
+        // This view is flipped; flip back locally so the image is upright.
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: 0, yBy: mapped.maxY)
+        transform.scaleX(by: 1, yBy: -1)
+        transform.concat()
+        image.draw(
+            in: NSRect(x: mapped.minX, y: 0, width: mapped.width, height: mapped.height),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: CGFloat(opacity * raster.opacity)
+        )
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawStroke(

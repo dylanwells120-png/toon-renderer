@@ -43,8 +43,37 @@ redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
 and pivot if you need them. Save the stage as a `.toon2d` file. A 3D
 production starts a new project with the default scene as Shot 01; save it as
-a `.toonproj` file. Raster import, paint fills, PNG/movie rendering, and
-integration of 2D stages into episode projects are not implemented yet.
+a `.toonproj` file. Paint fills and PNG/movie rendering for 2D are not
+implemented yet.
+
+### Glass Lung production workflow (2D)
+
+The 2D stage now supports the *Glass Lung* pilot workflow:
+
+- **Import Image…** brings production sheets or generated frames into the
+  selected layer as raster cels. One image is fitted to the stage at the
+  current frame; several images become consecutive drawings held **on twos**
+  (2 frames each on the 24 fps timeline), growing the document end frame as
+  needed. Images are stored as file references (relative to the `.toon2d`
+  file when possible), so keep the sheet/frame files next to the document.
+- **Add Mirror Lag** creates a mirror layer that follows the selected layer
+  delayed by the **Lag** field (default 3 frames). The reflection is the
+  *same* drawing and expression, only its timing lags — it never draws its
+  own cels. Select the mirror layer and press the button again to change
+  the delay.
+- **Export Celpack…** writes a `.celpack` JSON manifest describing layers,
+  cels, holds, mirror-lag links, and every referenced asset file, for other
+  tools in the pipeline. Asset files are referenced, not copied.
+- `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
+  (7 finished clips, the blocked catwalk scene, Sheets 10–27 not started,
+  plus the Kai/Mara character locks). In code it is
+  `EpisodeManifest.glassLungEp01()` in `Sources/ToonCore/TwoDProduction.swift`,
+  which also holds the on-twos import timing plan (`TwoDImportTiming`:
+  which source frame becomes each 12 fps drawing on the 24 fps timeline).
+
+Character locks for the show: Kai has short messy dark black hair (never
+white/silver), Mara a short dark bob with a maroon suit, and the mirror
+reflection only lags in timing with Kai's exact expression.
 
 Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
 

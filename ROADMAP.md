@@ -139,6 +139,18 @@ the same drawing data and support parent-child transforms with position,
 rotation, scale, pivot, and keyframes. Documents are validated and saved as
 JSON.
 
-Still to do: raster/image import, fill and cleanup tools, direct X-sheet
-editing and scrolling beyond six layers, reusable rig controls, PNG/movie
-rendering, and integration with `.toonproj` shot and movie assembly workflows.
+Glass Lung upgrade (2026-12-17): raster/image import as cels (single image
+fitted to stage; sequences held on twos, document grows as needed),
+mirror/lag-follow layers (same cel delayed N frames, expression locked —
+the reflection rule), an episode scene-library manifest type with the
+Glass Lung Ep01 library in `samples/glass-lung-ep01-episode.json`, an
+on-twos import timing plan (12 fps drawings on a 24 fps timeline), and
+`.celpack` JSON export. Core logic lives in
+`Sources/ToonCore/TwoDProduction.swift` with tests in
+`Tests/ToonCoreTests/TwoDProductionTests.swift`; old `.toon2d` files
+without image/follow keys still decode.
+
+Still to do: fill and cleanup tools, direct X-sheet editing and scrolling
+beyond six layers, reusable rig controls, PNG/movie rendering for 2D,
+lip-sync visemes, a scene-library panel in the 2D window, and integration
+with `.toonproj` shot and movie assembly workflows.
