@@ -109,7 +109,7 @@ public enum StudioGuide {
         Section(
             title: "Exporting",
             body: """
-            - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes an H.264 MP4 with raster cels, paint, camera, and film look applied. If a soundtrack is attached (Import ▾ Audio…) it is mixed in; otherwise the MP4 is silent.
+            - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes an H.264 MP4 with raster cels, paint, camera, and film look applied. If a soundtrack is attached (Import ▾ Audio…) it is mixed in; otherwise the MP4 is silent. Long exports stream in batches (memory stays bounded), and overwriting an existing movie only replaces it after the new one finishes — a failed export keeps the old movie. Saving a scene copies any imported cels/audio that live elsewhere into a `<scene>-assets/` folder beside the .toon2d, so the scene stays portable when you move it.
             - Assemble Episode… (in the Glass Lung template window) renders every openable scene in story order into one episode MP4 at 1280×720. Assembly is silent for now — attach per-scene audio for scene exports, or add a final mix in an editor.
             - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied; the export dialog starts in Renders/.
             - Save keeps the .toon2d scene in Scenes/; imported images are copied into Assets/ and referenced relative to the studio folder.

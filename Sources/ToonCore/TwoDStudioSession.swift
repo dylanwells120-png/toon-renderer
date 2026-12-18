@@ -277,9 +277,14 @@ public struct TwoDStudioSession: Sendable {
                 "no current .toon2d path; pass path to save"
             )
         }
-        try documentRequired().save(to: documentURL)
+        var document = try documentRequired()
+        let report = try document.saveRebasingAssets(
+            to: documentURL, previousDocumentURL: documentURL)
+        self.document = document
         isDirty = false
-        return ["saved": documentURL.path]
+        return ["saved": documentURL.path,
+                "assets_copied": report.copiedFiles.count,
+                "paths_rebased": report.rewrittenPaths]
     }
 
     private mutating func saveTo(path: String, overwrite: Bool) throws -> [String: Any] {
@@ -293,10 +298,18 @@ public struct TwoDStudioSession: Sendable {
                 "destination already exists; pass overwrite=true to replace it"
             )
         }
-        try documentRequired().save(to: url)
+        var document = try documentRequired()
+        // Rebase imported assets (absolute paths from a pre-save
+        // import, relative paths from the old folder) so the saved
+        // document stays portable wherever it now lives.
+        let report = try document.saveRebasingAssets(
+            to: url, previousDocumentURL: documentURL)
+        self.document = document
         documentURL = url
         isDirty = false
-        return ["saved": url.path]
+        return ["saved": url.path,
+                "assets_copied": report.copiedFiles.count,
+                "paths_rebased": report.rewrittenPaths]
     }
 
     private mutating func buildScene(_ arguments: [String: Any]) throws {
@@ -937,6 +950,14 @@ public struct TwoDStudioSession: Sendable {
             "first_file": plan.frameNumbers.first.map { plan.fileName(forFrame: $0) } ?? "",
             "look": Self.lookDictionary(document.look),
             "camera_keyframes": document.cameraKeyframes.count,
+            "has_audio": TwoDMovieAudioStatus.resolve(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+            ).hasAudio,
+            "audio": TwoDMovieAudioStatus.resolve(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+            ).message,
         ]
     }
 
@@ -1128,7 +1149,9 @@ public struct TwoDStudioSession: Sendable {
         var savedPath: String?
         let shouldSave = Self.bool(arguments, "save") ?? openedFromFile
         if shouldSave, let documentURL {
-            try document.save(to: documentURL)
+            try document.saveRebasingAssets(
+                to: documentURL, previousDocumentURL: documentURL)
+            self.document = document
             isDirty = false
             savedPath = documentURL.path
         }

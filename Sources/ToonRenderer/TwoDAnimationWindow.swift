@@ -253,6 +253,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     @discardableResult
     private func saveDocument(forceDialog: Bool = false) -> Bool {
+        let previousDocumentURL = documentURL
         if forceDialog || documentURL == nil {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [Self.documentType]
@@ -269,7 +270,15 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         guard let documentURL else { return false }
         do {
-            try document.save(to: documentURL)
+            // Rebase imported assets so the saved scene is portable:
+            // imports made before the first save stored paths relative
+            // to the workspace Scenes folder (or absolute), and saving
+            // elsewhere must copy/rewrite them, not strand them.
+            let previousURL = previousDocumentURL
+                ?? StudioWorkspace.scenesURL
+                    .appendingPathComponent("untitled.toon2d")
+            try document.saveRebasingAssets(
+                to: documentURL, previousDocumentURL: previousURL)
             isDirty = false
             updateTitle()
             return true
@@ -965,7 +974,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     let alert = NSAlert()
                     alert.messageText = "Movie Exported"
                     alert.informativeText =
-                        "\(path)\nPNG frames are in the matching -frames folder." + (document.audioFilePath == nil ? " The MP4 is silent — Import ▾ → Audio… attaches a soundtrack." : " Soundtrack mixed in.")
+                        "\(path)\nPNG frames are in the matching -frames folder." + ((result["has_audio"] as? Bool) == true ? " Soundtrack mixed in." : " The MP4 is silent — Import ▾ → Audio… attaches a soundtrack.")
                     alert.beginSheetModal(for: window, completionHandler: nil)
                 }
             } catch {

@@ -1138,22 +1138,16 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         }
     }
 
+    /// Write the document JSON. Absolute asset paths are rebased first
+    /// (copied beside the document, rewritten relative) so importing
+    /// before the first save can never leave a non-portable document
+    /// on disk; relative paths are assumed destination-relative here.
+    /// Callers that know the document's previous home should use
+    /// `saveRebasingAssets(to:previousDocumentURL:)` so relative paths
+    /// from the old folder are rebased too.
     public func save(to url: URL) throws {
-        do {
-            try validate()
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(self)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try data.write(to: url, options: .atomic)
-        } catch let error as TwoDAnimationDocumentError {
-            throw error
-        } catch {
-            throw TwoDAnimationDocumentError.writeFailed(error.localizedDescription)
-        }
+        let (rebased, _) = try rebasingAssets(forSaveTo: url)
+        try rebased.writeJSON(to: url)
     }
 
     public static func load(from url: URL) throws -> TwoDAnimationDocument {

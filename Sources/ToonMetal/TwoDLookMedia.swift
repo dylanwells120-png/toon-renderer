@@ -696,93 +696,127 @@ public enum TwoDLookMedia {
         public var plan: TwoDMovieExportPlan
         public var movieURL: URL
         public var frameURLs: [URL]
+        /// Real audio outcome (soundtrack muxed, silent, or missing).
+        public var audio: TwoDMovieAudioStatus
     }
 
     /// Renders every planned frame to PNGs in `framesDirectory`, then
     /// encodes an H.264 MP4 at `movieURL`. When the document has a
     /// soundtrack (`audioFilePath`, resolved against
     /// `documentDirectory`) it is mixed into the MP4; otherwise silent.
+    ///
+    /// Streaming + atomic: frames render in bounded batches (parallel
+    /// within a batch, PNGs written as they render, batch released
+    /// before the next) and the writer appends incrementally with
+    /// backpressure, so a multi-thousand-frame export holds only one
+    /// batch of frames in memory. The movie is encoded to a temporary
+    /// file beside the destination and replaces it only after success,
+    /// so a failed overwrite keeps the previous movie.
     public static func exportMovie(
         document: TwoDAnimationDocument,
         plan: TwoDMovieExportPlan,
         movieURL: URL,
         framesDirectory: URL,
         documentDirectory: URL?,
-        overwrite: Bool = false
+        overwrite: Bool = false,
+        progress: ((Int, Int) -> Void)? = nil
     ) throws -> MovieExport {
         let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: movieURL.path) {
-            guard overwrite else { throw TwoDLookMediaError.outputExists(movieURL) }
-            try fileManager.removeItem(at: movieURL)
+        if fileManager.fileExists(atPath: movieURL.path), !overwrite {
+            throw TwoDLookMediaError.outputExists(movieURL)
         }
         try fileManager.createDirectory(
             at: framesDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(
             at: movieURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        // Parallel frame rendering across all cores (0.13.0), ordered
-        // results; PNG writes ride along on the same workers.
+        let audio = TwoDMovieAudioStatus.resolve(
+            document: document, documentDirectory: documentDirectory)
+        let audioURL: URL? = audio.hasAudio
+            ? document.audioFilePath.flatMap { path in
+                path.hasPrefix("/")
+                    ? URL(fileURLWithPath: path)
+                    : documentDirectory?.appendingPathComponent(path)
+            }
+            : nil
+
         let performance = TwoDPerformanceStore.settings
         let cache = TwoDImageCache(performance: performance)
-        let rendered: [(CGImage?, URL, String?)] = TwoDParallel.map(
-            count: plan.frameNumbers.count,
-            threads: performance.resolvedThreads()
-        ) { index in
-            let frame = plan.frameNumbers[index]
-            let url = framesDirectory.appendingPathComponent(
-                plan.fileName(forFrame: frame))
-            guard let image = renderFrame(
-                document: document, frame: frame,
-                width: plan.width, height: plan.height,
-                documentDirectory: documentDirectory,
-                cache: cache, performance: performance
-            ) else { return (nil, url, nil) }
-            do {
-                try writePNG(image, to: url)
-                return (image, url, nil)
-            } catch {
-                return (nil, url, error.localizedDescription)
-            }
-        }
-        var images: [CGImage] = []
+        let batchSize = TwoDExportBatching.batchSize(
+            threads: performance.resolvedThreads(),
+            width: plan.width, height: plan.height)
         var frameURLs: [URL] = []
-        for (index, entry) in rendered.enumerated() {
-            if let message = entry.2 {
-                throw TwoDLookMediaError.renderFailed(message)
+        frameURLs.reserveCapacity(plan.frameNumbers.count)
+        var batchStart = 0
+        var batch: [CGImage?] = []
+        var batchError: String?
+
+        // The writer pulls frames in order; each pull renders the
+        // bounded batch containing that frame across all cores first.
+        func frame(at index: Int) -> CGImage? {
+            if index < batchStart || index >= batchStart + batch.count {
+                batchStart = index
+                let count = min(batchSize, plan.frameNumbers.count - index)
+                let rendered: [(CGImage?, URL, String?)] = TwoDParallel.map(
+                    count: count, threads: performance.resolvedThreads()
+                ) { offset in
+                    let frame = plan.frameNumbers[index + offset]
+                    let url = framesDirectory.appendingPathComponent(
+                        plan.fileName(forFrame: frame))
+                    guard let image = renderFrame(
+                        document: document, frame: frame,
+                        width: plan.width, height: plan.height,
+                        documentDirectory: documentDirectory,
+                        cache: cache, performance: performance
+                    ) else { return (nil, url, nil) }
+                    do {
+                        try writePNG(image, to: url)
+                        return (image, url, nil)
+                    } catch {
+                        return (image, url, error.localizedDescription)
+                    }
+                }
+                batch = rendered.map(\.0)
+                for entry in rendered {
+                    frameURLs.append(entry.1)
+                    if batchError == nil { batchError = entry.2 }
+                }
             }
-            guard let image = entry.0 else {
-                throw TwoDLookMediaError.renderFailed(
-                    "frame \(plan.frameNumbers[index]) did not render")
-            }
-            images.append(image)
-            frameURLs.append(entry.1)
+            progress?(index + 1, plan.frameNumbers.count)
+            return batch[index - batchStart]
         }
-        let audioURL = document.audioFilePath.flatMap { path -> URL? in
-            let url = path.hasPrefix("/")
-                ? URL(fileURLWithPath: path)
-                : documentDirectory?.appendingPathComponent(path)
-            return url.flatMap {
-                FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
-            }
-        }
-        if let audioURL {
-            let silentURL = movieURL.deletingPathExtension()
-                .appendingPathExtension("silent.mp4")
-            try? FileManager.default.removeItem(at: silentURL)
+
+        let finalTempURL = TwoDAtomicReplace.temporaryURL(for: movieURL)
+        let silentTempURL = audioURL == nil
+            ? finalTempURL
+            : TwoDAtomicReplace.temporaryURL(for: movieURL)
+        do {
             try writeMP4(
-                images: images, fps: plan.fps,
-                width: plan.width, height: plan.height, to: silentURL)
-            defer { try? FileManager.default.removeItem(at: silentURL) }
-            try muxAudio(
-                videoURL: silentURL, audioURL: audioURL,
-                durationSeconds: Double(images.count) / plan.fps,
-                outputURL: movieURL)
-        } else {
-            try writeMP4(
-                images: images, fps: plan.fps,
-                width: plan.width, height: plan.height, to: movieURL)
+                frameCount: plan.frameNumbers.count, fps: plan.fps,
+                width: plan.width, height: plan.height, to: silentTempURL
+            ) { index in frame(at: index) }
+            if let batchError {
+                throw TwoDLookMediaError.renderFailed(batchError)
+            }
+            if let audioURL {
+                try muxAudio(
+                    videoURL: silentTempURL, audioURL: audioURL,
+                    durationSeconds: Double(plan.frameNumbers.count) / plan.fps,
+                    outputURL: finalTempURL)
+                TwoDAtomicReplace.discard(silentTempURL)
+            }
+            try TwoDAtomicReplace.replace(
+                temporary: finalTempURL, destination: movieURL)
+        } catch {
+            TwoDAtomicReplace.discard(finalTempURL)
+            if silentTempURL != finalTempURL {
+                TwoDAtomicReplace.discard(silentTempURL)
+            }
+            throw error
         }
-        return MovieExport(plan: plan, movieURL: movieURL, frameURLs: frameURLs)
+        return MovieExport(
+            plan: plan, movieURL: movieURL,
+            frameURLs: frameURLs, audio: audio)
     }
 
     /// One scene in an episode assembly render.
@@ -812,9 +846,8 @@ public enum TwoDLookMedia {
         guard !scenes.isEmpty else {
             throw TwoDLookMediaError.renderFailed("no scenes to assemble")
         }
-        if FileManager.default.fileExists(atPath: movieURL.path) {
-            guard overwrite else { throw TwoDLookMediaError.outputExists(movieURL) }
-            try FileManager.default.removeItem(at: movieURL)
+        if FileManager.default.fileExists(atPath: movieURL.path), !overwrite {
+            throw TwoDLookMediaError.outputExists(movieURL)
         }
         try FileManager.default.createDirectory(
             at: movieURL.deletingLastPathComponent(),
@@ -826,20 +859,23 @@ public enum TwoDLookMedia {
                 work.append((index, frame))
             }
         }
-        let silentURL = audioURL == nil ? movieURL
-            : movieURL.deletingPathExtension().appendingPathExtension("silent.mp4")
-        if audioURL != nil {
-            try? FileManager.default.removeItem(at: silentURL)
-        }
+        // Encode beside the destination, replace only on success:
+        // a failed assembly must not destroy the previous episode.
+        let finalTempURL = TwoDAtomicReplace.temporaryURL(for: movieURL)
+        let silentURL = audioURL == nil
+            ? finalTempURL
+            : TwoDAtomicReplace.temporaryURL(for: movieURL)
         // Batch-parallel rendering (0.13.0): the writer pulls frames in
         // order; each batch renders across all cores first, so memory
         // stays bounded (~4 batches of frames) on long episodes.
         let performance = TwoDPerformanceStore.settings
         let cache = TwoDImageCache(performance: performance)
-        let batchSize = max(performance.resolvedThreads() * 4, 8)
+        let batchSize = TwoDExportBatching.batchSize(
+            threads: performance.resolvedThreads(), width: width, height: height)
         var batchStart = 0
         var batch: [CGImage?] = []
-        try writeMP4(frameCount: work.count, fps: fps, width: width, height: height, to: silentURL) { index in
+        do {
+            try writeMP4(frameCount: work.count, fps: fps, width: width, height: height, to: silentURL) { index in
             if index < batchStart || index >= batchStart + batch.count {
                 batchStart = index
                 let count = min(batchSize, work.count - index)
@@ -858,12 +894,21 @@ public enum TwoDLookMedia {
             progress?(index + 1, work.count)
             return batch[index - batchStart]
         }
-        if let audioURL {
-            defer { try? FileManager.default.removeItem(at: silentURL) }
-            try muxAudio(
-                videoURL: silentURL, audioURL: audioURL,
-                durationSeconds: Double(work.count) / fps,
-                outputURL: movieURL)
+            if let audioURL {
+                try muxAudio(
+                    videoURL: silentURL, audioURL: audioURL,
+                    durationSeconds: Double(work.count) / fps,
+                    outputURL: finalTempURL)
+                TwoDAtomicReplace.discard(silentURL)
+            }
+            try TwoDAtomicReplace.replace(
+                temporary: finalTempURL, destination: movieURL)
+        } catch {
+            TwoDAtomicReplace.discard(finalTempURL)
+            if silentURL != finalTempURL {
+                TwoDAtomicReplace.discard(silentURL)
+            }
+            throw error
         }
     }
 
@@ -1202,7 +1247,9 @@ public enum TwoDLookToolRunner {
             "width": plan.width,
             "height": plan.height,
             "duration_seconds": plan.durationSeconds,
-            "audio": "none (silent MP4; add sound in an editor)",
+            "has_audio": export.audio.hasAudio,
+            "audio_file": export.audio.fileName as Any? ?? NSNull(),
+            "audio": export.audio.message,
         ] as [String: Any]
     }
 

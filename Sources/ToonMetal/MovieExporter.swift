@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import ImageIO
+import ToonCore
 
 public struct MovieAudioSource: Sendable {
     public var url: URL
@@ -97,17 +98,20 @@ public enum MovieExporter {
             throw MovieExporterError.invalidSettings
         }
         let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: outputURL.path) {
-            guard overwrite else { throw MovieExporterError.outputExists(outputURL) }
-            try fileManager.removeItem(at: outputURL)
+        if fileManager.fileExists(atPath: outputURL.path), !overwrite {
+            throw MovieExporterError.outputExists(outputURL)
         }
         try fileManager.createDirectory(
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
 
+        // Encode to temporaries beside the destination and replace it
+        // only after success, so a failed/cancelled overwrite keeps
+        // the previous movie.
+        let finalTempURL = TwoDAtomicReplace.temporaryURL(for: outputURL)
         let videoURL = audio.isEmpty
-            ? outputURL
+            ? finalTempURL
             : outputURL.deletingLastPathComponent()
                 .appendingPathComponent(".toon-movie-\(UUID().uuidString).mov")
 
@@ -128,13 +132,17 @@ public enum MovieExporter {
                     frameCount: frames.count,
                     frameRate: frameRate,
                     videoURL: videoURL,
-                    outputURL: outputURL,
+                    outputURL: finalTempURL,
                     isCancelled: isCancelled
                 )
             }
+            guard !isCancelled() else { throw MovieExporterError.cancelled }
+            try TwoDAtomicReplace.replace(
+                temporary: finalTempURL, destination: outputURL)
         } catch let exportError {
             var cleanupFailures: [String] = []
-            let cleanupURLs = videoURL == outputURL ? [outputURL] : [outputURL, videoURL]
+            let cleanupURLs = videoURL == finalTempURL
+                ? [finalTempURL] : [finalTempURL, videoURL]
             for url in cleanupURLs where fileManager.fileExists(atPath: url.path) {
                 do {
                     try fileManager.removeItem(at: url)
@@ -149,7 +157,7 @@ public enum MovieExporter {
             }
             throw exportError
         }
-        if videoURL != outputURL, fileManager.fileExists(atPath: videoURL.path) {
+        if videoURL != finalTempURL, fileManager.fileExists(atPath: videoURL.path) {
             do {
                 try fileManager.removeItem(at: videoURL)
             } catch {
@@ -334,6 +342,8 @@ public enum MovieExporter {
         var mixParameters: [AVMutableAudioMixInputParameters] = []
         for source in audio {
             guard !isCancelled() else { throw MovieExporterError.cancelled }
+            try TwoDAtomicReplace.replace(
+                temporary: finalTempURL, destination: outputURL)
             let asset = AVURLAsset(url: source.url)
             let tracks = try await asset.loadTracks(withMediaType: .audio)
             guard let sourceTrack = tracks.first else {

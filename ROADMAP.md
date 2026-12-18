@@ -437,3 +437,22 @@ light-shaft hold. Template manifest now marks The Utility Crawl
 it in story order after Sheet 14 (shape sample
 `glass-lung-utility-crawl.toon2d` stays as timing reference only).
 Guide/README updated. Version 0.16.0 -> 0.17.0 build 25.
+## Export safety fixes (0.17.1, 2026-12-18)
+
+Code-review fixes: (1) 2D movie export streams in bounded batches
+(parallel within batch, PNGs written as frames render, writer
+backpressure) instead of retaining every CGImage — in-flight pixels
+capped by a 512 MiB budget in `TwoDExportBatching`; episode assembly
+uses the same batch sizing. (2) Movie/episode/3D exports encode to a
+temporary file beside the destination and atomically replace it only
+on success (`TwoDAtomicReplace`, rename(2)), so a failed overwrite
+keeps the previous movie; celpack/document writes were already
+atomic. (3) Saving rebases asset paths: absolute or non-portable
+imports are copied into `<scene>-assets/` beside the .toon2d and
+rewritten relative (sibling `Assets/` workspace paths stay portable),
+in the app, MCP session, and plain `save(to:)`; missing files are
+reported, never fatal. (4) MCP movie export reports real audio status
+(`has_audio`, `audio_file`, message) instead of always claiming
+silent; the plan-only response and app alert match. 10 new core tests
+in `TwoDExportSafetyTests`. Version 0.16.0 -> 0.17.1 build 26
+(parent may renumber when rebasing over Sheet 15).

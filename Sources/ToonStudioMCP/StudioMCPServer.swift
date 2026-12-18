@@ -357,7 +357,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_export_movie",
-            "Render the 2D document to a PNG sequence + H.264 MP4 (raster cels, paint fills, camera/parallax, film look; silent — no audio track). Works live and headless. Without path, returns the render plan only. Existing MP4 requires overwrite=true.",
+            "Render the 2D document to a PNG sequence + H.264 MP4 (raster cels, paint fills, camera/parallax, film look; the document soundtrack is muxed in when attached, and the response reports has_audio/audio_file). Works live and headless. Long exports stream in bounded batches and replace the destination only on success. Without path, returns the render plan only. Existing MP4 requires overwrite=true.",
             properties: [
                 "path": property("string", "Absolute output .mp4 path."),
                 "frames_directory": property("string", "PNG sequence folder (default <movie>-frames beside the MP4)."),

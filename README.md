@@ -1149,6 +1149,19 @@ and builds do not verify runtime shader compilation or sustained performance):
     16 GB; Export ▾ Movie… a scene and watch Activity Monitor use all
     cores; Play scrubs smoothly after a second of pre-render. About
     shows the performance summary.
+23. Export safety (0.17.1): export a long scene (or Assemble Episode)
+    and watch memory in Activity Monitor — it should stay bounded
+    (frames stream in batches) instead of climbing per frame. Export
+    over an existing MP4, then cancel/fail an overwrite (e.g. detach
+    the soundtrack file first is not a failure — instead export to a
+    folder you then make read-only mid-export, or simply trust the
+    unit tests) and confirm the previous movie still plays. Import a
+    video/sheet into a brand-new unsaved scene, save it somewhere
+    outside the studio folder, and confirm a `<scene>-assets/` folder
+    appears beside the .toon2d with the cels inside and the scene
+    reopens with art intact after moving both. Attach a soundtrack,
+    export via MCP `studio_2d_export_movie`, and confirm the response
+    says `has_audio: true` with the soundtrack name.
 
 ## What was verified, and what was not
 
