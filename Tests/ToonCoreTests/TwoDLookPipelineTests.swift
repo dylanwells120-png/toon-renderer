@@ -151,6 +151,43 @@ final class TwoDLookPipelineTests: XCTestCase {
         XCTAssertEqual(TwoDFilmLook.none.graded(Vec4(0.5, 0.4, 0.3, 1)).x, 0.5, accuracy: 0.001)
     }
 
+    func testPartialSetLookKeepsGateWeaveAndSeed() throws {
+        var session = TwoDStudioSession()
+        _ = try session.execute(tool: "studio_2d_create", arguments: ["name": "Look Merge"])
+        _ = try session.execute(tool: "studio_2d_set_look", arguments: [
+            "grain": 0.16, "gate_weave": 1.0, "halation": 0.42,
+            "vignette": 0.32, "grade": 0.10, "saturation": 1.22,
+            "contrast": 1.12, "seed": 7,
+        ])
+
+        // Flat partial update keeps gate weave and seed.
+        let flat = try XCTUnwrap(session.execute(
+            tool: "studio_2d_set_look", arguments: ["contrast": 1.2]) as? [String: Any])
+        let look = try XCTUnwrap(flat["look"] as? [String: Any])
+        XCTAssertEqual(look["contrast"] as? Double ?? 0, 1.2, accuracy: 0.001)
+        XCTAssertEqual(look["gate_weave"] as? Double ?? 0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(look["seed"] as? Int, 7)
+        XCTAssertEqual(look["grain"] as? Double ?? 0, 0.16, accuracy: 0.001)
+        XCTAssertEqual(look["saturation"] as? Double ?? 0, 1.22, accuracy: 0.001)
+
+        // A settings object changes only the fields it names.
+        let object = try XCTUnwrap(session.execute(
+            tool: "studio_2d_set_look",
+            arguments: ["look": ["saturation": 1.3]]) as? [String: Any])
+        let look2 = try XCTUnwrap(object["look"] as? [String: Any])
+        XCTAssertEqual(look2["saturation"] as? Double ?? 0, 1.3, accuracy: 0.001)
+        XCTAssertEqual(look2["contrast"] as? Double ?? 0, 1.2, accuracy: 0.001)
+        XCTAssertEqual(look2["gate_weave"] as? Double ?? 0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(look2["seed"] as? Int, 7)
+
+        // A named preset still replaces the whole look.
+        let preset = try XCTUnwrap(session.execute(
+            tool: "studio_2d_set_look", arguments: ["look": "glass-lung"]) as? [String: Any])
+        let look3 = try XCTUnwrap(preset["look"] as? [String: Any])
+        XCTAssertEqual(look3["gate_weave"] as? Double ?? 0, 1.5, accuracy: 0.001)
+        XCTAssertEqual(look3["seed"] as? Int, 404)
+    }
+
     func testLookSpecParsing() throws {
         XCTAssertEqual(try TwoDLookSpec.preset("glass-lung").look(), .glassLung)
         XCTAssertEqual(try TwoDLookSpec.preset("none").look(), .none)

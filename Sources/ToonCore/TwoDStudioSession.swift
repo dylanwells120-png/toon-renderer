@@ -830,8 +830,17 @@ public struct TwoDStudioSession: Sendable {
     private mutating func setLook(_ arguments: [String: Any]) throws -> [String: Any] {
         var document = try documentRequired()
         let look: TwoDFilmLook
+        // A named preset replaces the whole look. A settings object or flat
+        // fields change only the settings they name, so a partial update
+        // keeps gate weave, seed and the other existing values.
         if let value = arguments["look"] {
-            look = try Self.decode(TwoDLookSpec.self, fromJSONObject: value, field: "look").look()
+            let spec = try Self.decode(TwoDLookSpec.self, fromJSONObject: value, field: "look")
+            switch spec {
+            case .preset:
+                look = try spec.look()
+            case .settings(let settings):
+                look = try document.look.applying(settings: settings)
+            }
         } else if let preset = Self.string(arguments, "preset") {
             look = try TwoDLookSpec.preset(preset).look()
         } else {
@@ -845,8 +854,9 @@ public struct TwoDStudioSession: Sendable {
                 throw TwoDSceneBuilderError.invalid(
                     "pass look: \"glass-lung\" / \"none\" / {grain, gate_weave, halation, vignette, grade, saturation, contrast}")
             }
-            look = try TwoDLookSpec.settings(settings).look()
+            look = try document.look.applying(settings: settings)
         }
+
         document.look = look
         try document.validate()
         self.document = document

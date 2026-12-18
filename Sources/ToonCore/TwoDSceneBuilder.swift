@@ -1121,31 +1121,40 @@ public enum TwoDLookSpec: Codable, Equatable, Sendable {
                     "unknown look preset \"\(name)\" (use glass-lung or none, or a settings object)")
             }
         case .settings(let values):
-            var look = TwoDFilmLook.none
-            for (key, value) in values {
-                guard value.isFinite else {
-                    throw TwoDSceneBuilderError.invalid("look \(key) must be finite")
-                }
-                switch key {
-                case "grain", "grain_amount": look.grainAmount = Float(value)
-                case "seed", "grain_seed": look.grainSeed = UInt64(max(value, 0))
-                case "gate_weave", "gate_weave_pixels": look.gateWeavePixels = Float(value)
-                case "halation", "halation_amount": look.halationAmount = Float(value)
-                case "vignette", "vignette_amount": look.vignetteAmount = Float(value)
-                case "grade", "grade_amount": look.gradeAmount = Float(value)
-                case "saturation": look.saturation = Float(value)
-                case "contrast": look.contrast = Float(value)
-                default:
-                    throw TwoDSceneBuilderError.invalid(
-                        "unknown look setting \"\(key)\" (grain, gate_weave, halation, vignette, grade, saturation, contrast, seed)")
-                }
-            }
-            guard look.isValid else {
-                throw TwoDSceneBuilderError.invalid(
-                    "look settings out of range (grain/halation/vignette/grade 0...1, gate_weave 0...16, saturation/contrast 0...3)")
-            }
-            return look
+            return try TwoDFilmLook.none.applying(settings: values)
         }
+    }
+}
+
+public extension TwoDFilmLook {
+    /// Returns this look with only the given settings changed. A partial
+    /// update keeps the fields it does not name (for example gate weave
+    /// and grain seed).
+    func applying(settings values: [String: Double]) throws -> TwoDFilmLook {
+        var look = self
+        for (key, value) in values {
+            guard value.isFinite else {
+                throw TwoDSceneBuilderError.invalid("look \(key) must be finite")
+            }
+            switch key {
+            case "grain", "grain_amount": look.grainAmount = Float(value)
+            case "seed", "grain_seed": look.grainSeed = UInt64(max(value, 0))
+            case "gate_weave", "gate_weave_pixels": look.gateWeavePixels = Float(value)
+            case "halation", "halation_amount": look.halationAmount = Float(value)
+            case "vignette", "vignette_amount": look.vignetteAmount = Float(value)
+            case "grade", "grade_amount": look.gradeAmount = Float(value)
+            case "saturation": look.saturation = Float(value)
+            case "contrast": look.contrast = Float(value)
+            default:
+                throw TwoDSceneBuilderError.invalid(
+                    "unknown look setting \"\(key)\" (grain, gate_weave, halation, vignette, grade, saturation, contrast, seed)")
+            }
+        }
+        guard look.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "look settings out of range (grain/halation/vignette/grade 0...1, gate_weave 0...16, saturation/contrast 0...3)")
+        }
+        return look
     }
 }
 
