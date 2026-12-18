@@ -20,6 +20,8 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
     var onOpenScene: ((EpisodeScene) -> Void)?
     /// Create a fresh preconfigured 2D document from the template.
     var onStartFromTemplate: (() -> Void)?
+    /// Open a tutorial practice scene (samples/tutorial-*.toon2d).
+    var onOpenPracticeFile: ((String) -> Void)?
 
     private var window: NSWindow?
     private var sceneButtons: [NSButton] = []
@@ -113,11 +115,35 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func openExampleAction(_ sender: NSButton) {
-        guard GlassLungTemplate.lessons.indices.contains(sender.tag),
-              let sceneID = GlassLungTemplate.lessons[sender.tag].exampleSceneID,
+        guard GlassLungTemplate.lessons.indices.contains(sender.tag) else { return }
+        let lesson = GlassLungTemplate.lessons[sender.tag]
+        let files = lesson.allExampleFiles
+        if sender.tag >= 1000, files.indices.contains(sender.tag - 1000) {
+            onOpenPracticeFile?(files[sender.tag - 1000])
+            return
+        }
+        if let file = lesson.exampleFile {
+            onOpenPracticeFile?(file)
+            return
+        }
+        guard let sceneID = lesson.exampleSceneID,
               let scene = GlassLungTemplate.scenes.first(where: { $0.id == sceneID })
         else { return }
         onOpenScene?(scene)
+    }
+
+    /// Scroll to a lesson from the coverage checklist. Lessons are in
+    /// the workflow stack in order; approximate by scrolling the
+    /// document view proportionally is fragile, so instead flash the
+    /// lesson heading via its checkbox tooltip target: simplest
+    /// reliable behaviour is to scroll the heading into view.
+    private var lessonHeadings: [Int: NSView] = [:]
+    @objc private func coverageLessonAction(_ sender: NSButton) {
+        guard let heading = lessonHeadings[sender.tag],
+              let scroll = window?.contentView as? NSScrollView
+        else { return }
+        heading.scrollToVisible(heading.bounds)
+        _ = scroll
     }
 
     /// Assemble Episode: render every openable scene in story order to
@@ -280,6 +306,9 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
             title: "Beginner course: make an anime start to finish",
             content: workflowList()))
         stack.addArrangedSubview(section(
+            title: "Feature coverage — every studio feature, taught",
+            content: coverageList()))
+        stack.addArrangedSubview(section(
             title: "Character locks",
             content: bulletList(GlassLungTemplate.characterLocks)))
         stack.addArrangedSubview(section(
@@ -386,7 +415,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
             StudioTheme.styleCheckbox(checkbox)
 
             let heading = NSTextField(
-                labelWithString: "Lesson \(lesson.id). \(lesson.title)")
+                labelWithString: "Lesson \(lesson.id). \(lesson.title)  ·  \(lesson.module)")
             heading.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
             heading.textColor = StudioTheme.textPrimary
             let goal = captionLabel(lesson.goal)
@@ -403,7 +432,39 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
             let feature = captionLabel("In the studio: \(lesson.feature)")
             feature.textColor = StudioTheme.accent
             views.append(feature)
-            if let sceneID = lesson.exampleSceneID,
+            if !lesson.features.isEmpty {
+                views.append(captionLabel(
+                    "Covers: " + lesson.features.map(\.title).joined(separator: " · ")))
+            }
+            for item in lesson.tryIt {
+                views.append(bodyLabel("Try it: \(item)"))
+            }
+            if let file = lesson.exampleFile {
+                let open = ThemedButton(
+                    title: "Open practice: \(file)",
+                    target: self, action: #selector(openExampleAction(_:)))
+                open.tag = index
+                open.image = NSImage(
+                    systemSymbolName: "play.rectangle",
+                    accessibilityDescription: "Open the \(file) practice scene")
+                open.imagePosition = .imageLeading
+                StudioTheme.style(open, as: .secondary)
+                open.toolTip = "Open samples/\(file) in the 2D window"
+                views.append(open)
+                for (offset, extra) in lesson.additionalExampleFiles.enumerated() {
+                    let extraButton = ThemedButton(
+                        title: "Open practice: \(extra)",
+                        target: self, action: #selector(openExampleAction(_:)))
+                    extraButton.tag = 1000 + offset + 1
+                    extraButton.image = NSImage(
+                        systemSymbolName: "play.rectangle",
+                        accessibilityDescription: "Open the \(extra) practice scene")
+                    extraButton.imagePosition = .imageLeading
+                    StudioTheme.style(extraButton, as: .secondary)
+                    extraButton.toolTip = "Open samples/\(extra) in the 2D window"
+                    views.append(extraButton)
+                }
+            } else if let sceneID = lesson.exampleSceneID,
                let scene = GlassLungTemplate.scenes.first(where: { $0.id == sceneID }),
                scene.sampleFile != nil {
                 let open = ThemedButton(
@@ -418,12 +479,55 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
                 open.toolTip = "Open \(scene.sampleFile ?? "") in the 2D window"
                 views.append(open)
             }
+            lessonHeadings[lesson.id] = heading
             let lessonStack = NSStackView(views: views)
             lessonStack.orientation = .vertical
             lessonStack.alignment = .leading
             lessonStack.spacing = StudioTheme.spacingXS
             stack.addArrangedSubview(lessonStack)
             lessonStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
+    }
+
+    /// Every registered studio feature with the lesson(s) teaching
+    /// it; tapping a lesson button scrolls to that lesson. Backed by
+    /// StudioFeatureRegistry — a test keeps coverage at 100%.
+    private func coverageList() -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = StudioTheme.spacingXS
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let summary = captionLabel(
+            "\(StudioFeatureRegistry.coverageSummary) "
+            + "(\(StudioFeatureRegistry.coveragePercent)%) across "
+            + "\(GlassLungTemplate.lessons.count) lessons.")
+        summary.textColor = StudioTheme.accent
+        stack.addArrangedSubview(summary)
+        for category in StudioFeatureRegistry.categories {
+            let header = NSTextField(labelWithString: category)
+            header.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+            header.textColor = StudioTheme.textPrimary
+            stack.addArrangedSubview(header)
+            for feature in StudioFeatureRegistry.all where feature.category == category {
+                var views: [NSView] = [bodyLabel(
+                    feature.isExcluded
+                        ? "—  \(feature.title) (not in tutorial)"
+                        : "✓  \(feature.title)")]
+                for lessonID in feature.lessonIDs {
+                    let button = ThemedButton(
+                        title: "Lesson \(lessonID)",
+                        target: self, action: #selector(coverageLessonAction(_:)))
+                    button.tag = lessonID
+                    StudioTheme.style(button, as: .secondary)
+                    button.toolTip = "Scroll to Lesson \(lessonID)"
+                    views.append(button)
+                }
+                let row = StudioTheme.row(views, spacing: StudioTheme.spacingS)
+                stack.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
         }
         return stack
     }

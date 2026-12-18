@@ -1,0 +1,287 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 47,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-42E96C010064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_001.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C010096",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 6,
+          "id" : "7E570000-0000-4000-8000-42E96C010065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_002.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C010097",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 12,
+          "id" : "7E570000-0000-4000-8000-42E96C010066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_003.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C010098",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 18,
+          "id" : "7E570000-0000-4000-8000-42E96C010067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_004.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C010099",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "7E570000-0000-4000-8000-42E96C010068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_005.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C01009A",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 30,
+          "id" : "7E570000-0000-4000-8000-42E96C010069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_006.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C01009B",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 36,
+          "id" : "7E570000-0000-4000-8000-42E96C01006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_007.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C01009C",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 42,
+          "id" : "7E570000-0000-4000-8000-42E96C01006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_008.jpg",
+              "id" : "7E570000-0000-4000-8000-42E96C01009D",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-42E96C010001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Kai (source)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "follow" : {
+        "delayFrames" : 3,
+        "sourceLayerID" : "7E570000-0000-4000-8000-42E96C010001"
+      },
+      "id" : "7E570000-0000-4000-8000-42E96C010002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mirror (lag 3, same expression)",
+      "opacity" : 0.55,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-42E96C01012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-42E96C010003",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Tutorial — Mirror Lag",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

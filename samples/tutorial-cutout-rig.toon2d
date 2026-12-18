@@ -1,0 +1,448 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 47,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.3529412,
+                "y" : 0.35686275,
+                "z" : 0.22745098
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A0066",
+              "points" : [
+                {
+                  "x" : 820,
+                  "y" : 420
+                },
+                {
+                  "x" : 1100,
+                  "y" : 420
+                },
+                {
+                  "x" : 1140,
+                  "y" : 820
+                },
+                {
+                  "x" : 780,
+                  "y" : 820
+                }
+              ],
+              "shadeColor" : {
+                "w" : 1,
+                "x" : 0.18039216,
+                "y" : 0.3529412,
+                "z" : 0.36862746
+              },
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A0064",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.043137256,
+                "y" : 0.06666667,
+                "z" : 0.078431375
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A0065",
+              "points" : [
+                {
+                  "x" : 820,
+                  "y" : 420
+                },
+                {
+                  "x" : 1100,
+                  "y" : 420
+                },
+                {
+                  "x" : 1140,
+                  "y" : 820
+                },
+                {
+                  "x" : 780,
+                  "y" : 820
+                },
+                {
+                  "x" : 820,
+                  "y" : 420
+                }
+              ],
+              "width" : 8
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2C70088A0001",
+      "isVisible" : true,
+      "kind" : "cutout",
+      "name" : "Torso (cutout parent)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+        {
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A006E",
+          "interpolation" : "ease_in_out",
+          "transform" : {
+            "pivot" : {
+              "x" : 960,
+              "y" : 820
+            },
+            "position" : {
+              "x" : -160,
+              "y" : 0
+            },
+            "rotationDegrees" : 0,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        },
+        {
+          "frame" : 47,
+          "id" : "7E570000-0000-4000-8000-2C70088A006F",
+          "interpolation" : "ease_in_out",
+          "transform" : {
+            "pivot" : {
+              "x" : 960,
+              "y" : 820
+            },
+            "position" : {
+              "x" : 160,
+              "y" : 0
+            },
+            "rotationDegrees" : 0,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8509804,
+                "y" : 0.73333335,
+                "z" : 0.6509804
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A00CA",
+              "points" : [
+                {
+                  "x" : 860,
+                  "y" : 190
+                },
+                {
+                  "x" : 1060,
+                  "y" : 190
+                },
+                {
+                  "x" : 1080,
+                  "y" : 420
+                },
+                {
+                  "x" : 840,
+                  "y" : 420
+                }
+              ],
+              "shadeColor" : {
+                "w" : 1,
+                "x" : 0.18039216,
+                "y" : 0.3529412,
+                "z" : 0.36862746
+              },
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A00C8",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.043137256,
+                "y" : 0.06666667,
+                "z" : 0.078431375
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A00C9",
+              "points" : [
+                {
+                  "x" : 860,
+                  "y" : 190
+                },
+                {
+                  "x" : 1060,
+                  "y" : 190
+                },
+                {
+                  "x" : 1080,
+                  "y" : 420
+                },
+                {
+                  "x" : 840,
+                  "y" : 420
+                },
+                {
+                  "x" : 860,
+                  "y" : 190
+                }
+              ],
+              "width" : 8
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2C70088A0002",
+      "isVisible" : true,
+      "kind" : "cutout",
+      "name" : "Head (child of Torso)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2C70088A0001",
+      "transformKeyframes" : [
+        {
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A00D2",
+          "interpolation" : "ease_out",
+          "transform" : {
+            "pivot" : {
+              "x" : 960,
+              "y" : 420
+            },
+            "position" : {
+              "x" : 0,
+              "y" : 0
+            },
+            "rotationDegrees" : -6,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        },
+        {
+          "frame" : 24,
+          "id" : "7E570000-0000-4000-8000-2C70088A00D3",
+          "interpolation" : "ease_in_out",
+          "transform" : {
+            "pivot" : {
+              "x" : 960,
+              "y" : 420
+            },
+            "position" : {
+              "x" : 0,
+              "y" : 0
+            },
+            "rotationDegrees" : 6,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        },
+        {
+          "frame" : 47,
+          "id" : "7E570000-0000-4000-8000-2C70088A00D4",
+          "interpolation" : "ease_in",
+          "transform" : {
+            "pivot" : {
+              "x" : 960,
+              "y" : 420
+            },
+            "position" : {
+              "x" : 0,
+              "y" : 0
+            },
+            "rotationDegrees" : -6,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.3529412,
+                "y" : 0.35686275,
+                "z" : 0.22745098
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A012E",
+              "points" : [
+                {
+                  "x" : 1100,
+                  "y" : 450
+                },
+                {
+                  "x" : 1330,
+                  "y" : 620
+                },
+                {
+                  "x" : 1270,
+                  "y" : 700
+                },
+                {
+                  "x" : 1080,
+                  "y" : 560
+                }
+              ],
+              "shadeColor" : {
+                "w" : 1,
+                "x" : 0.18039216,
+                "y" : 0.3529412,
+                "z" : 0.36862746
+              },
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.043137256,
+                "y" : 0.06666667,
+                "z" : 0.078431375
+              },
+              "id" : "7E570000-0000-4000-8000-2C70088A012D",
+              "points" : [
+                {
+                  "x" : 1100,
+                  "y" : 450
+                },
+                {
+                  "x" : 1330,
+                  "y" : 620
+                },
+                {
+                  "x" : 1270,
+                  "y" : 700
+                },
+                {
+                  "x" : 1080,
+                  "y" : 560
+                },
+                {
+                  "x" : 1100,
+                  "y" : 450
+                }
+              ],
+              "width" : 8
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2C70088A0003",
+      "isVisible" : true,
+      "kind" : "cutout",
+      "name" : "Arm (child of Torso)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2C70088A0001",
+      "transformKeyframes" : [
+        {
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2C70088A0136",
+          "interpolation" : "ease_in",
+          "transform" : {
+            "pivot" : {
+              "x" : 1100,
+              "y" : 500
+            },
+            "position" : {
+              "x" : 0,
+              "y" : 0
+            },
+            "rotationDegrees" : 0,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        },
+        {
+          "frame" : 47,
+          "id" : "7E570000-0000-4000-8000-2C70088A0137",
+          "interpolation" : "ease_out",
+          "transform" : {
+            "pivot" : {
+              "x" : 1100,
+              "y" : 500
+            },
+            "position" : {
+              "x" : 0,
+              "y" : 0
+            },
+            "rotationDegrees" : -38,
+            "scale" : {
+              "x" : 1,
+              "y" : 1
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Tutorial — Cutout Rig + Easing",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

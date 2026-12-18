@@ -483,3 +483,20 @@ scanning hold. Template manifest now marks The Vertical Climb
 it in story order after Sheet 15 (15 scenes; no shape sample was
 ever drawn for Sheet 16). Guide/README updated.
 Version 0.18.0 -> 0.19.0 build 28.
+
+## Tutorial covers every feature (0.20.0, 2026-12-18)
+
+Dylan: the tutorial template must use every feature of the software —
+except AI Copilot and MCP, which he explicitly excluded. Audit found
+the 12-lesson course missed: airbrush/option-eraser/two-tone/pressure
+depth, cutout parenting, switch/lip-sync/mirror-lag practice, steam/
+flicker/glow/shadow-wipe FX, performance/export-safety/portability,
+workspace/DMG/updates/help, and the whole 3D side. Course is now 20
+lessons in modules with Try-it checklists; 6 practice scenes ship as
+`samples/tutorial-*.toon2d` (FX stack over Tearing Wall art, mirror
+lag, switch mouths, cutout rig, drawing-tools cel, camera/parallax).
+`StudioFeatureRegistry` inventories 85 user-facing features mapped to
+lessons (9 copilot/MCP entries marked intentionally excluded with
+reason); template window shows a Feature coverage checklist with
+lesson links; `TutorialCoverageTests` fails if any required feature
+loses its lesson. Version 0.19.0 -> 0.20.0 build 29.

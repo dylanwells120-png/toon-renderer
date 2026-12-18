@@ -1,0 +1,251 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+    {
+      "center" : {
+        "x" : 820,
+        "y" : 540
+      },
+      "frame" : 0,
+      "id" : "7E570000-0000-4000-8000-2B021CCF0191",
+      "interpolation" : "ease_in_out",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 1100,
+        "y" : 540
+      },
+      "frame" : 47,
+      "id" : "7E570000-0000-4000-8000-2B021CCF0192",
+      "interpolation" : "ease_in_out",
+      "rotationDegrees" : 0,
+      "zoom" : 1.18
+    }
+  ],
+  "endFrame" : 47,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.18039216,
+                "y" : 0.3529412,
+                "z" : 0.36862746
+              },
+              "id" : "7E570000-0000-4000-8000-2B021CCF0065",
+              "points" : [
+                {
+                  "x" : 0,
+                  "y" : 0
+                },
+                {
+                  "x" : 1920,
+                  "y" : 0
+                },
+                {
+                  "x" : 1920,
+                  "y" : 700
+                },
+                {
+                  "x" : 0,
+                  "y" : 700
+                }
+              ],
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2B021CCF0064",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2B021CCF0001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Far skyline (parallax 0.3)",
+      "opacity" : 1,
+      "parallaxFactor" : 0.3,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.22745098,
+                "y" : 0.2901961,
+                "z" : 0.30980393
+              },
+              "id" : "7E570000-0000-4000-8000-2B021CCF00C9",
+              "points" : [
+                {
+                  "x" : 0,
+                  "y" : 620
+                },
+                {
+                  "x" : 1920,
+                  "y" : 560
+                },
+                {
+                  "x" : 1920,
+                  "y" : 900
+                },
+                {
+                  "x" : 0,
+                  "y" : 960
+                }
+              ],
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2B021CCF00C8",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2B021CCF0002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mid pipes (parallax 0.6)",
+      "opacity" : 1,
+      "parallaxFactor" : 0.6,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2B021CCF012C",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_003_catwalk_crawl.jpg",
+              "id" : "7E570000-0000-4000-8000-2B021CCF015E",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "7E570000-0000-4000-8000-2B021CCF012D",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_003b_approach_glass.jpg",
+              "id" : "7E570000-0000-4000-8000-2B021CCF015F",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 32,
+          "id" : "7E570000-0000-4000-8000-2B021CCF012E",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/catwalk/cel_004_discovery_0558.jpg",
+              "id" : "7E570000-0000-4000-8000-2B021CCF0160",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2B021CCF0003",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Kai cels (parallax 1.0)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Tutorial — Camera + Parallax",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

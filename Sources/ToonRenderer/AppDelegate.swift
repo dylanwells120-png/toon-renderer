@@ -3075,6 +3075,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         template.onStartFromTemplate = { [weak self] in
             self?.startFromGlassLungTemplate()
         }
+        template.onOpenPracticeFile = { [weak self] file in
+            self?.openTutorialPracticeFile(file)
+        }
         template.show()
     }
 
@@ -3099,6 +3102,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             statusMessage("Opened \(scene.title) from the Glass Lung template")
         } catch {
             presentError("Could not open \(scene.title)", error.localizedDescription)
+        }
+    }
+
+    /// Open a tutorial practice scene (samples/tutorial-*.toon2d).
+    private func openTutorialPracticeFile(_ file: String) {
+        var candidates: [URL] = []
+        if let resources = Bundle.main.resourceURL {
+            candidates.append(resources.appendingPathComponent("samples/\(file)"))
+        }
+        candidates.append(
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Developer/toon-renderer/samples/\(file)"))
+        candidates.append(
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("samples/\(file)"))
+        guard let url = candidates.first(where: {
+            FileManager.default.fileExists(atPath: $0.path)
+        }) else {
+            showAlert(
+                title: "Practice scene not found",
+                message: "Could not find samples/\(file). Update Toon "
+                    + "Studio (which reinstalls the samples).")
+            return
+        }
+        do {
+            let document = try TwoDAnimationDocument.load(from: url)
+            try document.validate()
+            presentTwoDDocument(document, url: url, isDirty: false)
+            statusMessage("Opened tutorial practice scene \(file)")
+        } catch {
+            presentError("Could not open \(file)", error.localizedDescription)
         }
     }
 

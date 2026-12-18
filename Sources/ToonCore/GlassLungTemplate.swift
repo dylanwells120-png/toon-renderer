@@ -106,10 +106,21 @@ public enum GlassLungTemplate {
         public var feature: String
         /// Episode scene id to open as the worked example, if any.
         public var exampleSceneID: String?
+        /// Course module this lesson belongs to.
+        public var module: String
+        /// Hands-on checklist: do these, then tick the lesson off.
+        public var tryIt: [String]
+        /// Practice scene file in samples/ (tutorial-*.toon2d), if any.
+        public var exampleFile: String?
+        /// Extra practice scenes this lesson opens.
+        public var additionalExampleFiles: [String]
 
         public init(
             id: Int, title: String, goal: String, detail: String,
-            actions: [String], feature: String, exampleSceneID: String? = nil
+            actions: [String], feature: String, exampleSceneID: String? = nil,
+            module: String = "Make the episode",
+            tryIt: [String] = [], exampleFile: String? = nil,
+            additionalExampleFiles: [String] = []
         ) {
             self.id = id
             self.title = title
@@ -118,6 +129,19 @@ public enum GlassLungTemplate {
             self.actions = actions
             self.feature = feature
             self.exampleSceneID = exampleSceneID
+            self.module = module
+            self.tryIt = tryIt
+            self.exampleFile = exampleFile
+            self.additionalExampleFiles = additionalExampleFiles
+        }
+
+        public var allExampleFiles: [String] {
+            (exampleFile.map { [$0] } ?? []) + additionalExampleFiles
+        }
+
+        /// Studio features this lesson teaches (feature registry).
+        public var features: [StudioFeatureRegistry.Feature] {
+            StudioFeatureRegistry.features(forLesson: id)
         }
     }
 
@@ -136,7 +160,8 @@ public enum GlassLungTemplate {
                 "In a new scene, use Import ▾ → Sheet… to slice a sheet into cels on twos as a timing guide.",
             ],
             feature: "Import ▾ → Sheet… slices a sheet into cels on twos",
-            exampleSceneID: "cold-open"
+            exampleSceneID: "cold-open",
+            tryIt: ["Read the scene list end to end", "Import a sheet and scrub its panels"]
         ),
         Lesson(
             id: 2, title: "Character locks",
@@ -154,7 +179,8 @@ public enum GlassLungTemplate {
                 "Use the Glass Lung Palette card so colors match scene to scene.",
             ],
             feature: "Character locks + Glass Lung Palette card",
-            exampleSceneID: "mirror-anomaly"
+            exampleSceneID: "mirror-anomaly",
+            tryIt: ["Scrub the mirror scene frame by frame", "Name Kai and Mara locks from memory"]
         ),
         Lesson(
             id: 3, title: "Key cels",
@@ -167,11 +193,11 @@ public enum GlassLungTemplate {
             actions: [
                 "Start from Template for a ready-made 1920×1080 / 24 fps scene.",
                 "Draw with Brush (B) for ink, Grease (G) for textured pencil, Paint (P) to build up color.",
-                "Or open the AI Copilot (sparkles icon, top toolbar), describe the beat, and Prepare Request — it writes a brief with the character locks and palette for Muse to generate keys from, then Import Results brings them in on twos.",
                 "Adjust Size, Density, Hardness and Stabilizer in the Drawing Tools card; [ and ] change brush size.",
             ],
-            feature: "Drawing Tools card (Brush B, Grease G, Paint P) + AI Copilot key-cel requests",
-            exampleSceneID: "inspection"
+            feature: "Drawing Tools card (Brush B, Grease G, Paint P)",
+            exampleSceneID: "inspection",
+            tryIt: ["Play the keys-only scene", "Draw one key pose of your own"]
         ),
         Lesson(
             id: 4, title: "Inbetweens",
@@ -184,11 +210,11 @@ public enum GlassLungTemplate {
             actions: [
                 "Turn on Onion Skin to ghost the neighbouring cels while you draw.",
                 "Add a cel between two keys (New Cel) and draw the halfway pose.",
-                "Or use the AI Copilot: Inbetweens between selected keys packages the two neighbouring keys as references for Muse; Blend Inbetween makes an instant crossfade cel on this Mac for dissolves.",
                 "Scrub the exposure sheet to check the motion reads.",
             ],
-            feature: "Onion Skin + AI Copilot inbetween requests / Blend Inbetween",
-            exampleSceneID: "stairwell-flight"
+            feature: "Onion Skin + New Cel inbetweening",
+            exampleSceneID: "stairwell-flight",
+            tryIt: ["Turn on Onion Skin and scrub", "Add one inbetween cel"]
         ),
         Lesson(
             id: 5, title: "Import your drawings",
@@ -206,7 +232,8 @@ public enum GlassLungTemplate {
                 "Open the Cold Open cel scene: 60 extracted cels, 6-frame holds, matching the finished clip.",
             ],
             feature: "Import ▾ → Image… (sequence on twos) or Video… (clip → cels)",
-            exampleSceneID: "cold-open"
+            exampleSceneID: "cold-open",
+            tryIt: ["Import an image sequence on twos"]
         ),
         Lesson(
             id: 6, title: "Timing on the exposure sheet",
@@ -223,7 +250,8 @@ public enum GlassLungTemplate {
                 "Press Play, then step frame by frame with the ‹ › buttons.",
             ],
             feature: "Exposure sheet (bottom) + Hold −/+ + amber Play transport",
-            exampleSceneID: "approaching-shadow"
+            exampleSceneID: "approaching-shadow",
+            tryIt: ["Drag one cel hold longer and Play", "Step frame by frame through a beat"]
         ),
         Lesson(
             id: 7, title: "Layers and paint fixes",
@@ -242,7 +270,8 @@ public enum GlassLungTemplate {
                 "Add an FX Layer (rain, steam, flicker, glow, shadow wipe) and tune Amount/Speed in the Effects card; Key Amount fades it over time.",
             ],
             feature: "Paint / fixes layer + brushes, Eraser (E), Fill bucket (F) flood-fills inside ink, Sculpt (S), Smudge (M), Picker (I), Switch layers, FX layers (rain/steam/flicker/glow/shadow wipe)",
-            exampleSceneID: "catwalk-discovery"
+            exampleSceneID: "catwalk-discovery",
+            tryIt: ["Paint one fix on Paint / fixes", "Play the push-in"]
         ),
         Lesson(
             id: 8, title: "Camera and parallax",
@@ -259,7 +288,8 @@ public enum GlassLungTemplate {
                 "Key a layer's transform with easing (Layer Transform card): Set Transform Key at two poses and watch the motion path on canvas.",
             ],
             feature: "Camera keyframes + per-layer parallaxFactor + layer transform keys with easing (Hold/Linear/Ease In/Out/In-Out) and motion-path preview",
-            exampleSceneID: "catwalk-discovery"
+            exampleSceneID: "catwalk-discovery",
+            tryIt: ["Play the camera push-in", "Change one parallax value"]
         ),
         Lesson(
             id: 9, title: "The Glass Lung Look",
@@ -275,7 +305,8 @@ public enum GlassLungTemplate {
                 "Keep the look on for export — it is baked into the movie.",
             ],
             feature: "Glass Lung Look toggle (top toolbar, amber while on)",
-            exampleSceneID: "tearing-wall"
+            exampleSceneID: "tearing-wall",
+            tryIt: ["Toggle the look off and on"]
         ),
         Lesson(
             id: 10, title: "Sound and lip sync",
@@ -291,7 +322,8 @@ public enum GlassLungTemplate {
                 "Export ▾ → Movie… mixes the soundtrack into the MP4.",
             ],
             feature: "Import ▾ → Audio… + lip sync (switch-layer mouth keys)",
-            exampleSceneID: "plant-7"
+            exampleSceneID: "plant-7",
+            tryIt: ["Attach any audio file to a scene"]
         ),
         Lesson(
             id: 11, title: "Export a scene",
@@ -306,7 +338,8 @@ public enum GlassLungTemplate {
                 "Watch the MP4 start to finish — timing mistakes hide until you do.",
             ],
             feature: "Export ▾ → Movie… (MP4 + PNGs) or Celpack…",
-            exampleSceneID: "archive"
+            exampleSceneID: "archive",
+            tryIt: ["Export one scene MP4 and watch it fully"]
         ),
         Lesson(
             id: 12, title: "Assemble the episode",
@@ -323,7 +356,189 @@ public enum GlassLungTemplate {
                 "Tick off lessons as you repeat the pipeline scene by scene.",
             ],
             feature: "Assemble Episode… (template window) renders scenes in story order to one MP4",
-            exampleSceneID: "glass-slide"
+            exampleSceneID: "glass-slide",
+            tryIt: ["Assemble the episode and watch the cut"]
+        ),
+        Lesson(
+            id: 13, title: "Every drawing tool, hands-on",
+            goal: "Master the full toolset on one practice cel.",
+            detail: "Lesson 3 introduced Brush, Grease and Paint. This "
+                + "practice cel exercises the rest: Airbrush (A) soft "
+                + "spray, Eraser (E) cel-only erase, Option+Eraser "
+                + "deleting whole strokes, Fill (F) flood-filling inside "
+                + "ink (small gaps seal automatically, full resolution), "
+                + "Picker (I), two-tone shade fills, Sculpt (S / Shift+S "
+                + "smooth / Option+S pinch — including mesh-warping "
+                + "imported raster cels), and Smudge (M) with auto-merge "
+                + "/ Merge Paint. Size, Density, Hardness and Stabilizer "
+                + "are per-tool; a tablet pen drives size+density with "
+                + "real pressure.",
+            actions: [
+                "Open the drawing-tools practice scene.",
+                "Fill (F) inside the jacket outline and the circle; recolor one, paint the background on empty stage.",
+                "Smudge (M) the amber blob's edge; Sculpt (S) the wobbly amber line straight, Shift+S smooth, Option+S pinch.",
+                "Airbrush (A) a glow, Eraser (E) part of it, Option+Eraser a whole stroke, Picker (I) a palette color. Cmd+Z / Cmd+Shift+Z through it all.",
+            ],
+            feature: "Airbrush A, Eraser E / Option+E, Fill F flood + recolor, Picker I, Sculpt S, Smudge M + Merge Paint, two-tone fills, pressure",
+            module: "Pro tools",
+            tryIt: ["Flood-fill both closed shapes", "Smudge + sculpt the practice cel", "Erase cel-only, then delete a stroke with Option+Eraser"],
+            exampleFile: "tutorial-drawing-tools.toon2d"
+        ),
+        Lesson(
+            id: 14, title: "Rigging: cutouts, switches, mirror lag",
+            goal: "Animate without redrawing: parented parts, swapped drawings, lagged reflections.",
+            detail: "Cutout layers parent into a hierarchy (arm and head "
+                + "follow the torso) and move with eased transform keys "
+                + "— watch the amber motion path. Switch layers swap "
+                + "alternate drawings per frame (mouths, blinks); Lip "
+                + "Sync keys them from a voice clip's loudness on twos. "
+                + "Mirror Lag shows the same drawing delayed — Kai's "
+                + "reflection rule. Layer opacity and Show/Hide help "
+                + "stage all of it.",
+            actions: [
+                "Open the cutout-rig practice: Play, select Torso/Head/Arm, read their Layer Transform keys and easing.",
+                "Open the switch/lip-sync practice: scrub the mouth keys, Key Switch a different mouth, then Lip Sync… with any voice clip.",
+                "Open the mirror-lag practice: scrub and watch the reflection trail 3 frames, same expression; change the Lag field.",
+            ],
+            feature: "Cutout parenting, transform keys + easing + motion path, Switch layers + Key Switch, Lip Sync…, Mirror Lag, layer opacity/show-hide",
+            module: "Pro tools",
+            tryIt: ["Play all three practice scenes", "Re-key one transform with a different easing", "Change the mirror Lag and scrub"],
+            exampleFile: "tutorial-cutout-rig.toon2d",
+            additionalExampleFiles: ["tutorial-switch-lipsync.toon2d", "tutorial-mirror-lag.toon2d"]
+        ),
+        Lesson(
+            id: 15, title: "FX layers: rain, steam, flicker, glow, shadow",
+            goal: "Procedural atmosphere over real cel art, keyframed.",
+            detail: "FX layers render deterministically every frame, "
+                + "identical in canvas and export — no drawings needed. "
+                + "The practice scene stacks all five over Tearing Wall "
+                + "art: Steam behind, Glow as true halation bloom of the "
+                + "bright areas, Flicker, Rain keyed in with Key Amount, "
+                + "and a Shadow Wipe driven by position keys (or a Wipe "
+                + "Cycle). Amount, Speed and color live in the Effects card.",
+            actions: [
+                "Open the FX practice scene and Play: rain fades in, shadow sweeps across.",
+                "Select each FX layer; change Amount/Speed and watch it update live.",
+                "Key Amount at two frames on Rain; move a Shadow Wipe position key.",
+            ],
+            feature: "FX layers Rain/Steam/Flicker/Glow/Shadow Wipe, Effects card, Key Amount, Key Wipe Position",
+            module: "Pro tools",
+            tryIt: ["Play the FX stack over the art", "Tune each preset's Amount/Speed", "Re-key the rain fade"],
+            exampleFile: "tutorial-fx-layers.toon2d"
+        ),
+        Lesson(
+            id: 16, title: "Camera, parallax and look, deeper",
+            goal: "Multiplane depth and the film finish, tuned.",
+            detail: "Per-layer parallax (far 0.3, mid 0.6, character "
+                + "1.0) plus camera keyframes (center, zoom, rotation, "
+                + "interpolation) fake 3D depth from flat cels. The "
+                + "Glass Lung Look finishes it: grain, gate weave, "
+                + "halation, vignette, teal/amber grade — toggle it and "
+                + "compare; it bakes into export.",
+            actions: [
+                "Open the camera/parallax practice and Play the pan + push-in.",
+                "Check each layer's parallax value and scrub the camera keys.",
+                "Toggle Glass Lung Look off/on and compare the same frame.",
+            ],
+            feature: "Camera keyframes, per-layer parallax, Glass Lung Look toggle",
+            module: "Pro tools",
+            tryIt: ["Play the multiplane move", "Compare look on vs off"],
+            exampleFile: "tutorial-camera-parallax.toon2d"
+        ),
+        Lesson(
+            id: 17, title: "Export, performance and portability",
+            goal: "Ship movies fast, safely, on all your cores.",
+            detail: "Export ▾ Movie… writes MP4 + PNG frames with "
+                + "soundtrack muxed; Celpack… writes the portable "
+                + "manifest; Assemble Episode renders the cut. Long "
+                + "exports stream in bounded batches across every core "
+                + "and replace the old movie atomically only on success. "
+                + "The Performance card sets threads and cache (decoded "
+                + "cels + pre-rendered neighbor frames make scrubbing "
+                + "and Play instant). Saving rebases imported assets "
+                + "into a <scene>-assets/ folder so scenes stay portable.",
+            actions: [
+                "Export the FX practice scene to MP4 and watch Activity Monitor use all cores; check memory stays bounded.",
+                "Open the Performance card: confirm cores/RAM, try Threads and Cache settings.",
+                "Save a scene with imported art outside the studio folder and find its <scene>-assets/ folder; export a Celpack and read it.",
+            ],
+            feature: "Export Movie/Celpack, Assemble Episode, streaming + atomic export, Performance card, frame cache, asset rebase",
+            module: "Ship it",
+            tryIt: ["Export one scene MP4 + PNGs", "Check Performance card values", "Verify a portable save"],
+            exampleFile: "tutorial-fx-layers.toon2d"
+        ),
+        Lesson(
+            id: 18, title: "Workspace, updates and help",
+            goal: "Know where everything lives and keep the app current.",
+            detail: "The studio folder holds Projects/, Scenes/, "
+                + "Assets/ and Renders/ (File > Reveal Studio Folder); "
+                + "the DMG installs app + folders together. Check for "
+                + "Updates pulls, rebuilds and reopens; Install Update "
+                + "from Folder works without git; the app also checks "
+                + "on launch. Help (top of both windows, Cmd+Shift+?) "
+                + "opens the guide; toolbars are icon-only with instant "
+                + "hover labels; panels resize by their dividers; About "
+                + "shows version/build and the performance summary. "
+                + "Open/Save/Save As keep .toon2d scenes in Scenes/.",
+            actions: [
+                "File > Reveal Studio Folder; note where your scenes, assets and renders live.",
+                "Hover five toolbar icons and read their labels; drag a panel divider.",
+                "Open Help and About; run Check for Updates once.",
+            ],
+            feature: "Studio folders, DMG, updates, Help guide, hover labels/shortcuts, resizable panels, About, Open/Save",
+            module: "Ship it",
+            tryIt: ["Reveal the studio folder", "Open Help + About", "Check for updates"]
+        ),
+        Lesson(
+            id: 19, title: "The 3D side: clay, toon and stop-motion",
+            goal: "Use Toon Studio's 3D production for clay/toon shots.",
+            detail: "New Project also starts 3D Production: load "
+                + "Blender .glb scenes (meshes, materials, camera, "
+                + "skinning), orbit/zoom with Reset Free View and "
+                + "framing, and choose Clay style (fingerprint bump, "
+                + "subsurface, soft shadows, depth of field by "
+                + "f-stop/focus) or Toon style (cel bands, rim light, "
+                + "ink outlines). The timeline plays on twos by default "
+                + "(stop-motion stepping; ones for hero close-ups, step "
+                + "offset to shift the pattern) with a procedural "
+                + "stop-motion idle animator. The Sakerton clay sample "
+                + "ships for CLI/tests (not in the DMG); a normal launch "
+                + "opens the 2D studio.",
+            actions: [
+                "New Project → 3D Production; orbit, zoom, Reset Free View.",
+                "Switch Clay/Toon style; adjust f-stop/focus and watch depth of field.",
+                "Play the timeline on twos, then on ones; try a step offset.",
+            ],
+            feature: "3D Production, GLB/Blender import, Clay + Toon styles, orbit camera, DOF, stop-motion stepping/animator",
+            module: "3D production",
+            tryIt: ["Orbit and reset the 3D view", "Compare Clay vs Toon", "Play on twos vs ones"]
+        ),
+        Lesson(
+            id: 20, title: "3D animation, projects and rendering",
+            goal: "Keyframe, rig, light, assemble and render 3D episodes.",
+            detail: "Keyframe object/camera/FOV/light values "
+                + "(Constant/Linear/Ease, Interp), Capture Pose for "
+                + "rigged characters, edit bones (add/remove/rename/"
+                + "reparent, auto-weight starter rigs), and use the "
+                + "Scene/Lighting/Clay Look/Library tabs with "
+                + "Select/Move/Rotate modes and the prop library. "
+                + "Lighting editor: sky/ground/ambient/shadow plus "
+                + "point/directional lights. Episode projects "
+                + "(.toonproj) hold shots you add/import/rename/"
+                + "duplicate/delete/navigate; Movie Assembly trims a "
+                + "cut list, places audio tracks with volume, Previews, "
+                + "and exports .mov. Render Frame / Shot Range / All "
+                + "Shots write PNG sequences with progress/cancel. The "
+                + "CLI renders headless (--glb/--out/--style/--step/"
+                + "--fstop…).",
+            actions: [
+                "In 3D: set two object keys, change Interp, Capture Pose on a rigged character.",
+                "Open the Lighting tab; move a light and key its intensity.",
+                "Add the scene as a shot in a project, open Movie Assembly, Preview, then Render Current Shot Range.",
+            ],
+            feature: "3D keyframes, Capture Pose/rig bones, lighting editor, scene tabs + prop library, episode projects, Movie Assembly, render queue, CLI",
+            module: "3D production",
+            tryIt: ["Key and ease one 3D move", "Preview a movie assembly", "Render a shot range to PNGs"]
         ),
     ]
 

@@ -192,11 +192,24 @@ Project…** (Cmd+Option+N), the **Template** button at the top of the 2D
 window, or **Help ▸ Glass Lung Template** any time — opens the Glass Lung
 episode as a template/guide window, set up as if made from scratch:
 episode overview and format, every scene with an honest status chip, a
-12-lesson beginner course (story/boards → character locks → key cels →
-inbetweens → import → exposure timing → layers/paint → camera/parallax →
-look → sound/lip sync → export → assemble episode; plain-language
-what/why, exact clicks, Open example per lesson, tick-off checkboxes with
-progress saved between launches), character locks, and the palette.
+20-lesson course teaching **every feature of the studio** (story/boards →
+character locks → key cels → inbetweens → import → exposure timing →
+layers/paint → camera/parallax → look → sound/lip sync → export →
+assemble episode → every drawing tool hands-on → cutout/switch/mirror
+rigging → all five FX layers → camera/look deeper →
+export/performance/portability → workspace/updates/help → the 3D side:
+clay/toon/stop-motion and 3D animation/projects/rendering; plain-language
+what/why, exact clicks, Try-it checklists, Open example/practice per
+lesson, tick-off checkboxes with progress saved). AI Copilot and MCP are
+intentionally **not** part of the tutorial (Dylan, 2026-12-18). A
+**Feature coverage** section lists every registered feature with its
+lesson(s); `StudioFeatureRegistry` in ToonCore maps features → lessons
+and a test fails if a new feature ships without a lesson, so coverage
+stays at 100% of required features. Hands-on practice scenes ship as
+`samples/tutorial-*.toon2d` (drawing tools, cutout rig, switch/lip-sync,
+mirror lag, FX over Tearing Wall art, camera/parallax; regenerate with
+`TOON_WRITE_TUTORIAL_SAMPLES=1 swift test`). Character locks and the
+palette follow.
 **Open Scene** loads any shipped scene straight into the 2D window,
 resolving `samples/` from the app bundle, `~/Developer/toon-renderer/samples`,
 or the working directory. **Assemble Episode…** renders every openable
@@ -1179,6 +1192,15 @@ and builds do not verify runtime shader compilation or sustained performance):
     on top. In the template window The Vertical Climb shows "Cel
     artwork complete" with **Open Scene**, and **Assemble Episode…**
     now renders 15 scenes in story order.
+
+24. Tutorial coverage (0.20.0): open the Glass Lung template — the
+    course shows 20 lessons with modules, Try-it checklists, covered
+    features and Open example/practice buttons; the Feature coverage
+    section reads 100% (copilot/MCP marked not in tutorial) and its
+    Lesson buttons scroll to the lesson. Open each tutorial practice
+    scene (drawing tools, cutout rig, switch/lip-sync, mirror lag, FX
+    layers, camera/parallax) and Play it; tick a new lesson, close and
+    reopen — progress persists.
 
 ## What was verified, and what was not
 

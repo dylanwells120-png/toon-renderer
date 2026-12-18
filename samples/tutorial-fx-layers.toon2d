@@ -1,0 +1,450 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 95,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_001.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C6440096",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 12,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_002.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C6440097",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_003.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C6440098",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 36,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_004.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C6440099",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 48,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_005.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C644009A",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 60,
+          "id" : "7E570000-0000-4000-8000-AEA2C6440069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_006.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C644009B",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 72,
+          "id" : "7E570000-0000-4000-8000-AEA2C644006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_007.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C644009C",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 84,
+          "id" : "7E570000-0000-4000-8000-AEA2C644006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/tearing-wall/cel_008.jpg",
+              "id" : "7E570000-0000-4000-8000-AEA2C644009D",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-AEA2C6440001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels (Tearing Wall art)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "fx" : {
+        "amount" : 0.45,
+        "amountKeyframes" : [
+
+        ],
+        "color" : {
+          "w" : 1,
+          "x" : 0.85,
+          "y" : 0.88,
+          "z" : 0.88
+        },
+        "cycleFrames" : 192,
+        "kind" : "steam",
+        "seed" : 7,
+        "speed" : 0.7
+      },
+      "id" : "7E570000-0000-4000-8000-AEA2C6440002",
+      "isVisible" : true,
+      "kind" : "fx",
+      "name" : "FX Steam (behind glow)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "fx" : {
+        "amount" : 0.7,
+        "amountKeyframes" : [
+
+        ],
+        "color" : {
+          "w" : 1,
+          "x" : 0.85,
+          "y" : 0.62,
+          "z" : 0.28
+        },
+        "cycleFrames" : 192,
+        "kind" : "glow",
+        "seed" : 7,
+        "speed" : 1
+      },
+      "id" : "7E570000-0000-4000-8000-AEA2C6440003",
+      "isVisible" : true,
+      "kind" : "fx",
+      "name" : "FX Glow (halation)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "fx" : {
+        "amount" : 0.35,
+        "amountKeyframes" : [
+
+        ],
+        "color" : {
+          "w" : 1,
+          "x" : 1,
+          "y" : 0.95,
+          "z" : 0.85
+        },
+        "cycleFrames" : 192,
+        "kind" : "flicker",
+        "seed" : 7,
+        "speed" : 1.4
+      },
+      "id" : "7E570000-0000-4000-8000-AEA2C6440004",
+      "isVisible" : true,
+      "kind" : "fx",
+      "name" : "FX Flicker",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "fx" : {
+        "amount" : 0.8,
+        "amountKeyframes" : [
+          {
+            "amount" : 0,
+            "frame" : 0,
+            "id" : "7E570000-0000-4000-8000-AEA2C64401F5",
+            "interpolation" : "ease_in_out"
+          },
+          {
+            "amount" : 0.85,
+            "frame" : 48,
+            "id" : "7E570000-0000-4000-8000-AEA2C64401F6",
+            "interpolation" : "ease_in_out"
+          },
+          {
+            "amount" : 0.85,
+            "frame" : 95,
+            "id" : "7E570000-0000-4000-8000-AEA2C64401F7",
+            "interpolation" : "ease_in_out"
+          }
+        ],
+        "color" : {
+          "w" : 1,
+          "x" : 0.62,
+          "y" : 0.78,
+          "z" : 0.85
+        },
+        "cycleFrames" : 192,
+        "kind" : "rain",
+        "seed" : 7,
+        "speed" : 1
+      },
+      "id" : "7E570000-0000-4000-8000-AEA2C6440005",
+      "isVisible" : true,
+      "kind" : "fx",
+      "name" : "FX Rain (keyed in)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "fx" : {
+        "amount" : 0.85,
+        "amountKeyframes" : [
+
+        ],
+        "color" : {
+          "w" : 1,
+          "x" : 0.02,
+          "y" : 0.03,
+          "z" : 0.04
+        },
+        "cycleFrames" : 96,
+        "kind" : "shadow_wipe",
+        "positionKeyframes" : [
+          {
+            "amount" : 0,
+            "frame" : 0,
+            "id" : "7E570000-0000-4000-8000-AEA2C6440259",
+            "interpolation" : "ease_in_out"
+          },
+          {
+            "amount" : 1,
+            "frame" : 95,
+            "id" : "7E570000-0000-4000-8000-AEA2C644025A",
+            "interpolation" : "ease_in_out"
+          }
+        ],
+        "seed" : 7,
+        "speed" : 1
+      },
+      "id" : "7E570000-0000-4000-8000-AEA2C6440006",
+      "isVisible" : true,
+      "kind" : "fx",
+      "name" : "FX Shadow Wipe (position keys)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-AEA2C64402BC",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-AEA2C6440007",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Tutorial — FX Layers over Tearing Wall",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}
