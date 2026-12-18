@@ -114,9 +114,26 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "AI Copilot: request cels, assists, director check",
+            body: """
+            Click the Copilot icon (sparkles stack, top of the 2D window) or Help → AI Copilot. Honest limit first: Toon Studio has no image-generation API built in, so the copilot does not draw cels by itself. Instead it makes asking an external AI foolproof, and gives you on-device assists that need no AI.
+
+            Asking for cels:
+            - Describe the scene beat by beat, pick an action (Key cels / Inbetweens between selected keys / Background / Cleanup pass), a character lock (Kai, Mara, both, or your own), a style, and how many cels.
+            - Prepare Request writes a package into copilot-requests/ in your project folder: brief.md (task, description, character locks, Glass Lung palette with hex values, 16:9 full-frame format, no-text rule), request.json, references/ (neighbouring key cels for inbetweens, current cel for cleanup), and an empty results/ folder.
+            - Hand brief.md to Muse or any image AI. Results go in results/ named cel_001, cel_002, … in story order.
+            - Import Results… brings them onto the target layer at the target frame, held on twos. Muse can also do this itself through MCP (studio_2d_copilot_list_requests / get_request / fulfill) — just say "fulfill my copilot requests".
+
+            On-device assists (no AI, work offline):
+            - Blend Inbetween crossfades the two raster cels around the playhead and inserts the blend between them, splitting the hold. It is a dissolve, not a drawn inbetween — great for soft moves; paint over it to make it real.
+            - Palette Cleanup pulls the current cel toward the Glass Lung palette with contrast and ink-line deepening, on a new Cleanup layer. Your original cel is never touched.
+            - Director Check reads the scene and lists plain-language notes: holds that freeze or strobe, no camera move, look off, empty layers, missing soundtrack, too few drawings for the duration.
+            """
+        ),
+        Section(
             title: "AI control (MCP)",
             body: """
-            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Live edits apply to the open 2D window with undo.
+            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Copilot requests are studio_2d_copilot_list_requests, studio_2d_copilot_get_request and studio_2d_copilot_fulfill. Live edits apply to the open 2D window with undo.
             """
         ),
         Section(

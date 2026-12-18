@@ -20,6 +20,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Opens the Glass Lung template/guide (owned by the app delegate,
     /// which also handles opening template scenes / starting from it).
     var onShowTemplate: (() -> Void)?
+    private let copilotPanel = CopilotPanelWindow()
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -1266,6 +1267,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 toolTip: "Export a celpack or movie"
             ),
             toolbarSpacer,
+            makeButton(
+                "AI Copilot — request cels from an AI, blend/cleanup assists, director check",
+                symbol: "sparkles.rectangle.stack", #selector(showCopilot)),
             makeTemplateButton(),
             makeHelpButton(),
         ])
@@ -1761,6 +1765,22 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         } else {
             GlassLungTemplateWindow.shared.show()
         }
+    }
+
+    @objc func showCopilot() {
+        copilotPanel.contextProvider = { [weak self] in
+            guard let self else { return nil }
+            return CopilotContext(
+                document: document, documentURL: documentURL,
+                selectedLayerID: selectedLayerID, currentFrame: currentFrame)
+        }
+        copilotPanel.applyDocument = { [weak self] newDocument in
+            guard let self, newDocument != document else { return }
+            recordUndo(document)
+            document = newDocument
+            markChanged()
+        }
+        copilotPanel.show()
     }
 
     /// Icon-only dropdown: the symbol plus the popup chevron; `title`

@@ -654,12 +654,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func executeTwoDMCPTool(_ tool: String, arguments: [String: Any]) async throws -> Any {
         let createsDocument = [
             "studio_2d_create", "studio_2d_open", "studio_2d_build_scene",
+            // Fulfill can open the request's scene file itself.
+            "studio_2d_copilot_fulfill",
+        ].contains(tool)
+        // Copilot list/get are pure file reads; they work with no 2D
+        // window open so an AI can check for pending requests first.
+        let copilotFileTool = [
+            "studio_2d_copilot_list_requests", "studio_2d_copilot_get_request",
         ].contains(tool)
 
         if tool == "studio_2d_get_state", twoDAnimationWindow == nil {
             return ["mode": "live", "mode_2d": true, "open": false]
         }
-        if !createsDocument, twoDAnimationWindow == nil {
+        if !createsDocument, !copilotFileTool, twoDAnimationWindow == nil {
             throw StudioControlError(
                 "No 2D document is open in Toon Studio. Call studio_2d_create, studio_2d_open or studio_2d_build_scene first."
             )
@@ -1221,6 +1228,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         )
         template.target = self
         helpMenu.addItem(template)
+
+        let copilot = NSMenuItem(
+            title: "AI Copilot",
+            action: #selector(showCopilotPanel),
+            keyEquivalent: ""
+        )
+        copilot.target = self
+        helpMenu.addItem(copilot)
         NSApplication.shared.helpMenu = helpMenu
 
         NSApplication.shared.mainMenu = mainMenu
@@ -2971,6 +2986,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func showHelpGuide() {
         HelpGuideWindow.shared.show()
+    }
+
+    /// Help ▸ AI Copilot: opens the panel in the 2D window, starting a
+    /// 2D production from the template when none is open yet.
+    @objc private func showCopilotPanel() {
+        if let editor = twoDAnimationWindow {
+            editor.bringToFront()
+            editor.showCopilot()
+        } else {
+            showGlassLungTemplate()
+            showAlert(
+                title: "AI Copilot",
+                message: "Open or start a 2D scene from the template, then "
+                    + "click the Copilot icon at the top of the 2D window.")
+        }
     }
 
     // MARK: - Glass Lung template (New 2D Anime Project)

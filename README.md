@@ -146,6 +146,30 @@ wall-dark stage, Glass Lung Look on. Template content/model:
 `Sources/ToonRenderer/GlassLungTemplateWindow.swift`. Plain 2D/3D
 production starts are unchanged.
 
+**AI Copilot (0.11.0):** the Copilot icon at the top of the 2D window
+(or **Help ▸ AI Copilot**) opens a panel for asking an external AI for
+cels and for on-device assists. Honest constraint: the app bundles no
+image-generation API/key, so it never fakes generation. **Prepare
+Request** writes a package to `copilot-requests/<timestamp>/` in the
+project folder — `brief.md` (action, scene description, character
+locks, Glass Lung palette with hex values, 16:9 full-frame format,
+no-text rule, reference list), `request.json`, `references/`
+(neighbouring keys for inbetweens, current cel for cleanup), and an
+empty `results/`. Hand the brief to Muse (or any image AI); results
+named `cel_001`, `cel_002`, … in `results/` come back via **Import
+Results…** as cels on twos at the target layer/frame, or Muse fulfills
+directly over MCP: `studio_2d_copilot_list_requests`,
+`studio_2d_copilot_get_request`, `studio_2d_copilot_fulfill` (live into
+the open document, or headless into the request's scene file with
+save-back). On-device assists need no AI: **Blend Inbetween**
+crossfades the raster cels around the playhead and inserts the blend
+splitting the hold (a dissolve, labelled as such), **Palette Cleanup**
+pulls the current cel toward the Glass Lung palette (contrast + ink
+deepening) onto a new Cleanup layer, and **Director Check** lists
+plain-language notes on holds, camera, look, empty layers, audio and
+drawing count. Core: `Sources/ToonCore/TwoDCopilot.swift`; panel:
+`Sources/ToonRenderer/CopilotPanelWindow.swift`.
+
 **Cel scenes (the real art):** every scene that exists ships as an
 openable cel scene. The 7 finished clips are also set up from scratch as
 cel animations — `samples/glass-lung-{cold-open,mirror-anomaly,transit,
@@ -800,8 +824,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 233 tests; macOS adds 3 MCP tests,
-6 Metal tests and 2 bridge tests (244 total). They cover:
+The cross-platform `ToonCore` target has 244 tests; macOS adds 3 MCP tests,
+6 Metal tests and 2 bridge tests (255 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -979,11 +1003,26 @@ and builds do not verify runtime shader compilation or sustained performance):
     **Open example** buttons. **Assemble Episode…** renders 14 scenes in
     story order to one MP4 (~2:15, silent). In a scene, **Import ▾ →
     Audio…** attaches a soundtrack and **Export ▾ → Movie…** mixes it in.
+20. AI Copilot (0.11.0): open a cel scene, click the Copilot icon
+    (sparkles stack, top of the 2D window; hover names it). Describe a
+    beat, pick Key cels / Kai / Glass Lung style, **Prepare Request** —
+    Finder reveals `copilot-requests/<timestamp>/` with `brief.md`
+    (locks, palette, no-text rule), `request.json`, `references/`,
+    `results/`. Drop two images named `cel_001.jpg`, `cel_002.jpg`
+    into `results/`, then **Import Results…** on the package: cels land
+    on the Cels layer on twos at the target frame and Play runs them.
+    With the playhead between two raster cels, **Blend Inbetween**
+    inserts a crossfade cel splitting the hold; **Palette Cleanup**
+    adds a Cleanup layer version of the current cel (original
+    untouched); **Director Check** lists notes (try it on a scene with
+    the look off). From Muse, `studio_2d_copilot_list_requests`
+    shows the pending request and `studio_2d_copilot_fulfill` imports
+    results headless/live.
 
 ## What was verified, and what was not
 
-The 234 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
-tests, 6 Metal tests and 2 bridge tests (244 total). They cover the 2D
+The 244 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
+tests, 6 Metal tests and 2 bridge tests (255 total). They cover the 2D
 scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
 look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The

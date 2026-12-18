@@ -31,6 +31,8 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_set_switch", "studio_2d_set_timing", "studio_2d_export_celpack", "studio_2d_build_scene",
         "studio_2d_import_video", "studio_2d_import_sheet",
         "studio_2d_set_camera", "studio_2d_set_look", "studio_2d_export_movie",
+        "studio_2d_copilot_list_requests", "studio_2d_copilot_get_request",
+        "studio_2d_copilot_fulfill",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -88,6 +90,12 @@ public struct TwoDStudioSession: Sendable {
             return try importSheet(arguments)
         case "studio_2d_export_movie":
             return try exportMoviePlan(arguments)
+        case "studio_2d_copilot_list_requests":
+            return try copilotListRequests(arguments)
+        case "studio_2d_copilot_get_request":
+            return try copilotGetRequest(arguments)
+        case "studio_2d_copilot_fulfill":
+            return try copilotFulfill(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -902,6 +910,195 @@ public struct TwoDStudioSession: Sendable {
         return [
             "exported": url.path,
             "asset_files": document.celpackManifest().assetFiles,
+        ]
+    }
+
+    // MARK: AI Copilot requests
+    //
+    // The Copilot panel writes request packages (brief.md + request.json
+    // + references/) under <project>/copilot-requests/. An external AI
+    // lists/gets them here, generates images into results/, then
+    // fulfills: the results import as cels on twos. No image generation
+    // happens in the studio — these tools are the hand-off loop.
+
+    private func copilotProjectFolder(_ arguments: [String: Any]) throws -> URL {
+        if let path = Self.string(arguments, "project_directory")
+            ?? Self.string(arguments, "directory") {
+            return try Self.absoluteURL(path)
+        }
+        if let documentURL {
+            return documentURL.deletingLastPathComponent()
+        }
+        throw TwoDSceneBuilderError.invalid(
+            "pass project_directory (the folder containing copilot-requests/), "
+                + "or open a 2D document saved in the project folder first")
+    }
+
+    private func copilotRequestSummary(
+        _ summary: CopilotPackage.Summary
+    ) -> [String: Any] {
+        let request = summary.request
+        return [
+            "request_path": summary.folder.path,
+            "id": request.id.uuidString,
+            "created_at": request.createdAt,
+            "scene_name": request.sceneName,
+            "document_path": request.documentPath as Any? ?? NSNull(),
+            "action": request.action.rawValue,
+            "description": request.description,
+            "character": request.character.rawValue,
+            "style": request.style.rawValue,
+            "cel_count": request.celCount,
+            "hold_frames": request.holdFrames,
+            "target_layer": request.targetLayerName as Any? ?? NSNull(),
+            "target_frame": request.targetFrame,
+            "reference_files": request.referenceFiles,
+            "status": request.status.rawValue,
+            "results_waiting": summary.resultCount,
+        ]
+    }
+
+    private func copilotListRequests(_ arguments: [String: Any]) throws -> [String: Any] {
+        let folder = try copilotProjectFolder(arguments)
+        let summaries = CopilotPackage.list(inProjectFolder: folder)
+        return [
+            "project_directory": folder.path,
+            "requests": summaries.map { copilotRequestSummary($0) },
+        ]
+    }
+
+    private func copilotGetRequest(_ arguments: [String: Any]) throws -> [String: Any] {
+        let path = try Self.absoluteURL(Self.requiredString(arguments, "request_path"))
+        let folder = path.lastPathComponent == CopilotPackage.requestFileName
+            ? path.deletingLastPathComponent() : path
+        let request = try CopilotPackage.load(at: folder)
+        let summary = CopilotPackage.Summary(
+            folder: folder, request: request,
+            resultCount: CopilotPackage.resultImages(inPackage: folder).count)
+        var result = copilotRequestSummary(summary)
+        result["brief"] = request.briefMarkdown()
+        result["brief_path"] = folder
+            .appendingPathComponent(CopilotPackage.briefFileName).path
+        result["references_directory"] = folder
+            .appendingPathComponent(CopilotPackage.referencesFolderName).path
+        result["results_directory"] = folder
+            .appendingPathComponent(CopilotPackage.resultsFolderName).path
+        result["result_files"] = CopilotPackage.resultImages(inPackage: folder)
+            .map(\.path)
+        return result
+    }
+
+    /// Imports generated result images as cels on twos. Works live (into
+    /// the open document) and headless: with no document open, the
+    /// request's document_path (or scene_path) is opened, fulfilled and
+    /// saved back unless save=false.
+    private mutating func copilotFulfill(_ arguments: [String: Any]) throws -> [String: Any] {
+        var request: CopilotRequest?
+        var packageFolder: URL?
+        if let rawPath = Self.string(arguments, "request_path") {
+            let path = try Self.absoluteURL(rawPath)
+            packageFolder = path.lastPathComponent == CopilotPackage.requestFileName
+                ? path.deletingLastPathComponent() : path
+            request = try CopilotPackage.load(at: packageFolder!)
+        }
+
+        // Result images: explicit paths, a results folder, or the
+        // package's results/ folder.
+        var resultURLs: [URL] = []
+        if let list = arguments["result_paths"] as? [Any] {
+            let paths = list.compactMap { $0 as? String }
+            guard paths.count == list.count else {
+                throw TwoDSceneBuilderError.invalid(
+                    "result_paths must be an array of absolute path strings")
+            }
+            resultURLs = try paths.map { try Self.absoluteURL($0) }
+        } else if let rawDir = Self.string(arguments, "results_directory") {
+            resultURLs = CopilotPackage.resultImages(
+                inPackage: try Self.absoluteURL(rawDir))
+        } else if let packageFolder {
+            resultURLs = CopilotPackage.resultImages(inPackage: packageFolder)
+        }
+        guard !resultURLs.isEmpty else {
+            throw TwoDSceneBuilderError.invalid(
+                "no result images found; generate cels into the package's "
+                    + "results/ folder (cel_001, cel_002, …) or pass result_paths")
+        }
+        for url in resultURLs
+        where !FileManager.default.fileExists(atPath: url.path) {
+            throw TwoDSceneBuilderError.invalid("result image not found: \(url.path)")
+        }
+
+        // Document: the open one, else the request's scene file.
+        var openedFromFile = false
+        if document == nil {
+            let scenePath = Self.string(arguments, "scene_path")
+                ?? request?.documentPath
+            guard let scenePath else {
+                throw TwoDSceneBuilderError.invalid(
+                    "no 2D document is open and the request names no "
+                        + "document_path; pass scene_path or open the scene first")
+            }
+            let url = try Self.absoluteURL(scenePath)
+            document = try TwoDAnimationDocument.load(from: url)
+            documentURL = url
+            openedFromFile = true
+        }
+        var document = try documentRequired()
+
+        let layerReference = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id")
+            ?? request?.targetLayerName
+            ?? (document.layers.contains { $0.name == "Cels" } ? "Cels" : nil)
+        let layerID: UUID
+        if let layerReference {
+            layerID = try document.layerID(namedOrID: layerReference)
+        } else if let top = document.layers.last(where: { $0.kind != .switchGroup }) {
+            layerID = top.id
+        } else {
+            throw TwoDSceneBuilderError.invalid("document has no layer to import onto")
+        }
+        let frame = Self.int(arguments, "frame") ?? request?.targetFrame
+            ?? document.startFrame
+        let hold = Self.int(arguments, "hold") ?? request?.holdFrames ?? 2
+        guard hold >= 1 else {
+            throw TwoDSceneBuilderError.invalid("hold must be at least 1 frame")
+        }
+        let storedPaths = resultURLs.map { storedPath(for: $0) }
+        guard document.importRasterSequence(
+            filePaths: storedPaths, toLayer: layerID,
+            startingAtFrame: frame, holdFrames: hold
+        ) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not import \(resultURLs.count) result cels at frame \(frame)")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+
+        // Mark the package fulfilled so the panel/status stays honest.
+        if var request, let packageFolder {
+            request.status = .fulfilled
+            request.resultFiles = resultURLs.map(\.lastPathComponent)
+            try? CopilotPackage.save(request, inPackage: packageFolder)
+        }
+
+        var savedPath: String?
+        let shouldSave = Self.bool(arguments, "save") ?? openedFromFile
+        if shouldSave, let documentURL {
+            try document.save(to: documentURL)
+            isDirty = false
+            savedPath = documentURL.path
+        }
+        return [
+            "fulfilled": true,
+            "imported": resultURLs.count,
+            "layer": document.layers.first { $0.id == layerID }?.name ?? "",
+            "frame": frame,
+            "hold_frames": hold,
+            "stored_paths": storedPaths,
+            "end_frame": document.endFrame,
+            "saved": savedPath as Any? ?? NSNull(),
+            "request_path": packageFolder?.path as Any? ?? NSNull(),
         ]
     }
 

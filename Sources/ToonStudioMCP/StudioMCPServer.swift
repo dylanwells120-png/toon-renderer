@@ -369,6 +369,46 @@ enum StudioMCPServer {
             ],
             destructive: true
         ),
+
+        // MARK: AI Copilot request loop
+        //
+        // The studio has no image-generation API. The Copilot panel
+        // writes request packages (brief.md with character locks,
+        // palette, format rules + request.json + references/) under
+        // <project>/copilot-requests/. An external AI lists/gets a
+        // request, generates the cels into its results/ folder
+        // (cel_001, cel_002, …), then fulfills to import them on twos.
+        tool(
+            "studio_2d_copilot_list_requests",
+            "List AI Copilot request packages in a project folder (copilot-requests/): scene, action (key-cels/inbetweens/background/cleanup), description, character lock, cel count, target layer/frame, status, and how many result images are waiting. Works with no document open; defaults to the open document's folder.",
+            properties: [
+                "project_directory": property("string", "Absolute project folder containing copilot-requests/ (default: open document's folder)."),
+            ]
+        ),
+        tool(
+            "studio_2d_copilot_get_request",
+            "Read one Copilot request package in full, including the generation brief (character locks, Glass Lung palette, 16:9 full-frame format, no-text rule, reference list) and the references/results folder paths. Generate the requested cels into results/ as cel_001, cel_002, … then call studio_2d_copilot_fulfill.",
+            properties: [
+                "request_path": property("string", "Absolute path to the request package folder (or its request.json)."),
+            ],
+            required: ["request_path"]
+        ),
+        tool(
+            "studio_2d_copilot_fulfill",
+            "Fulfill a Copilot request: import the generated result images (package results/ folder, or result_paths) as cels on twos onto the target layer/frame from the request, and mark the package fulfilled. Live: imports into the open 2D document. Headless/no document open: opens the request's document_path (or scene_path), imports, and saves back unless save=false.",
+            properties: [
+                "request_path": property("string", "Absolute path to the request package folder (or its request.json)."),
+                "result_paths": arrayProperty("Explicit absolute result image paths in story order (default: images in the package results/ folder)."),
+                "results_directory": property("string", "Folder of result images to import in name order."),
+                "scene_path": property("string", "Absolute .toon2d to open and fulfill into when no document is open."),
+                "layer": property("string", "Target layer exact name (default: request target layer, else Cels)."),
+                "layer_id": property("string", "Target layer UUID."),
+                "frame": property("integer", "First frame (default: request target frame)."),
+                "hold": property("integer", "Frames each cel holds (default: request hold, 2 = on twos)."),
+                "save": property("boolean", "Save the scene file after importing (default true when fulfill opened the file itself)."),
+            ],
+            destructive: true
+        ),
     ]
 
     static func makeServer(executor: StudioMCPToolExecutor) async -> Server {
@@ -376,7 +416,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

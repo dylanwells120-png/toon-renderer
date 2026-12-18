@@ -316,3 +316,19 @@ Sheets 11/12 inbetweens still pending. Version 0.9.0 → 0.10.0 build 18.
 234 ToonCore tests pass on Linux; macOS files parse. Needs Mac eyeball:
 hover label position/timing, template course layout, assemble render
 time/output, audio mux.
+
+## AI Copilot batch (0.11.0, 2026-12-18)
+
+Dylan chose the AI copilot over the pro-animation batch. Honest
+constraint: no bundled image-generation API/key, so no fake generation.
+Built: Copilot panel (2D toolbar icon + Help menu) that prepares
+request packages (`copilot-requests/<timestamp>/`: brief.md with
+character locks/palette/format/no-text rule, request.json,
+references/ neighbouring keys, results/) and imports returned images
+as cels on twos; MCP loop for an external AI
+(studio_2d_copilot_list_requests / get_request / fulfill, live +
+headless save-back); on-device assists — Blend Inbetween crossfade
+cel splitting the hold, Palette Cleanup quantize/contrast/ink pass on
+a new layer, Director Check plain-language timing/camera/look notes.
+Guide section + template lessons 3-4 updated. Version 0.10.0 ->
+0.11.0 build 19.

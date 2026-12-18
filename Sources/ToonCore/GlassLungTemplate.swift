@@ -167,9 +167,10 @@ public enum GlassLungTemplate {
             actions: [
                 "Start from Template for a ready-made 1920×1080 / 24 fps scene.",
                 "Draw with Brush (B) for ink, Grease (G) for textured pencil, Paint (P) to build up color.",
+                "Or open the AI Copilot (sparkles icon, top toolbar), describe the beat, and Prepare Request — it writes a brief with the character locks and palette for Muse to generate keys from, then Import Results brings them in on twos.",
                 "Adjust Size, Density, Hardness and Stabilizer in the Drawing Tools card; [ and ] change brush size.",
             ],
-            feature: "Drawing Tools card (Brush B, Grease G, Paint P) + Glass Lung Palette",
+            feature: "Drawing Tools card (Brush B, Grease G, Paint P) + AI Copilot key-cel requests",
             exampleSceneID: "inspection"
         ),
         Lesson(
@@ -183,9 +184,10 @@ public enum GlassLungTemplate {
             actions: [
                 "Turn on Onion Skin to ghost the neighbouring cels while you draw.",
                 "Add a cel between two keys (New Cel) and draw the halfway pose.",
+                "Or use the AI Copilot: Inbetweens between selected keys packages the two neighbouring keys as references for Muse; Blend Inbetween makes an instant crossfade cel on this Mac for dissolves.",
                 "Scrub the exposure sheet to check the motion reads.",
             ],
-            feature: "Onion Skin ghosts neighbouring cels while you draw",
+            feature: "Onion Skin + AI Copilot inbetween requests / Blend Inbetween",
             exampleSceneID: "stairwell-flight"
         ),
         Lesson(
