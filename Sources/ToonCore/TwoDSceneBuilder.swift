@@ -1,0 +1,772 @@
+import Foundation
+
+// MARK: - AI scene building (shapes -> cel strokes)
+//
+// An AI (or any program) describes a 2D scene as structured shapes instead
+// of hand-plotting stroke points. Coordinates are stage pixels with the
+// origin at the TOP-LEFT, x right, y down — the same space the canvas
+// draws in (default stage 1920x1080). Colors are "#RRGGBB" / "#RRGGBBAA"
+// hex strings or [r, g, b] / [r, g, b, a] arrays with components 0...1.
+//
+// The stroke model has no native fill, so a shape `fill` is rendered as
+// horizontal scanline strokes spaced `fill_spacing` px apart (default 8),
+// drawn under the outline. It reads as a flat cel fill on stage and stays
+// ordinary editable strokes in the document.
+
+public enum TwoDSceneBuilderError: Error, Equatable, LocalizedError {
+    case invalid(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalid(let reason): "Invalid 2D scene: \(reason)"
+        }
+    }
+}
+
+/// A color as written by an AI caller: hex string or 0...1 component array.
+public enum TwoDColorValue: Codable, Equatable, Sendable {
+    case hex(String)
+    case components([Float])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            self = .hex(string)
+        } else if let components = try? container.decode([Float].self) {
+            self = .components(components)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Color must be a \"#RRGGBB\" hex string or [r, g, b] / [r, g, b, a] array."
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .hex(let string): try container.encode(string)
+        case .components(let components): try container.encode(components)
+        }
+    }
+
+    public func vec4() throws -> Vec4 {
+        switch self {
+        case .components(let components):
+            guard components.count == 3 || components.count == 4,
+                  components.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "color array must be [r, g, b] or [r, g, b, a] with components 0...1"
+                )
+            }
+            return Vec4(
+                components[0], components[1], components[2],
+                components.count == 4 ? components[3] : 1
+            )
+        case .hex(let string):
+            var text = string.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("#") { text.removeFirst() }
+            guard text.count == 6 || text.count == 8,
+                  let value = UInt64(text, radix: 16) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "color \"\(string)\" is not #RRGGBB or #RRGGBBAA hex"
+                )
+            }
+            if text.count == 6 {
+                return Vec4(
+                    Float((value >> 16) & 0xFF) / 255,
+                    Float((value >> 8) & 0xFF) / 255,
+                    Float(value & 0xFF) / 255,
+                    1
+                )
+            }
+            return Vec4(
+                Float((value >> 24) & 0xFF) / 255,
+                Float((value >> 16) & 0xFF) / 255,
+                Float((value >> 8) & 0xFF) / 255,
+                Float(value & 0xFF) / 255
+            )
+        }
+    }
+}
+
+/// One drawable shape. Which fields apply depends on `type`:
+/// - line: `from`, `to`
+/// - polyline / polygon: `points` (polygon is always closed)
+/// - rectangle: `x`, `y`, `width`, `height`
+/// - ellipse: `center`, `radius_x`, `radius_y` (or `x`,`y`,`width`,`height`)
+/// - circle: `center`, `radius`
+/// Points are [x, y] stage-pixel pairs. `color` is the outline; omit it
+/// (with a `fill`) for fill-only. `line_width` defaults to 4.
+public struct TwoDShapeSpec: Codable, Equatable, Sendable {
+    public var type: String
+    public var points: [[Float]]?
+    public var from: [Float]?
+    public var to: [Float]?
+    public var x: Float?
+    public var y: Float?
+    public var width: Float?
+    public var height: Float?
+    public var center: [Float]?
+    public var radius: Float?
+    public var radiusX: Float?
+    public var radiusY: Float?
+    public var segments: Int?
+    public var closed: Bool?
+    public var color: TwoDColorValue?
+    public var fill: TwoDColorValue?
+    public var lineWidth: Float?
+    public var fillSpacing: Float?
+
+    public init(
+        type: String,
+        points: [[Float]]? = nil,
+        from: [Float]? = nil,
+        to: [Float]? = nil,
+        x: Float? = nil,
+        y: Float? = nil,
+        width: Float? = nil,
+        height: Float? = nil,
+        center: [Float]? = nil,
+        radius: Float? = nil,
+        radiusX: Float? = nil,
+        radiusY: Float? = nil,
+        segments: Int? = nil,
+        closed: Bool? = nil,
+        color: TwoDColorValue? = nil,
+        fill: TwoDColorValue? = nil,
+        lineWidth: Float? = nil,
+        fillSpacing: Float? = nil
+    ) {
+        self.type = type
+        self.points = points
+        self.from = from
+        self.to = to
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.center = center
+        self.radius = radius
+        self.radiusX = radiusX
+        self.radiusY = radiusY
+        self.segments = segments
+        self.closed = closed
+        self.color = color
+        self.fill = fill
+        self.lineWidth = lineWidth
+        self.fillSpacing = fillSpacing
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, points, from, to, x, y, width, height, center, radius
+        case radiusX = "radius_x"
+        case radiusY = "radius_y"
+        case segments, closed, color, fill
+        case lineWidth = "line_width"
+        case strokeWidth = "stroke_width"
+        case fillSpacing = "fill_spacing"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        points = try container.decodeIfPresent([[Float]].self, forKey: .points)
+        from = try container.decodeIfPresent([Float].self, forKey: .from)
+        to = try container.decodeIfPresent([Float].self, forKey: .to)
+        x = try container.decodeIfPresent(Float.self, forKey: .x)
+        y = try container.decodeIfPresent(Float.self, forKey: .y)
+        width = try container.decodeIfPresent(Float.self, forKey: .width)
+        height = try container.decodeIfPresent(Float.self, forKey: .height)
+        center = try container.decodeIfPresent([Float].self, forKey: .center)
+        radius = try container.decodeIfPresent(Float.self, forKey: .radius)
+        radiusX = try container.decodeIfPresent(Float.self, forKey: .radiusX)
+        radiusY = try container.decodeIfPresent(Float.self, forKey: .radiusY)
+        segments = try container.decodeIfPresent(Int.self, forKey: .segments)
+        closed = try container.decodeIfPresent(Bool.self, forKey: .closed)
+        color = try container.decodeIfPresent(TwoDColorValue.self, forKey: .color)
+        fill = try container.decodeIfPresent(TwoDColorValue.self, forKey: .fill)
+        lineWidth = try container.decodeIfPresent(Float.self, forKey: .lineWidth)
+            ?? container.decodeIfPresent(Float.self, forKey: .strokeWidth)
+        fillSpacing = try container.decodeIfPresent(Float.self, forKey: .fillSpacing)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(points, forKey: .points)
+        try container.encodeIfPresent(from, forKey: .from)
+        try container.encodeIfPresent(to, forKey: .to)
+        try container.encodeIfPresent(x, forKey: .x)
+        try container.encodeIfPresent(y, forKey: .y)
+        try container.encodeIfPresent(width, forKey: .width)
+        try container.encodeIfPresent(height, forKey: .height)
+        try container.encodeIfPresent(center, forKey: .center)
+        try container.encodeIfPresent(radius, forKey: .radius)
+        try container.encodeIfPresent(radiusX, forKey: .radiusX)
+        try container.encodeIfPresent(radiusY, forKey: .radiusY)
+        try container.encodeIfPresent(segments, forKey: .segments)
+        try container.encodeIfPresent(closed, forKey: .closed)
+        try container.encodeIfPresent(color, forKey: .color)
+        try container.encodeIfPresent(fill, forKey: .fill)
+        try container.encodeIfPresent(lineWidth, forKey: .lineWidth)
+        try container.encodeIfPresent(fillSpacing, forKey: .fillSpacing)
+    }
+
+    /// The outline polygon for area shapes (rectangle/ellipse/circle/polygon),
+    /// used for both the outline stroke and scanline fill.
+    func outlinePoints() throws -> [TwoDPoint] {
+        switch type.lowercased() {
+        case "line":
+            return [try point(from, field: "from"), try point(to, field: "to")]
+        case "polyline", "polygon":
+            guard let points, points.count >= 2 else {
+                throw TwoDSceneBuilderError.invalid("\(type) needs at least 2 points")
+            }
+            return try points.map { try point($0, field: "points") }
+        case "rectangle", "rect":
+            guard let x, let y, let width, let height,
+                  x.isFinite, y.isFinite, width > 0, height > 0 else {
+                throw TwoDSceneBuilderError.invalid(
+                    "rectangle needs finite x, y and positive width, height"
+                )
+            }
+            return [
+                TwoDPoint(x, y), TwoDPoint(x + width, y),
+                TwoDPoint(x + width, y + height), TwoDPoint(x, y + height),
+            ]
+        case "ellipse", "circle":
+            let centerPoint: TwoDPoint
+            let rx: Float
+            let ry: Float
+            if let center {
+                centerPoint = try point(center, field: "center")
+                rx = radiusX ?? radius ?? 0
+                ry = radiusY ?? radius ?? 0
+            } else if let x, let y, let width, let height {
+                centerPoint = TwoDPoint(x + width / 2, y + height / 2)
+                rx = width / 2
+                ry = height / 2
+            } else {
+                throw TwoDSceneBuilderError.invalid(
+                    "\(type) needs center + radius/radius_x/radius_y, or x, y, width, height"
+                )
+            }
+            guard rx > 0, ry > 0, rx.isFinite, ry.isFinite else {
+                throw TwoDSceneBuilderError.invalid("\(type) radii must be positive")
+            }
+            let count = min(max(segments ?? 48, 8), 720)
+            return (0..<count).map { index in
+                let angle = Float(index) / Float(count) * 2 * .pi
+                return TwoDPoint(
+                    centerPoint.x + rx * cos(angle),
+                    centerPoint.y + ry * sin(angle)
+                )
+            }
+        default:
+            throw TwoDSceneBuilderError.invalid(
+                "unknown shape type \"\(type)\" (use line, polyline, polygon, rectangle, ellipse, circle)"
+            )
+        }
+    }
+
+    var isAreaShape: Bool {
+        ["polygon", "rectangle", "rect", "ellipse", "circle"].contains(type.lowercased())
+    }
+
+    var isClosed: Bool {
+        isAreaShape || closed == true
+    }
+
+    /// Converts the shape to cel strokes: fill scanlines first (if any),
+    /// then the outline (unless fill-only).
+    public func strokes() throws -> [TwoDStroke] {
+        let outline = try outlinePoints()
+        let width = lineWidth ?? 4
+        guard width.isFinite, width > 0, width <= 1000 else {
+            throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
+        }
+        var result: [TwoDStroke] = []
+        if let fill {
+            guard isAreaShape else {
+                throw TwoDSceneBuilderError.invalid(
+                    "fill only applies to polygon, rectangle, ellipse and circle shapes"
+                )
+            }
+            result += Self.fillStrokes(
+                polygon: outline,
+                color: try fill.vec4(),
+                spacing: fillSpacing ?? 8
+            )
+        }
+        if color != nil || fill == nil {
+            var points = outline
+            if isClosed, let first = points.first, points.last != first {
+                points.append(first)
+            }
+            result.append(TwoDStroke(
+                points: points,
+                color: try (color ?? .hex("#000000")).vec4(),
+                width: width
+            ))
+        }
+        guard result.allSatisfy(\.isValid) else {
+            throw TwoDSceneBuilderError.invalid("shape produced an invalid stroke")
+        }
+        return result
+    }
+
+    private func point(_ pair: [Float]?, field: String) throws -> TwoDPoint {
+        guard let pair, pair.count == 2, pair.allSatisfy(\.isFinite) else {
+            throw TwoDSceneBuilderError.invalid(
+                "\(type) field \"\(field)\" must be an [x, y] pair of finite numbers"
+            )
+        }
+        return TwoDPoint(pair[0], pair[1])
+    }
+
+    /// Horizontal scanline fill inside a polygon (even-odd rule).
+    static func fillStrokes(
+        polygon: [TwoDPoint],
+        color: Vec4,
+        spacing requestedSpacing: Float
+    ) -> [TwoDStroke] {
+        guard polygon.count >= 3,
+              let minY = polygon.map(\.y).min(),
+              let maxY = polygon.map(\.y).max(), maxY > minY else { return [] }
+        var spacing = max(requestedSpacing.isFinite ? requestedSpacing : 8, 2)
+        // Cap the stroke count so a full-stage fill stays a sane document.
+        if (maxY - minY) / spacing > 600 {
+            spacing = (maxY - minY) / 600
+        }
+        var strokes: [TwoDStroke] = []
+        var y = minY + spacing / 2
+        while y < maxY {
+            var crossings: [Float] = []
+            for index in polygon.indices {
+                let a = polygon[index]
+                let b = polygon[(index + 1) % polygon.count]
+                guard (a.y <= y && b.y > y) || (b.y <= y && a.y > y) else { continue }
+                let t = (y - a.y) / (b.y - a.y)
+                crossings.append(a.x + t * (b.x - a.x))
+            }
+            crossings.sort()
+            var index = 0
+            while index + 1 < crossings.count {
+                let start = crossings[index]
+                let end = crossings[index + 1]
+                if end > start {
+                    strokes.append(TwoDStroke(
+                        points: [TwoDPoint(start, y), TwoDPoint(end, y)],
+                        color: color,
+                        width: spacing
+                    ))
+                }
+                index += 2
+            }
+            y += spacing
+        }
+        return strokes
+    }
+}
+
+// MARK: - Structured scene description
+
+public struct TwoDRasterSpec: Codable, Equatable, Sendable {
+    public var path: String
+    public var x: Float?
+    public var y: Float?
+    public var width: Float?
+    public var height: Float?
+    public var opacity: Float?
+
+    public init(
+        path: String, x: Float? = nil, y: Float? = nil,
+        width: Float? = nil, height: Float? = nil, opacity: Float? = nil
+    ) {
+        self.path = path
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.opacity = opacity
+    }
+}
+
+public struct TwoDCelSpec: Codable, Equatable, Sendable {
+    public var frame: Int
+    /// Frames this drawing holds. The document end grows to cover it; a
+    /// later cel on the same layer must start at or after frame + hold.
+    public var hold: Int?
+    public var shapes: [TwoDShapeSpec]
+    public var images: [TwoDRasterSpec]
+
+    public init(
+        frame: Int,
+        hold: Int? = nil,
+        shapes: [TwoDShapeSpec] = [],
+        images: [TwoDRasterSpec] = []
+    ) {
+        self.frame = frame
+        self.hold = hold
+        self.shapes = shapes
+        self.images = images
+    }
+
+    private enum CodingKeys: String, CodingKey { case frame, hold, shapes, images }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        frame = try container.decode(Int.self, forKey: .frame)
+        hold = try container.decodeIfPresent(Int.self, forKey: .hold)
+        shapes = try container.decodeIfPresent([TwoDShapeSpec].self, forKey: .shapes) ?? []
+        images = try container.decodeIfPresent([TwoDRasterSpec].self, forKey: .images) ?? []
+    }
+}
+
+public struct TwoDLagSpec: Codable, Equatable, Sendable {
+    /// Name of the source layer (must appear in the scene's layer list).
+    public var source: String
+    public var delayFrames: Int
+
+    public init(source: String, delayFrames: Int = 3) {
+        self.source = source
+        self.delayFrames = delayFrames
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case source
+        case delayFrames = "delay_frames"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        source = try container.decode(String.self, forKey: .source)
+        delayFrames = try container.decodeIfPresent(Int.self, forKey: .delayFrames) ?? 3
+    }
+}
+
+public struct TwoDLayerSpec: Codable, Equatable, Sendable {
+    public var name: String
+    public var kind: TwoDLayerKind
+    /// Name of the parent layer, for cutout hierarchies.
+    public var parent: String?
+    public var opacity: Float?
+    public var visible: Bool?
+    /// When set, this layer is a mirror of the named source layer delayed
+    /// by `delay_frames` — same drawing/expression, only timing lags.
+    /// Lag layers draw no cels of their own.
+    public var follow: TwoDLagSpec?
+    public var cels: [TwoDCelSpec]
+
+    public init(
+        name: String,
+        kind: TwoDLayerKind = .drawing,
+        parent: String? = nil,
+        opacity: Float? = nil,
+        visible: Bool? = nil,
+        follow: TwoDLagSpec? = nil,
+        cels: [TwoDCelSpec] = []
+    ) {
+        self.name = name
+        self.kind = kind
+        self.parent = parent
+        self.opacity = opacity
+        self.visible = visible
+        self.follow = follow
+        self.cels = cels
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, kind, parent, opacity, visible, follow, cels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decodeIfPresent(TwoDLayerKind.self, forKey: .kind) ?? .drawing
+        parent = try container.decodeIfPresent(String.self, forKey: .parent)
+        opacity = try container.decodeIfPresent(Float.self, forKey: .opacity)
+        visible = try container.decodeIfPresent(Bool.self, forKey: .visible)
+        follow = try container.decodeIfPresent(TwoDLagSpec.self, forKey: .follow)
+        cels = try container.decodeIfPresent([TwoDCelSpec].self, forKey: .cels) ?? []
+    }
+}
+
+/// A complete 2D scene an AI can describe in one JSON object and have the
+/// studio build into a `.toon2d` document. Layers draw back-to-front in
+/// list order. Frame numbers are timeline frames (24 fps default; drawings
+/// on twos hold 2 frames).
+public struct TwoDSceneSpec: Codable, Equatable, Sendable {
+    public var name: String
+    public var width: Int?
+    public var height: Int?
+    public var fps: Double?
+    public var startFrame: Int?
+    public var endFrame: Int?
+    public var backgroundColor: TwoDColorValue?
+    public var layers: [TwoDLayerSpec]
+
+    public init(
+        name: String,
+        width: Int? = nil,
+        height: Int? = nil,
+        fps: Double? = nil,
+        startFrame: Int? = nil,
+        endFrame: Int? = nil,
+        backgroundColor: TwoDColorValue? = nil,
+        layers: [TwoDLayerSpec]
+    ) {
+        self.name = name
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.startFrame = startFrame
+        self.endFrame = endFrame
+        self.backgroundColor = backgroundColor
+        self.layers = layers
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, width, height, fps, layers
+        case startFrame = "start_frame"
+        case endFrame = "end_frame"
+        case backgroundColor = "background_color"
+    }
+}
+
+public enum TwoDSceneBuilder {
+    /// Builds a validated document from a structured scene description.
+    /// Layer names must be unique (parent/follow references use names).
+    /// The document end frame grows to cover every cel's frame + hold.
+    public static func build(_ spec: TwoDSceneSpec) throws -> TwoDAnimationDocument {
+        let names = spec.layers.map(\.name)
+        guard !spec.layers.isEmpty else {
+            throw TwoDSceneBuilderError.invalid("scene needs at least one layer")
+        }
+        guard names.allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            throw TwoDSceneBuilderError.invalid("layer names cannot be empty")
+        }
+        guard Set(names).count == names.count else {
+            throw TwoDSceneBuilderError.invalid(
+                "layer names must be unique (parent/follow references use names)"
+            )
+        }
+        let startFrame = spec.startFrame ?? 0
+        var endFrame = spec.endFrame ?? (startFrame + 47)
+        for layer in spec.layers {
+            let sorted = layer.cels.sorted { $0.frame < $1.frame }
+            for (index, cel) in sorted.enumerated() {
+                guard cel.frame >= startFrame else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "layer \"\(layer.name)\" cel frame \(cel.frame) is before start_frame \(startFrame)"
+                    )
+                }
+                if let hold = cel.hold {
+                    guard hold >= 1 else {
+                        throw TwoDSceneBuilderError.invalid(
+                            "layer \"\(layer.name)\" cel at frame \(cel.frame) hold must be at least 1"
+                        )
+                    }
+                    if index + 1 < sorted.count, sorted[index + 1].frame < cel.frame + hold {
+                        throw TwoDSceneBuilderError.invalid(
+                            "layer \"\(layer.name)\" cel at frame \(cel.frame) holds \(hold) frames but the next cel starts at \(sorted[index + 1].frame)"
+                        )
+                    }
+                    endFrame = max(endFrame, cel.frame + hold - 1)
+                } else {
+                    endFrame = max(endFrame, cel.frame)
+                }
+            }
+            if layer.follow != nil, !layer.cels.isEmpty {
+                throw TwoDSceneBuilderError.invalid(
+                    "mirror layer \"\(layer.name)\" follows another layer and cannot have its own cels"
+                )
+            }
+        }
+
+        var document = TwoDAnimationDocument(
+            name: spec.name,
+            width: spec.width ?? 1920,
+            height: spec.height ?? 1080,
+            fps: spec.fps ?? 24,
+            startFrame: startFrame,
+            endFrame: endFrame,
+            backgroundColor: try spec.backgroundColor?.vec4() ?? Vec4(1, 1, 1, 1)
+        )
+
+        // Create layers first so parent/follow name references resolve
+        // regardless of list order, then fill in cels.
+        var idsByName: [String: UUID] = [:]
+        for layerSpec in spec.layers {
+            let layer = TwoDLayer(
+                name: layerSpec.name,
+                kind: layerSpec.kind,
+                isVisible: layerSpec.visible ?? true,
+                opacity: layerSpec.opacity ?? 1
+            )
+            idsByName[layerSpec.name] = layer.id
+            document.layers.append(layer)
+        }
+        for (index, layerSpec) in spec.layers.enumerated() {
+            if let parent = layerSpec.parent {
+                guard let parentID = idsByName[parent], parent != layerSpec.name else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "layer \"\(layerSpec.name)\" parent \"\(parent)\" is not another layer in the scene"
+                    )
+                }
+                document.layers[index].parentID = parentID
+            }
+            if let follow = layerSpec.follow {
+                guard let sourceID = idsByName[follow.source], follow.source != layerSpec.name else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "mirror layer \"\(layerSpec.name)\" source \"\(follow.source)\" is not another layer in the scene"
+                    )
+                }
+                let lag = TwoDLagFollow(
+                    sourceLayerID: sourceID, delayFrames: follow.delayFrames
+                )
+                guard lag.isValid else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "mirror layer \"\(layerSpec.name)\" delay_frames must be 0...10000"
+                    )
+                }
+                document.layers[index].follow = lag
+            }
+            for celSpec in layerSpec.cels.sorted(by: { $0.frame < $1.frame }) {
+                var strokes: [TwoDStroke] = []
+                for shape in celSpec.shapes {
+                    do {
+                        strokes += try shape.strokes()
+                    } catch let error as TwoDSceneBuilderError {
+                        throw TwoDSceneBuilderError.invalid(
+                            "layer \"\(layerSpec.name)\" frame \(celSpec.frame): \(error.errorDescription ?? "bad shape")"
+                        )
+                    }
+                }
+                let images = celSpec.images.map { image in
+                    TwoDRasterImage(
+                        filePath: image.path,
+                        position: TwoDPoint(image.x ?? 0, image.y ?? 0),
+                        size: TwoDPoint(
+                            image.width ?? Float(document.width),
+                            image.height ?? Float(document.height)
+                        ),
+                        opacity: image.opacity ?? 1
+                    )
+                }
+                let cel = TwoDCel(frame: celSpec.frame, strokes: strokes, images: images)
+                guard document.setCel(cel, forLayer: document.layers[index].id) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "layer \"\(layerSpec.name)\" cel at frame \(celSpec.frame) could not be placed (check frames and image paths)"
+                    )
+                }
+            }
+        }
+        do {
+            try document.validate()
+        } catch {
+            throw TwoDSceneBuilderError.invalid(error.localizedDescription)
+        }
+        return document
+    }
+}
+
+// MARK: - Document helpers for AI/MCP editing
+
+extension TwoDAnimationDocument {
+    /// Resolves a layer by UUID string or exact name. Throws with the list
+    /// of available layers so an AI caller can self-correct.
+    public func layerID(namedOrID reference: String) throws -> UUID {
+        if let id = UUID(uuidString: reference),
+           layers.contains(where: { $0.id == id }) {
+            return id
+        }
+        let matches = layers.filter { $0.name == reference }
+        if matches.count == 1, let match = matches.first { return match.id }
+        let available = layers.map(\.name).joined(separator: ", ")
+        if matches.count > 1 {
+            throw TwoDSceneBuilderError.invalid(
+                "layer name \"\(reference)\" is ambiguous; use a layer id from studio_2d_get_state"
+            )
+        }
+        throw TwoDSceneBuilderError.invalid(
+            "no layer \"\(reference)\"; available layers: \(available.isEmpty ? "(none)" : available)"
+        )
+    }
+
+    public enum DrawMode: String, Sendable {
+        /// Add strokes to the cel at the frame, keeping what is there.
+        case append
+        /// Replace the cel's strokes, keeping its raster images.
+        case replaceStrokes = "replace_strokes"
+        /// Replace the whole cel (strokes and images).
+        case replaceCel = "replace_cel"
+    }
+
+    /// Draws shapes onto a layer at a frame, growing the document end to
+    /// cover frame + hold. Returns the number of strokes added.
+    @discardableResult
+    public mutating func drawShapes(
+        _ shapes: [TwoDShapeSpec],
+        onLayer id: UUID,
+        atFrame frame: Int,
+        hold: Int = 2,
+        mode: DrawMode = .append
+    ) throws -> Int {
+        guard !shapes.isEmpty else {
+            throw TwoDSceneBuilderError.invalid("draw needs at least one shape")
+        }
+        guard frame >= startFrame else {
+            throw TwoDSceneBuilderError.invalid(
+                "frame \(frame) is before start_frame \(startFrame)"
+            )
+        }
+        guard hold >= 1 else {
+            throw TwoDSceneBuilderError.invalid("hold must be at least 1 frame")
+        }
+        guard let layerIndex = layers.firstIndex(where: { $0.id == id }) else {
+            throw TwoDSceneBuilderError.invalid("layer id not in document")
+        }
+        guard layers[layerIndex].follow == nil else {
+            throw TwoDSceneBuilderError.invalid(
+                "layer \"\(layers[layerIndex].name)\" is a mirror/lag layer and cannot be drawn on; draw on its source layer"
+            )
+        }
+        var strokes: [TwoDStroke] = []
+        for shape in shapes { strokes += try shape.strokes() }
+
+        var copy = self
+        copy.endFrame = max(copy.endFrame, frame + hold - 1)
+        guard copy.endFrame <= Self.maximumFrame,
+              copy.endFrame - copy.startFrame <= 1_000_000 else {
+            throw TwoDSceneBuilderError.invalid("frame + hold runs past the maximum timeline")
+        }
+        let existing = copy.layers[layerIndex].cel(exactlyAtFrame: frame)
+        let cel: TwoDCel
+        switch mode {
+        case .append:
+            cel = TwoDCel(
+                id: existing?.id ?? UUID(),
+                frame: frame,
+                strokes: (existing?.strokes ?? []) + strokes,
+                images: existing?.images ?? []
+            )
+        case .replaceStrokes:
+            cel = TwoDCel(
+                id: existing?.id ?? UUID(),
+                frame: frame,
+                strokes: strokes,
+                images: existing?.images ?? []
+            )
+        case .replaceCel:
+            cel = TwoDCel(frame: frame, strokes: strokes)
+        }
+        guard copy.setCel(cel, forLayer: id) else {
+            throw TwoDSceneBuilderError.invalid("could not place cel at frame \(frame)")
+        }
+        try copy.validate()
+        self = copy
+        return strokes.count
+    }
+}

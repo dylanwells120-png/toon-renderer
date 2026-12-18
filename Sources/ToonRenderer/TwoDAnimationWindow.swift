@@ -19,6 +19,31 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     var hasUnsavedChanges: Bool { isDirty }
 
+    // MARK: MCP access
+
+    /// The document the live MCP bridge edits (see TwoDStudioSession).
+    var mcpDocument: TwoDAnimationDocument { document }
+    var mcpDocumentURL: URL? { documentURL }
+
+    /// Applies a document produced by an MCP 2D tool, recording undo when
+    /// the artwork changed and refreshing the stage.
+    func applyMCPDocument(
+        _ newDocument: TwoDAnimationDocument,
+        url: URL?,
+        isDirty dirty: Bool
+    ) {
+        if newDocument != document {
+            recordUndo(document)
+        }
+        stopPlayback()
+        document = newDocument
+        documentURL = url
+        isDirty = dirty
+        clampSelectionAndFrame()
+        updateViews()
+        window.orderFront(nil)
+    }
+
     private let window: NSWindow
     private let layerTable = NSTableView()
     private let layerScroll = NSScrollView()

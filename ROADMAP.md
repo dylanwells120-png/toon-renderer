@@ -97,6 +97,17 @@ Implemented: server/client configuration guidance, live and headless tool
 execution, bridge locking and permissions, project/PNG overwrite safeguards,
 headless tests, and an MCP protocol smoke test.
 
+2D cel tools (2026-12-17): `studio_2d_*` tools let an AI draw complete 2D
+scenes in the studio — one-shot structured scene building
+(`studio_2d_build_scene`: layers → cels → line/polyline/polygon/rectangle/
+ellipse/circle shapes with hex or RGBA colors, scanline fill), per-cel
+drawing (`studio_2d_draw`), raster import on twos, mirror/lag layers
+(identical cel delayed N frames), timing/hold edits, and `.celpack`
+export. All operation logic lives in ToonCore (`TwoDSceneBuilder`,
+`TwoDStudioSession`) shared by the headless executor and the live app
+bridge, with Linux tests; the live app applies edits to the open 2D
+window with undo. Sample: `samples/glass-lung-catwalk.toon2d`.
+
 Still to do: runtime-test the bridge against the installed GUI app, add
 dedicated tools for object transforms, materials, lights, cameras, rig joints
 and keyframes, and validate longer renders and cancellation through MCP.

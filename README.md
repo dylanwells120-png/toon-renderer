@@ -224,6 +224,86 @@ replacing a project session requires `confirm_discard=true`; creating a
 project over an existing file or rendering a still over an existing PNG
 requires `overwrite=true`.
 
+#### Drawing 2D cel scenes over MCP
+
+The `studio_2d_*` tools let an AI draw complete 2D cel scenes in the
+studio, headless or in the live 2D window (create/open/build opens the 2D
+window and applies edits there with undo). Coordinates are **stage pixels,
+origin top-left, x right, y down** (default stage 1920×1080). Colors are
+`"#RRGGBB"`/`"#RRGGBBAA"` hex or `[r, g, b]`/`[r, g, b, a]` arrays
+(0...1). Frames are timeline frames; drawings on twos hold 2 frames at
+24 fps. Layers are addressed by exact name or UUID from
+`studio_2d_get_state`, and draw back-to-front in list order.
+
+- `studio_2d_create` / `studio_2d_open` / `studio_2d_save` /
+  `studio_2d_get_state` / `studio_2d_get_document` — document lifecycle.
+  Replacing the current 2D document requires `confirm_discard=true`.
+- `studio_2d_build_scene` — one-shot: pass a structured `scene` object
+  (layers → cels → shapes) and get a finished `.toon2d` document,
+  optionally saved to `path`. This is the fastest way to draw a scene.
+- `studio_2d_draw` — draw shapes onto one layer at one frame
+  (`append` / `replace_strokes` / `replace_cel`, `hold` default 2).
+  Shapes: `line{from,to}`, `polyline`/`polygon{points:[[x,y],...]}`,
+  `rectangle{x,y,width,height}`, `ellipse{center,radius_x,radius_y}`,
+  `circle{center,radius}` — each with optional `color` (outline),
+  `fill` (scanline strokes under the outline; omit `color` for
+  fill-only) and `line_width` (default 4).
+- `studio_2d_add_layer`, `studio_2d_set_timing` — layers, fps/frame
+  range, and per-cel hold changes.
+- `studio_2d_import_raster` — one image, or a `paths` sequence held on
+  twos, into a layer.
+- `studio_2d_add_mirror_lag` — a mirror layer showing the source
+  layer's cel `delay_frames` later (default 3): the identical drawing
+  and expression, only timing lags. Mirror layers cannot be drawn on.
+- `studio_2d_export_celpack` — `.celpack` JSON manifest export.
+
+Worked example — the Glass Lung mirror scene in one `studio_2d_build_scene`
+call (Kai dark-haired, reflection lagging 3 frames with the same
+expression). A larger built-in example ships as
+`samples/glass-lung-catwalk.toon2d` (awake Kai on the catwalk, duplicate
+asleep below the glass floor, red 05:58 clock):
+
+```json
+{
+  "confirm_discard": true,
+  "path": "/Users/you/Developer/toon-renderer/samples/mirror.toon2d",
+  "scene": {
+    "name": "Glass Lung EP01 - Mirror Anomaly",
+    "background_color": "#16242B",
+    "layers": [
+      { "name": "Background", "cels": [{ "frame": 0, "hold": 48, "shapes": [
+        { "type": "rectangle", "x": 0, "y": 0, "width": 1920, "height": 1080,
+          "fill": "#22333A" },
+        { "type": "rectangle", "x": 980, "y": 120, "width": 620, "height": 760,
+          "color": "#7FD4D9", "fill": "#7FD4D91A", "line_width": 8 }
+      ]}]},
+      { "name": "Kai (dark hair)", "cels": [
+        { "frame": 0, "hold": 2, "shapes": [
+          { "type": "ellipse", "center": [700, 420], "radius_x": 95,
+            "radius_y": 115, "color": "#0B1114", "fill": "#D9BBA6",
+            "line_width": 6 },
+          { "type": "polygon",
+            "points": [[612,400],[628,312],[700,292],[742,318],[792,300],
+                       [806,402],[748,356],[676,362]],
+            "color": "#0B1114", "fill": "#14100E" }
+        ]},
+        { "frame": 2, "hold": 2, "shapes": [
+          { "type": "ellipse", "center": [700, 428], "radius_x": 95,
+            "radius_y": 115, "color": "#0B1114", "fill": "#D9BBA6",
+            "line_width": 6 },
+          { "type": "polygon",
+            "points": [[612,408],[628,320],[700,300],[742,326],[792,308],
+                       [806,410],[748,364],[676,370]],
+            "color": "#0B1114", "fill": "#14100E" }
+        ]}
+      ]},
+      { "name": "Mirror", "follow": { "source": "Kai (dark hair)",
+                                      "delay_frames": 3 } }
+    ]
+  }
+}
+```
+
 Live control uses a Unix-domain socket under
 `~/Library/Application Support/Toon Studio/MCP/`; the directory is restricted
 to the current user, the socket is mode `0600`, and no network listener is
@@ -520,8 +600,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 174 tests; macOS adds four MCP tests
-and five movie tests (183 total). They cover:
+The cross-platform `ToonCore` target has 192 tests; macOS adds five MCP tests
+and five movie tests (202 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -602,12 +682,18 @@ and builds do not verify runtime shader compilation or sustained performance):
 11. Optional: run the Blender script and load the exported `.glb`.
 12. For MCP, run a client with the live app open, then try `studio_get_state`
     and `studio_list_shots`; or launch the server with `--headless` and
-    inspect its state with `studio_get_state`.
+    inspect its state with `studio_get_state`. For 2D, call
+    `studio_2d_build_scene` with the Glass Lung mirror example above (live:
+    the 2D window should open showing the drawn scene; scrub frames and
+    check the Mirror layer lags Kai by 3 frames), then
+    `studio_2d_open` on `samples/glass-lung-catwalk.toon2d`.
 
 ## What was verified, and what was not
 
-In the current macOS environment, `swift test` passes all 183 tests and
-`swift build` succeeds. These checks do not launch the app or exercise runtime
+The 192 cross-platform `ToonCore` tests pass on Linux (including the 2D
+scene-builder and `studio_2d_*` session logic shared by headless and live
+MCP); the macOS targets still need `swift test` / `swift build` on the Mac.
+These checks do not launch the app or exercise runtime
 Metal shader compilation. MCP initialization, tool discovery, a headless
 state call and clean stdin-close exit have been smoke-tested. Live GUI bridge
 behavior, the app's visual output, Blender scripts, and sustained performance

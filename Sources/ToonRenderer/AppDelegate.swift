@@ -361,6 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     private func executeMCPTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+        if TwoDStudioSession.toolNames.contains(tool) {
+            return try executeTwoDMCPTool(tool, arguments: arguments)
+        }
         switch tool {
         case "studio_get_state":
             guard let document else { throw StudioControlError("No scene is currently open.") }
@@ -641,6 +644,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         default:
             throw StudioControlError("Unknown studio tool: \(tool)")
         }
+    }
+
+    /// Live 2D cel tools: the same ToonCore session logic the headless
+    /// executor runs, applied to the open 2D window (created on
+    /// create/open/build_scene). The session runs on a copy first, so a
+    /// failed tool leaves the window untouched.
+    private func executeTwoDMCPTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+        let createsDocument = [
+            "studio_2d_create", "studio_2d_open", "studio_2d_build_scene",
+        ].contains(tool)
+
+        if tool == "studio_2d_get_state", twoDAnimationWindow == nil {
+            return ["mode": "live", "mode_2d": true, "open": false]
+        }
+        if !createsDocument, twoDAnimationWindow == nil {
+            throw StudioControlError(
+                "No 2D document is open in Toon Studio. Call studio_2d_create, studio_2d_open or studio_2d_build_scene first."
+            )
+        }
+        // Starting a 2D production replaces the 3D scene; protect unsaved
+        // 3D work the same way the New Project picker does.
+        if createsDocument, twoDAnimationWindow == nil, isDirty,
+           (arguments["confirm_discard"] as? Bool) != true {
+            throw StudioControlError(
+                "Starting a 2D production will replace unsaved 3D changes. Pass confirm_discard=true."
+            )
+        }
+
+        var session: TwoDStudioSession
+        if let editor = twoDAnimationWindow {
+            session = TwoDStudioSession(
+                document: editor.mcpDocument,
+                documentURL: editor.mcpDocumentURL,
+                isDirty: editor.hasUnsavedChanges
+            )
+        } else {
+            session = TwoDStudioSession()
+        }
+        var result = try session.execute(tool: tool, arguments: arguments)
+
+        if let editor = twoDAnimationWindow {
+            if let document = session.document {
+                editor.applyMCPDocument(
+                    document, url: session.documentURL, isDirty: session.isDirty
+                )
+            }
+        } else if let document = session.document {
+            let editor = TwoDAnimationWindow(
+                document: document, documentURL: session.documentURL
+            )
+            editor.onClose = { [weak self] in
+                guard let self else { return }
+                self.twoDAnimationWindow = nil
+                if !self.isClosing2DForReplacement, self.window?.isVisible != true {
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                }
+            }
+            editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
+            twoDAnimationWindow = editor
+            clear3DSceneFor2DProduction()
+            editor.applyMCPDocument(
+                document, url: session.documentURL, isDirty: session.isDirty
+            )
+            editor.show()
+        }
+        if tool == "studio_2d_get_state", var state = result as? [String: Any] {
+            state["mode"] = "live"
+            result = state
+        }
+        return result
     }
 
     private func requireDiscardConfirmation(_ arguments: [String: Any]) throws {

@@ -45,9 +45,18 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     private var renderProgress: HeadlessRenderProgress?
     private var renderCancellation: RenderCancellation?
     private var renderTask: Task<Void, Never>?
+    /// 2D cel document state, alongside (not replacing) the 3D scene state.
+    private var twoDSession = TwoDStudioSession()
 
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
         do {
+            if TwoDStudioSession.toolNames.contains(tool) {
+                let result = try twoDSession.execute(
+                    tool: tool,
+                    arguments: try Self.jsonArguments(arguments)
+                )
+                return try success(result)
+            }
             switch tool {
             case "studio_get_state":
                 return try success(state())
@@ -111,12 +120,23 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         }
     }
 
+    /// Converts MCP argument values to plain JSON objects for the shared
+    /// ToonCore 2D session (the live app passes the same shape).
+    private static func jsonArguments(_ arguments: [String: Value]) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(arguments)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw StudioMCPError("Tool arguments must be a JSON object.")
+        }
+        return object
+    }
+
     private func state() throws -> [String: Any] {
         guard let document else {
             return [
                 "mode": "headless",
                 "document_open": false,
                 "project_open": false,
+                "two_d": twoDSession.state(),
                 "render": renderProgress.map(renderDictionary) ?? ["state": "idle"],
             ]
         }
@@ -148,6 +168,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             "character_count": document.sceneCharacters.count,
             "light_count": document.lights.count,
             "camera_count": document.cameras.count,
+            "two_d": twoDSession.state(),
             "render": renderProgress.map(renderDictionary) ?? ["state": "idle"],
         ]
     }
