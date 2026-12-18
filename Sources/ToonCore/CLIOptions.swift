@@ -94,17 +94,23 @@ public struct CLIOptions: Equatable, Sendable {
       -h, --help            show this help
 
     Window controls:
-      Drag        orbit the camera
-      Scroll      zoom in and out
+      Click       select a mesh in the view
+      Drag        orbit the free view (Select mode), or move/rotate the
+                  selection (Move/Rotate mode)
+      Scroll      zoom the free view in and out
       Space       play / pause
       Left/Right  step one frame
-      R           render the current frame to out/frame_<n>.png
+      R           render the current frame with the shot camera to
+                  out/frame_<n>.png next to the scene file
+      Cmd+S       save to the current .toonscene
+      Cmd+Z       undo
 
     Scene editor:
-      Pick an object, light or camera in the list to edit its transform,
-      color, intensity or lens. The Clay Look tab edits materials and look
-      settings. Use Open Scene and Save Scene to keep your edits in a
-      .toonscene file.
+      Pick an object, light, camera or character in the list to edit its
+      transform, color, intensity or lens. The Camera button looks through
+      the shot camera; Frame Shot writes the current free view onto it.
+      Changed channels get a key at the current frame (Constant/Hold by
+      default). The Clay Look tab edits materials and look settings.
     """
 
     public static func parse(_ arguments: [String]) throws -> CLIOptions {

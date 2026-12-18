@@ -2,6 +2,8 @@ import Foundation
 
 /// How the value moves from one keyframe to the next.
 public enum KeyInterpolation: String, Codable, Sendable, CaseIterable {
+    /// Stop-motion hold: the value stays until the next key, then snaps.
+    case constant
     /// Straight line between the two keys.
     case linear
     /// Smooth ease in and out (smoothstep) between the two keys.
@@ -9,6 +11,7 @@ public enum KeyInterpolation: String, Codable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
+        case .constant: return "Constant (Hold)"
         case .linear: return "Linear"
         case .ease: return "Ease"
         }
@@ -52,7 +55,7 @@ public struct Keyframe: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: UUID = UUID(),
         frame: Int,
-        interpolation: KeyInterpolation = .ease,
+        interpolation: KeyInterpolation = .constant,
         value: Vec3
     ) {
         self.id = id
@@ -97,10 +100,12 @@ public struct KeyframeTrack: Codable, Equatable, Sendable {
             let a = keys[index]
             let b = keys[index + 1]
             guard frame >= a.frame, frame <= b.frame else { continue }
-            if b.frame == a.frame { return b.value }
+            if b.frame == a.frame || frame == b.frame { return b.value }
             let t = Float(frame - a.frame) / Float(b.frame - a.frame)
             let curved: Float
             switch a.interpolation {
+            case .constant:
+                curved = 0
             case .linear:
                 curved = t
             case .ease:

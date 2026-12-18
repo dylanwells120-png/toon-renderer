@@ -122,20 +122,36 @@ public struct ClayStyle: Equatable, Sendable, Codable {
     }
 }
 
+/// One point light passed to the renderer. `color` is already multiplied by
+/// `intensity`.
+public struct PointLightSetting: Equatable, Sendable, Codable {
+    public var position: Vec3
+    public var color: Vec3
+
+    public init(position: Vec3, color: Vec3) {
+        self.position = position
+        self.color = color
+    }
+}
+
 /// Everything the renderer needs to draw a scene in a chosen style.
 public struct RenderSettings: Equatable, Sendable, Codable {
     public var mode: RenderStyle
     public var clay: ClayStyle
     public var toon: ToonStyle
+    /// Up to four enabled point lights. The renderer uses the first four.
+    public var pointLights: [PointLightSetting]
 
     public init(
         mode: RenderStyle = .clay,
         clay: ClayStyle = ClayStyle(),
-        toon: ToonStyle = ToonStyle()
+        toon: ToonStyle = ToonStyle(),
+        pointLights: [PointLightSetting] = []
     ) {
         self.mode = mode
         self.clay = clay
         self.toon = toon
+        self.pointLights = pointLights
     }
 
     /// Unit vector that points from the scene toward the key light.

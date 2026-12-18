@@ -159,6 +159,59 @@ final class RiggingTests: XCTestCase {
         assertVec(eased.interpolatedPose(atFrame: 5)![0], Vec3(0, 0, 45))
     }
 
+    func testPoseConstantInterpolationHoldsUntilNextPose() {
+        let character = RigCharacter(
+            name: "Dog",
+            skeletonIndex: 0,
+            meshIndices: [0],
+            poseKeyframes: [
+                PoseKeyframe(frame: 0, interpolation: .constant, jointRotations: [Vec3(0, 0, 10)]),
+                PoseKeyframe(frame: 12, interpolation: .constant, jointRotations: [Vec3(0, 0, 50)]),
+            ]
+        )
+        assertVec(character.interpolatedPose(atFrame: 0)![0], Vec3(0, 0, 10))
+        assertVec(character.interpolatedPose(atFrame: 6)![0], Vec3(0, 0, 10))
+        assertVec(character.interpolatedPose(atFrame: 11)![0], Vec3(0, 0, 10))
+        assertVec(character.interpolatedPose(atFrame: 12)![0], Vec3(0, 0, 50))
+        assertVec(character.interpolatedPose(atFrame: 24)![0], Vec3(0, 0, 50))
+    }
+
+    func testCapturedPoseDefaultsToConstantHold() {
+        var doc = SceneDocument(importing: makeBaseScene(), glbPath: "samples/test.glb")
+        var base = makeBaseScene()
+        let added = doc.addAsset(
+            from: makeRiggedExtraScene(),
+            baseScene: &base,
+            name: "Dog",
+            glbPath: "library/dog.glb",
+            placement: .zero
+        )
+        let characterID = added.characterID!
+        doc.setCharacterJointRotation(characterID: characterID, jointIndex: 1, rotationDegrees: Vec3(0, 0, 30))
+        XCTAssertTrue(doc.captureCharacterPose(characterID: characterID, frame: 12))
+        XCTAssertEqual(doc.sceneCharacters[0].poseKeyframes?.first?.interpolation, .constant)
+    }
+
+    func testClearTimelineWithPoseOnlyShot() {
+        var doc = SceneDocument(importing: makeBaseScene(), glbPath: "samples/test.glb")
+        var base = makeBaseScene()
+        let added = doc.addAsset(
+            from: makeRiggedExtraScene(),
+            baseScene: &base,
+            name: "Dog",
+            glbPath: "library/dog.glb",
+            placement: .zero
+        )
+        let characterID = added.characterID!
+        doc.setCharacterPoseKey(characterID: characterID, frame: 0, jointRotations: [.zero, .zero])
+        doc.setCharacterPoseKey(characterID: characterID, frame: 12, jointRotations: [.zero, Vec3(0, 0, 45)])
+        XCTAssertTrue(doc.animationTracks.isEmpty)
+        XCTAssertTrue(doc.hasTimelineContent)
+        doc.clearTimeline()
+        XCTAssertFalse(doc.hasTimelineContent)
+        XCTAssertNil(doc.sceneCharacters[0].poseKeyframes)
+    }
+
     func testCharacterWithoutPosesReturnsNil() {
         let character = RigCharacter(name: "Dog", skeletonIndex: 0, meshIndices: [0])
         XCTAssertNil(character.interpolatedPose(atFrame: 0))

@@ -29,7 +29,7 @@ public enum SceneDocumentError: Error, Equatable, LocalizedError, CustomStringCo
 public enum StudioLightKind: String, Codable, Sendable, CaseIterable {
     /// A sun-like light. The active key light drives the renderer's key light.
     case directional
-    /// A light at a point in the scene. Saved now; point-light shading comes later.
+    /// A light at a point in the scene. Lights nearby surfaces with falloff.
     case point
 
     public var displayName: String {
@@ -407,6 +407,10 @@ public struct SceneDocument: Codable, Equatable, Sendable {
             result.clay.keyColor = light.color
             result.clay.keyIntensity = light.intensity
         }
+        result.pointLights = lights
+            .filter { $0.kind == .point && $0.enabled && $0.intensity > 0 }
+            .prefix(4)
+            .map { PointLightSetting(position: $0.position, color: $0.color * $0.intensity) }
         return result
     }
 
@@ -454,6 +458,162 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public mutating func selectKeyLight(_ id: UUID) {
         guard lights.contains(where: { $0.id == id && $0.kind == .directional }) else { return }
         keyLightID = id
+    }
+
+    /// The active shot camera as an orbit camera. Render Frame and the CLI
+    /// always use this, never the free orbit view. Falls back to a default
+    /// view only when the document has no camera.
+    public func shotCamera(sceneCenter: Vec3) -> OrbitCamera {
+        var result: OrbitCamera
+        if let camera = activeCamera {
+            result = camera.orbitCamera(sceneCenter: sceneCenter)
+        } else {
+            result = OrbitCamera.defaultView(for: AABB(min: sceneCenter, max: sceneCenter))
+        }
+        result.fstop = fstop
+        result.dofEnabled = dofEnabled
+        return result
+    }
+
+    /// Writes an orbit view onto the active shot camera (Frame Shot). Keeps
+    /// the camera's id and name. Adds a camera when there is none.
+    @discardableResult
+    public mutating func frameActiveCamera(from orbit: OrbitCamera) -> StudioCamera {
+        func apply(_ framed: StudioCamera, to index: Int) {
+            cameras[index].position = framed.position
+            cameras[index].rotationDegrees = framed.rotationDegrees
+            cameras[index].yfovDegrees = framed.yfovDegrees
+            cameras[index].znear = framed.znear
+            cameras[index].zfar = framed.zfar
+        }
+        if let id = activeCameraID, let index = cameras.firstIndex(where: { $0.id == id }) {
+            apply(StudioCamera.from(orbit: orbit, name: cameras[index].name), to: index)
+            return cameras[index]
+        }
+        if !cameras.isEmpty {
+            apply(StudioCamera.from(orbit: orbit, name: cameras[0].name), to: 0)
+            activeCameraID = cameras[0].id
+            return cameras[0]
+        }
+        let framed = StudioCamera.from(orbit: orbit, name: "Camera 1")
+        cameras.append(framed)
+        activeCameraID = framed.id
+        return framed
+    }
+
+    // MARK: - Scene list editing
+
+    @discardableResult
+    public mutating func renameObject(_ id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = objects.firstIndex(where: { $0.id == id }) else { return false }
+        objects[index].name = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func duplicateObject(_ id: UUID) -> SceneObject? {
+        guard let original = objects.first(where: { $0.id == id }) else { return nil }
+        var copy = original
+        copy.id = UUID()
+        copy.name = original.name + " Copy"
+        objects.append(copy)
+        return copy
+    }
+
+    @discardableResult
+    public mutating func deleteObject(_ id: UUID) -> Bool {
+        guard let index = objects.firstIndex(where: { $0.id == id }) else { return false }
+        objects.remove(at: index)
+        removeAllKeyframes(targetID: id)
+        return true
+    }
+
+    @discardableResult
+    public mutating func renameLight(_ id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = lights.firstIndex(where: { $0.id == id }) else { return false }
+        lights[index].name = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func duplicateLight(_ id: UUID) -> StudioLight? {
+        guard let original = lights.first(where: { $0.id == id }) else { return nil }
+        var copy = original
+        copy.id = UUID()
+        copy.name = original.name + " Copy"
+        lights.append(copy)
+        return copy
+    }
+
+    @discardableResult
+    public mutating func deleteLight(_ id: UUID) -> Bool {
+        guard let index = lights.firstIndex(where: { $0.id == id }) else { return false }
+        lights.remove(at: index)
+        removeAllKeyframes(targetID: id)
+        if keyLightID == id {
+            keyLightID = lights.first(where: { $0.kind == .directional && $0.enabled })?.id
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func renameCamera(_ id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = cameras.firstIndex(where: { $0.id == id }) else { return false }
+        cameras[index].name = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func duplicateCamera(_ id: UUID) -> StudioCamera? {
+        guard let original = cameras.first(where: { $0.id == id }) else { return nil }
+        var copy = original
+        copy.id = UUID()
+        copy.name = original.name + " Copy"
+        cameras.append(copy)
+        return copy
+    }
+
+    @discardableResult
+    public mutating func deleteCamera(_ id: UUID) -> Bool {
+        guard let index = cameras.firstIndex(where: { $0.id == id }) else { return false }
+        cameras.remove(at: index)
+        removeAllKeyframes(targetID: id)
+        if activeCameraID == id {
+            activeCameraID = cameras.first?.id
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func renameCharacter(_ id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = characterIndex(id) else { return false }
+        characters![index].name = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func duplicateCharacter(_ id: UUID) -> RigCharacter? {
+        guard let index = characterIndex(id) else { return nil }
+        var copy = characters![index]
+        copy.id = UUID()
+        copy.name = characters![index].name + " Copy"
+        copy.poseKeyframes = characters![index].poseKeyframes?.map {
+            PoseKeyframe(frame: $0.frame, interpolation: $0.interpolation, jointRotations: $0.jointRotations)
+        }
+        sceneCharacters.append(copy)
+        return copy
+    }
+
+    @discardableResult
+    public mutating func deleteCharacter(_ id: UUID) -> Bool {
+        guard let index = characterIndex(id) else { return false }
+        characters!.remove(at: index)
+        if characters!.isEmpty { characters = nil }
+        return true
     }
 
     // MARK: - Animation (keyframes)
@@ -561,7 +721,7 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         channel: AnimationChannel,
         frame: Int,
         value: Vec3,
-        interpolation: KeyInterpolation = .ease
+        interpolation: KeyInterpolation = .constant
     ) {
         var all = animationTracks
         if let trackIndex = all.firstIndex(where: { $0.targetID == targetID && $0.channel == channel }) {
@@ -616,6 +776,12 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         var all = animationTracks
         all.removeAll { $0.targetID == targetID }
         animationTracks = all
+    }
+
+    /// True when the timeline has any key, including captured character poses.
+    public var hasTimelineContent: Bool {
+        if !animationTracks.isEmpty { return true }
+        return sceneCharacters.contains { !($0.poseKeyframes ?? []).isEmpty }
     }
 
     public mutating func clearTimeline() {
@@ -696,57 +862,55 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         }
     }
 
-    /// Applies edits made in the editor. When a channel already has keyframes,
-    /// the new value is written as a key at `frame`; otherwise it stays a
-    /// plain property change.
+    /// Applies edits made in the editor. Every changed animatable channel is
+    /// written as a key at `frame`, so the first move is keyed too and
+    /// scrubbing never drops it. New keys use `defaultInterpolation`
+    /// (Constant/Hold by default).
     public func applyingEdits(
         from previous: SceneDocument,
         atFrame frame: Int,
-        interpolation defaultInterpolation: KeyInterpolation = .ease
+        interpolation defaultInterpolation: KeyInterpolation = .constant
     ) -> SceneDocument {
         var result = self
 
+        func key(_ targetID: UUID, _ channel: AnimationChannel, _ value: Vec3) {
+            let interp = result.interpolation(targetID: targetID, channel: channel, frame: frame) ?? defaultInterpolation
+            result.setKeyframe(targetID: targetID, channel: channel, frame: frame, value: value, interpolation: interp)
+        }
+
         for object in objects {
             guard let old = previous.objects.first(where: { $0.id == object.id }) else { continue }
-            if object.position != old.position, result.hasKeyframes(targetID: object.id, channel: .position) {
-                let interp = result.interpolation(targetID: object.id, channel: .position, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: object.id, channel: .position, frame: frame, value: object.position, interpolation: interp)
+            if object.position != old.position {
+                key(object.id, .position, object.position)
             }
-            if object.rotationDegrees != old.rotationDegrees, result.hasKeyframes(targetID: object.id, channel: .rotation) {
-                let interp = result.interpolation(targetID: object.id, channel: .rotation, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: object.id, channel: .rotation, frame: frame, value: object.rotationDegrees, interpolation: interp)
+            if object.rotationDegrees != old.rotationDegrees {
+                key(object.id, .rotation, object.rotationDegrees)
             }
-            if object.scale != old.scale, result.hasKeyframes(targetID: object.id, channel: .scale) {
-                let interp = result.interpolation(targetID: object.id, channel: .scale, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: object.id, channel: .scale, frame: frame, value: object.scale, interpolation: interp)
+            if object.scale != old.scale {
+                key(object.id, .scale, object.scale)
             }
         }
 
         for camera in cameras {
             guard let old = previous.cameras.first(where: { $0.id == camera.id }) else { continue }
-            if camera.position != old.position, result.hasKeyframes(targetID: camera.id, channel: .position) {
-                let interp = result.interpolation(targetID: camera.id, channel: .position, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: camera.id, channel: .position, frame: frame, value: camera.position, interpolation: interp)
+            if camera.position != old.position {
+                key(camera.id, .position, camera.position)
             }
-            if camera.rotationDegrees != old.rotationDegrees, result.hasKeyframes(targetID: camera.id, channel: .rotation) {
-                let interp = result.interpolation(targetID: camera.id, channel: .rotation, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: camera.id, channel: .rotation, frame: frame, value: camera.rotationDegrees, interpolation: interp)
+            if camera.rotationDegrees != old.rotationDegrees {
+                key(camera.id, .rotation, camera.rotationDegrees)
             }
-            if camera.yfovDegrees != old.yfovDegrees, result.hasKeyframes(targetID: camera.id, channel: .fov) {
-                let interp = result.interpolation(targetID: camera.id, channel: .fov, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: camera.id, channel: .fov, frame: frame, value: Vec3(camera.yfovDegrees, 0, 0), interpolation: interp)
+            if camera.yfovDegrees != old.yfovDegrees {
+                key(camera.id, .fov, Vec3(camera.yfovDegrees, 0, 0))
             }
         }
 
         for light in lights {
             guard let old = previous.lights.first(where: { $0.id == light.id }) else { continue }
-            if light.color != old.color, result.hasKeyframes(targetID: light.id, channel: .color) {
-                let interp = result.interpolation(targetID: light.id, channel: .color, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: light.id, channel: .color, frame: frame, value: light.color, interpolation: interp)
+            if light.color != old.color {
+                key(light.id, .color, light.color)
             }
-            if light.intensity != old.intensity, result.hasKeyframes(targetID: light.id, channel: .intensity) {
-                let interp = result.interpolation(targetID: light.id, channel: .intensity, frame: frame) ?? defaultInterpolation
-                result.setKeyframe(targetID: light.id, channel: .intensity, frame: frame, value: Vec3(light.intensity, 0, 0), interpolation: interp)
+            if light.intensity != old.intensity {
+                key(light.id, .intensity, Vec3(light.intensity, 0, 0))
             }
         }
 

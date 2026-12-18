@@ -33,6 +33,9 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// Currently selected row, if any.
     var currentSelection: Row? { selectedRow }
 
+    /// Currently selected joint of the selected character, if any.
+    var currentJointIndex: Int? { selectedJointIndex }
+
     /// Skeletons of the loaded base scene; used to show the joint tree.
     var skeletons: [Skeleton] = [] {
         didSet { reloadAll() }
@@ -204,11 +207,29 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         addRow.alignment = .centerY
         let addLight = NSButton(title: "+ Light", target: self, action: #selector(addLightAction))
         addLight.bezelStyle = .rounded
+        let addPoint = NSButton(title: "+ Point", target: self, action: #selector(addPointLightAction))
+        addPoint.bezelStyle = .rounded
         let addCamera = NSButton(title: "+ Camera", target: self, action: #selector(addCameraAction))
         addCamera.bezelStyle = .rounded
         addRow.addArrangedSubview(addLight)
+        addRow.addArrangedSubview(addPoint)
         addRow.addArrangedSubview(addCamera)
         stack.addArrangedSubview(addRow)
+
+        let editRow = NSStackView()
+        editRow.orientation = .horizontal
+        editRow.spacing = 6
+        editRow.alignment = .centerY
+        let rename = NSButton(title: "Rename", target: self, action: #selector(renameSelectedAction))
+        rename.bezelStyle = .rounded
+        let duplicate = NSButton(title: "Duplicate", target: self, action: #selector(duplicateSelectedAction))
+        duplicate.bezelStyle = .rounded
+        let delete = NSButton(title: "Delete", target: self, action: #selector(deleteSelectedAction))
+        delete.bezelStyle = .rounded
+        editRow.addArrangedSubview(rename)
+        editRow.addArrangedSubview(duplicate)
+        editRow.addArrangedSubview(delete)
+        stack.addArrangedSubview(editRow)
 
         stack.addArrangedSubview(sectionLabel("Inspector"))
         selectionLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -306,7 +327,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         activeCameraRow = activeCameraButton
         stack.addArrangedSubview(activeCameraButton)
 
-        let hint = NSTextField(wrappingLabelWithString: "Pick a mesh, light or camera above. Edits apply when you press Return or leave a field.")
+        let hint = NSTextField(wrappingLabelWithString: "Pick a mesh, light, camera or character above. Edits apply when you press Return or leave a field. Changed channels get a key at the current frame (Constant/Hold by default).")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         stack.addArrangedSubview(hint)
@@ -1001,11 +1022,20 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     @objc private func visibleChanged(_ sender: Any?) {
-        guard !isUpdatingUI, var doc = document, case .object(let id)? = selectedRow,
-              let index = doc.objects.firstIndex(where: { $0.id == id }) else { return }
+        guard !isUpdatingUI, var doc = document, let row = selectedRow else { return }
         let visible = visibleCheckbox.state == .on
-        guard doc.objects[index].isVisible != visible else { return }
-        doc.objects[index].isVisible = visible
+        switch row {
+        case .object(let id):
+            guard let index = doc.objects.firstIndex(where: { $0.id == id }),
+                  doc.objects[index].isVisible != visible else { return }
+            doc.objects[index].isVisible = visible
+        case .character(let id):
+            guard let index = doc.characterIndex(id),
+                  doc.characters![index].isVisible != visible else { return }
+            doc.characters![index].isVisible = visible
+        default:
+            return
+        }
         commit(doc, cameraAffected: false)
     }
 
@@ -1053,6 +1083,93 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         let light = doc.addLight(kind: .directional)
         selectedRow = .light(light.id)
         commit(doc, cameraAffected: false)
+    }
+
+    @objc private func addPointLightAction() {
+        guard var doc = document else { return }
+        let light = doc.addLight(kind: .point)
+        selectedRow = .light(light.id)
+        commit(doc, cameraAffected: false)
+    }
+
+    @objc private func renameSelectedAction() {
+        guard let doc = document, let row = selectedRow else {
+            NSSound.beep()
+            return
+        }
+        let currentName: String
+        switch row {
+        case .character(let id):
+            currentName = doc.sceneCharacters.first(where: { $0.id == id })?.name ?? ""
+        case .object(let id):
+            currentName = doc.objects.first(where: { $0.id == id })?.name ?? ""
+        case .light(let id):
+            currentName = doc.lights.first(where: { $0.id == id })?.name ?? ""
+        case .camera(let id):
+            currentName = doc.cameras.first(where: { $0.id == id })?.name ?? ""
+        }
+        let alert = NSAlert()
+        alert.messageText = "Rename"
+        alert.informativeText = "Enter a new name."
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = currentName
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var updated = doc
+        let ok: Bool
+        switch row {
+        case .character(let id): ok = updated.renameCharacter(id, to: field.stringValue)
+        case .object(let id): ok = updated.renameObject(id, to: field.stringValue)
+        case .light(let id): ok = updated.renameLight(id, to: field.stringValue)
+        case .camera(let id): ok = updated.renameCamera(id, to: field.stringValue)
+        }
+        guard ok else { return }
+        commit(updated, cameraAffected: false)
+    }
+
+    @objc private func duplicateSelectedAction() {
+        guard var doc = document, let row = selectedRow else {
+            NSSound.beep()
+            return
+        }
+        switch row {
+        case .character(let id):
+            guard let copy = doc.duplicateCharacter(id) else { return }
+            selectedRow = .character(copy.id)
+        case .object(let id):
+            guard let copy = doc.duplicateObject(id) else { return }
+            selectedRow = .object(copy.id)
+        case .light(let id):
+            guard let copy = doc.duplicateLight(id) else { return }
+            selectedRow = .light(copy.id)
+        case .camera(let id):
+            guard let copy = doc.duplicateCamera(id) else { return }
+            selectedRow = .camera(copy.id)
+        }
+        commit(doc, cameraAffected: false)
+    }
+
+    @objc private func deleteSelectedAction() {
+        guard var doc = document, let row = selectedRow else {
+            NSSound.beep()
+            return
+        }
+        var cameraAffected = false
+        switch row {
+        case .character(let id):
+            _ = doc.deleteCharacter(id)
+        case .object(let id):
+            _ = doc.deleteObject(id)
+        case .light(let id):
+            _ = doc.deleteLight(id)
+        case .camera(let id):
+            cameraAffected = doc.activeCameraID == id
+            _ = doc.deleteCamera(id)
+        }
+        commit(doc, cameraAffected: cameraAffected)
     }
 
     @objc private func addCameraAction() {

@@ -39,6 +39,14 @@ enum ToonShaders {
         float4 focus;               // x = focus distance, y = fstop, z = near, w = far
         float4 shadowParams;        // x = shadow texel size, y = tool-mark scale, z = specular, w = unused
         float4 viewport;            // x = width, y = height, z = 1/width, w = 1/height
+        float4 pointPos0;           // xyz = point light position, w = 1 when active
+        float4 pointPos1;
+        float4 pointPos2;
+        float4 pointPos3;
+        float4 pointColor0;         // rgb = color * intensity
+        float4 pointColor1;
+        float4 pointColor2;
+        float4 pointColor3;
     };
 
     struct ObjectUniforms {
@@ -110,6 +118,24 @@ enum ToonShaders {
         float3 grad = float3(hx - h0, hy - h0, hz - h0) / eps;
         grad -= N * dot(grad, N);
         return normalize(N - grad * strength * 0.006);
+    }
+
+    // Wrapped diffuse from up to four point lights with distance falloff.
+    float3 point_light_sum(float3 N, float3 worldPos, constant FrameUniforms &frame) {
+        float3 sum = float3(0.0);
+        float3 positions[4] = { frame.pointPos0.xyz, frame.pointPos1.xyz, frame.pointPos2.xyz, frame.pointPos3.xyz };
+        float3 colors[4] = { frame.pointColor0.rgb, frame.pointColor1.rgb, frame.pointColor2.rgb, frame.pointColor3.rgb };
+        for (int i = 0; i < 4; i++) {
+            float3 toLight = positions[i] - worldPos;
+            float dist = length(toLight);
+            if (dist > 1e-4) {
+                float3 Lp = toLight / dist;
+                float atten = 1.0 / (1.0 + 0.35 * dist + 0.15 * dist * dist);
+                float ndl = saturate((dot(N, Lp) + 0.35) / 1.35);
+                sum += colors[i] * ndl * atten;
+            }
+        }
+        return sum;
     }
 
     float clay_shadow(float4 lightClip, float3 N, float3 L, depth2d<float> shadowMap, sampler shadowSampler, float texel, float softness) {
@@ -207,6 +233,7 @@ enum ToonShaders {
         float spec = pow(saturate(dot(N, H)), mix(48.0, 6.0, rough)) * frame.shadowParams.z * (1.0 - rough * 0.7) * shadow;
 
         float3 color = base * (key * diffuse + ambient + scatterColor) + key * spec;
+        color += base * point_light_sum(N, v.worldPosition, frame);
         color += v.emissive.rgb;
 
         // Warm film grade.
@@ -277,6 +304,7 @@ enum ToonShaders {
         }
 
         float3 color = varying.baseColor.rgb * band;
+        color += varying.baseColor.rgb * point_light_sum(N, varying.worldPosition, frame);
 
         // Hard-stepped rim light on surfaces turned away from the camera.
         float rim = 1.0 - saturate(dot(N, V));

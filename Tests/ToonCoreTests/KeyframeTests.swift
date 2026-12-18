@@ -109,6 +109,38 @@ final class KeyframeTests: XCTestCase {
         assertVec(track.value(atFrame: 8)!, Vec3(8.96, 17.92, -8.96))
     }
 
+    func testConstantInterpolationHoldsUntilNextKey() {
+        let track = KeyframeTrack(
+            targetID: UUID(),
+            channel: .position,
+            keyframes: [
+                Keyframe(frame: 0, interpolation: .constant, value: Vec3(1, 0, 0)),
+                Keyframe(frame: 12, interpolation: .constant, value: Vec3(5, 0, 0)),
+                Keyframe(frame: 24, interpolation: .constant, value: Vec3(9, 0, 0)),
+            ]
+        )
+        assertVec(track.value(atFrame: 0)!, Vec3(1, 0, 0))
+        assertVec(track.value(atFrame: 6)!, Vec3(1, 0, 0))
+        assertVec(track.value(atFrame: 11)!, Vec3(1, 0, 0))
+        assertVec(track.value(atFrame: 12)!, Vec3(5, 0, 0))
+        assertVec(track.value(atFrame: 23)!, Vec3(5, 0, 0))
+        assertVec(track.value(atFrame: 24)!, Vec3(9, 0, 0))
+        assertVec(track.value(atFrame: 99)!, Vec3(9, 0, 0))
+    }
+
+    func testNewKeysDefaultToConstantHold() {
+        XCTAssertEqual(Keyframe(frame: 0, value: .zero).interpolation, .constant)
+        XCTAssertEqual(PoseKeyframe(frame: 0, jointRotations: [.zero]).interpolation, .constant)
+        XCTAssertEqual(KeyInterpolation.constant.displayName, "Constant (Hold)")
+        XCTAssertTrue(KeyInterpolation.allCases.contains(.linear))
+        XCTAssertTrue(KeyInterpolation.allCases.contains(.ease))
+
+        var doc = makeDocument()
+        let id = doc.objects[0].id
+        doc.setKeyframe(targetID: id, channel: .position, frame: 0, value: .zero)
+        XCTAssertEqual(doc.interpolation(targetID: id, channel: .position, frame: 0), .constant)
+    }
+
     func testSegmentUsesEarlierKeysInterpolation() {
         let track = KeyframeTrack(
             targetID: UUID(),
@@ -312,23 +344,32 @@ final class KeyframeTests: XCTestCase {
         XCTAssertEqual(trackStart!.keyframes[0].interpolation, .linear)
     }
 
-    func testEditingWithoutKeyframesDoesNotCreateKeys() {
-        var doc = makeDocument()
+    func testFirstEditAutoKeysWithConstantDefault() {
+        let doc = makeDocument()
         let id = doc.objects[0].id
-        doc.setKeyframe(targetID: id, channel: .position, frame: 0, value: Vec3(0, 0, 0))
-        doc.setKeyframe(targetID: id, channel: .position, frame: 20, value: Vec3(20, 0, 0))
-
-        let current = doc.evaluated(atFrame: 10)
+        let current = doc
         var edited = current
         edited.objects[0].rotationDegrees = Vec3(0, 90, 0)
         edited.objects[0].scale = Vec3(2, 2, 2)
         let merged = edited.applyingEdits(from: current, atFrame: 10)
 
-        XCTAssertEqual(merged.track(targetID: id, channel: .position)?.frames, [0, 20])
-        XCTAssertFalse(merged.hasKeyframes(targetID: id, channel: .rotation))
-        XCTAssertFalse(merged.hasKeyframes(targetID: id, channel: .scale))
-        assertVec(merged.objects[0].rotationDegrees, Vec3(0, 90, 0))
-        assertVec(merged.objects[0].scale, Vec3(2, 2, 2))
+        // The first edit is keyed too, with Constant (Hold) by default.
+        XCTAssertEqual(merged.track(targetID: id, channel: .rotation)?.frames, [10])
+        XCTAssertEqual(merged.track(targetID: id, channel: .scale)?.frames, [10])
+        XCTAssertEqual(merged.interpolation(targetID: id, channel: .rotation, frame: 10), .constant)
+        XCTAssertEqual(merged.interpolation(targetID: id, channel: .scale, frame: 10), .constant)
+        // Scrubbing keeps the keyed value instead of dropping the tweak.
+        assertVec(merged.evaluated(atFrame: 10).objects[0].rotationDegrees, Vec3(0, 90, 0))
+        assertVec(merged.evaluated(atFrame: 20).objects[0].rotationDegrees, Vec3(0, 90, 0))
+
+        // A later edit at another frame adds a second key; the first holds until then.
+        let at20 = merged.evaluated(atFrame: 20)
+        var later = at20
+        later.objects[0].rotationDegrees = Vec3(0, 180, 0)
+        let mergedLater = later.applyingEdits(from: at20, atFrame: 20)
+        XCTAssertEqual(mergedLater.track(targetID: id, channel: .rotation)?.frames, [10, 20])
+        assertVec(mergedLater.evaluated(atFrame: 15).objects[0].rotationDegrees, Vec3(0, 90, 0))
+        assertVec(mergedLater.evaluated(atFrame: 20).objects[0].rotationDegrees, Vec3(0, 180, 0))
     }
 
     func testCameraAndLightEditsUpdateExistingKeys() {
@@ -354,8 +395,9 @@ final class KeyframeTests: XCTestCase {
         assertVec(merged.track(targetID: cameraID, channel: .fov)!.keyframes[1].value, Vec3(55, 0, 0))
         XCTAssertEqual(merged.track(targetID: lightID, channel: .intensity)?.frames, [0, 5, 10])
         assertVec(merged.track(targetID: lightID, channel: .intensity)!.keyframes[1].value, Vec3(4, 0, 0))
-        // Color had no track before, so it stays a plain change.
-        XCTAssertFalse(merged.hasKeyframes(targetID: lightID, channel: .color))
+        // Color is auto-keyed too, with the Constant (Hold) default.
+        XCTAssertEqual(merged.track(targetID: lightID, channel: .color)?.frames, [5])
+        XCTAssertEqual(merged.interpolation(targetID: lightID, channel: .color, frame: 5), .constant)
         assertVec(merged.lights[0].color, Vec3(0.2, 0.3, 0.4))
     }
 

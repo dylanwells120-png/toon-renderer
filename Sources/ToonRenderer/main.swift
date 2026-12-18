@@ -54,14 +54,8 @@ func renderSavedScene(sceneURL: URL, outputPath: String) throws {
     let doc = savedDoc.evaluated(atFrame: poseFrame)
     let renderScene = doc.makeScene(base: base)
 
-    var camera: OrbitCamera
-    if let sceneCamera = doc.activeCamera {
-        camera = sceneCamera.orbitCamera(sceneCenter: base.bounds.center)
-    } else {
-        camera = OrbitCamera.defaultView(for: base.bounds)
-    }
-    camera.fstop = doc.fstop
-    camera.dofEnabled = doc.dofEnabled
+    // Always render from the active shot camera, never a free orbit view.
+    let camera = doc.shotCamera(sceneCenter: base.bounds.center)
 
     let animator = StopMotionAnimator(enabled: options.animationEnabled && doc.animationEnabled)
     let animatedScene = animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)

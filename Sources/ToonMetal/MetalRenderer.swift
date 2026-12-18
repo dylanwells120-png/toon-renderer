@@ -50,6 +50,14 @@ struct FrameUniforms {
     var focus: SIMD4<Float>
     var shadowParams: SIMD4<Float>
     var viewport: SIMD4<Float>
+    var pointPos0: SIMD4<Float>
+    var pointPos1: SIMD4<Float>
+    var pointPos2: SIMD4<Float>
+    var pointPos3: SIMD4<Float>
+    var pointColor0: SIMD4<Float>
+    var pointColor1: SIMD4<Float>
+    var pointColor2: SIMD4<Float>
+    var pointColor3: SIMD4<Float>
 }
 
 /// Per-draw uniforms. Layout matches `struct ObjectUniforms` in MSL.
@@ -355,6 +363,17 @@ public final class MetalRenderer {
         let isClay = settings.mode == .clay
         let w = Float(max(width, 1))
         let h = Float(max(height, 1))
+        let points = Array(settings.pointLights.prefix(4))
+        func pointPosition(_ index: Int) -> SIMD4<Float> {
+            guard index < points.count else { return SIMD4<Float>(0, 0, 0, 0) }
+            let p = points[index].position
+            return SIMD4<Float>(p.x, p.y, p.z, 1)
+        }
+        func pointColor(_ index: Int) -> SIMD4<Float> {
+            guard index < points.count else { return SIMD4<Float>(0, 0, 0, 0) }
+            let c = points[index].color
+            return SIMD4<Float>(c.x, c.y, c.z, 0)
+        }
         return FrameUniforms(
             viewProjection: camera.viewProjectionMatrix(aspect: w / h),
             lightViewProjection: makeShadowMatrix(),
@@ -370,7 +389,15 @@ public final class MetalRenderer {
             subsurfaceColor: SIMD4<Float>(clay.subsurfaceColor.x, clay.subsurfaceColor.y, clay.subsurfaceColor.z, 1),
             focus: SIMD4<Float>(camera.resolvedFocusDistance, camera.fstop, camera.znear, camera.zfar),
             shadowParams: SIMD4<Float>(1.0 / Float(shadowMapSize), clay.toolMarkScale, clay.specular, 0),
-            viewport: SIMD4<Float>(w, h, 1.0 / w, 1.0 / h)
+            viewport: SIMD4<Float>(w, h, 1.0 / w, 1.0 / h),
+            pointPos0: pointPosition(0),
+            pointPos1: pointPosition(1),
+            pointPos2: pointPosition(2),
+            pointPos3: pointPosition(3),
+            pointColor0: pointColor(0),
+            pointColor1: pointColor(1),
+            pointColor2: pointColor(2),
+            pointColor3: pointColor(3)
         )
     }
 

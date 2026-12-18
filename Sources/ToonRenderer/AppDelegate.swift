@@ -7,10 +7,31 @@ import UniformTypeIdentifiers
 import ToonCore
 import ToonMetal
 
+/// What a viewport drag does.
+enum TransformMode: Int {
+    case select = 0
+    case move = 1
+    case rotate = 2
+}
+
 /// Owns the studio window: scene editor sidebar, Metal preview, timeline
 /// strip and the editable scene document.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
+    private struct EditorSnapshot {
+        var document: SceneDocument
+        var baseScene: Scene
+    }
+
+    private enum DragTarget {
+        case orbit
+        case moveObject(UUID)
+        case rotateObject(UUID)
+        case moveCharacter(UUID)
+        case rotateCharacter(UUID)
+        case rotateJoint(UUID, Int)
+    }
+
     private let options: CLIOptions
     private let animator: StopMotionAnimator
 
@@ -22,9 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private var renderer: MetalRenderer?
     private var commandQueue: MTLCommandQueue?
+    /// Free orbit view. Never used for Render Frame.
     private var camera: OrbitCamera = OrbitCamera(target: .zero, azimuth: 0.55, elevation: 0.22, distance: 5)
+    /// True when the preview looks through the active shot camera.
+    private var lookThroughCamera = false
+    private var transformMode: TransformMode = .select
     private var timeline = Timeline()
-    private var preferredInterpolation: KeyInterpolation = .ease
+    private var preferredInterpolation: KeyInterpolation = .constant
+    private var undoHistory = UndoHistory<EditorSnapshot>()
+    private var isDirty = false
+
+    private var dragTarget: DragTarget?
+    private var dragPushedUndo = false
 
     private var window: NSWindow?
     private var renderView: RenderView?
@@ -42,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var stepPopup: NSPopUpButton?
     private var interpolationPopup: NSPopUpButton?
     private var statusLabel: NSTextField?
+    private var cameraButton: NSButton?
+    private var modeControl: NSSegmentedControl?
     private var isUpdatingTimelineFields = false
 
     private var playTimer: Timer?
@@ -158,6 +190,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         true
     }
 
+    /// Prompts when the scene has unsaved changes.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard isDirty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Save changes before quitting?"
+        alert.informativeText = "Your scene has unsaved changes."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don't Save")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            return saveDocument(forceDialog: false) ? .terminateNow : .terminateCancel
+        }
+        if response == .alertSecondButtonReturn {
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
     // MARK: - Menu
 
     private func installMenu() {
@@ -170,6 +222,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         appMenu.addItem(withTitle: "About Toon Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Toon Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let fileItem = NSMenuItem()
+        mainMenu.addItem(fileItem)
+        let fileMenu = NSMenu(title: "File")
+        fileItem.submenu = fileMenu
+
+        let open = NSMenuItem(title: "Open Scene…", action: #selector(openScene), keyEquivalent: "o")
+        open.target = self
+        fileMenu.addItem(open)
+
+        let save = NSMenuItem(title: "Save", action: #selector(saveScene), keyEquivalent: "s")
+        save.target = self
+        fileMenu.addItem(save)
+
+        let saveAs = NSMenuItem(title: "Save As…", action: #selector(saveSceneAs), keyEquivalent: "s")
+        saveAs.keyEquivalentModifierMask = [.command, .shift]
+        saveAs.target = self
+        fileMenu.addItem(saveAs)
+
+        fileMenu.addItem(.separator())
+
+        let close = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(close)
+
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editItem.submenu = editMenu
+
+        let undo = NSMenuItem(title: "Undo", action: #selector(undoAction), keyEquivalent: "z")
+        undo.target = self
+        editMenu.addItem(undo)
+
+        let redo = NSMenuItem(title: "Redo", action: #selector(redoAction), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
+        editMenu.addItem(redo)
 
         let animationItem = NSMenuItem()
         mainMenu.addItem(animationItem)
@@ -195,6 +284,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         clear.target = self
         animationMenu.addItem(clear)
 
+        animationMenu.addItem(.separator())
+
+        let constant = NSMenuItem(title: "Keys at Playhead: Constant (Hold)", action: #selector(setKeysConstantAction), keyEquivalent: "")
+        constant.target = self
+        animationMenu.addItem(constant)
+
         let linear = NSMenuItem(title: "Keys at Playhead: Linear", action: #selector(setKeysLinearAction), keyEquivalent: "")
         linear.target = self
         animationMenu.addItem(linear)
@@ -209,37 +304,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - Window
 
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
-        // Top toolbar: file actions, key controls, interpolation, title
+        // Top toolbar: file actions, key controls, camera, mode, interpolation, title
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
         toolbar.alignment = .centerY
-        toolbar.spacing = 8
+        toolbar.spacing = 6
         toolbar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
-        let openButton = NSButton(title: "Open Scene…", target: self, action: #selector(openScene))
-        openButton.bezelStyle = .rounded
-        let saveButton = NSButton(title: "Save Scene…", target: self, action: #selector(saveScene))
-        saveButton.bezelStyle = .rounded
+        func toolButton(_ title: String, _ action: Selector) -> NSButton {
+            let button = NSButton(title: title, target: self, action: action)
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.font = NSFont.systemFont(ofSize: 11)
+            return button
+        }
 
-        let addKeyButton = NSButton(title: "Add Key", target: self, action: #selector(addKeyframeAction))
-        addKeyButton.bezelStyle = .rounded
-        let removeKeyButton = NSButton(title: "Remove Key", target: self, action: #selector(removeKeyframeAction))
-        removeKeyButton.bezelStyle = .rounded
-        let capturePoseButton = NSButton(title: "Capture Pose", target: self, action: #selector(capturePoseAction))
-        capturePoseButton.bezelStyle = .rounded
-        let clearButton = NSButton(title: "Clear Timeline", target: self, action: #selector(clearTimelineAction))
-        clearButton.bezelStyle = .rounded
+        let openButton = toolButton("Open…", #selector(openScene))
+        let saveButton = toolButton("Save", #selector(saveScene))
+        let addKeyButton = toolButton("Add Key", #selector(addKeyframeAction))
+        let removeKeyButton = toolButton("Remove Key", #selector(removeKeyframeAction))
+        let capturePoseButton = toolButton("Capture Pose", #selector(capturePoseAction))
+        let clearButton = toolButton("Clear Timeline", #selector(clearTimelineAction))
+        let cameraButton = toolButton("Camera", #selector(toggleCameraView))
+        cameraButton.setButtonType(.pushOnPushOff)
+        self.cameraButton = cameraButton
+        let frameShotButton = toolButton("Frame Shot", #selector(frameShotAction))
+
+        let modeControl = NSSegmentedControl(
+            labels: ["Select", "Move", "Rotate"],
+            trackingMode: .selectOne,
+            target: self,
+            action: #selector(transformModeChanged(_:))
+        )
+        modeControl.selectedSegment = 0
+        modeControl.controlSize = .small
+        modeControl.font = NSFont.systemFont(ofSize: 11)
+        self.modeControl = modeControl
 
         let interpolationLabel = NSTextField(labelWithString: "Interpolation")
         interpolationLabel.font = NSFont.systemFont(ofSize: 11)
         interpolationLabel.textColor = .secondaryLabelColor
         let interpolationPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        interpolationPopup.addItems(withTitles: ["Ease", "Linear"])
-        interpolationPopup.selectItem(at: preferredInterpolation == .ease ? 0 : 1)
+        interpolationPopup.controlSize = .small
+        interpolationPopup.font = NSFont.systemFont(ofSize: 11)
+        interpolationPopup.addItems(withTitles: KeyInterpolation.allCases.map(\.displayName))
+        interpolationPopup.selectItem(at: KeyInterpolation.allCases.firstIndex(of: preferredInterpolation) ?? 0)
         interpolationPopup.target = self
         interpolationPopup.action = #selector(interpolationChanged(_:))
-        interpolationPopup.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        interpolationPopup.widthAnchor.constraint(equalToConstant: 130).isActive = true
         self.interpolationPopup = interpolationPopup
 
         let titleLabel = NSTextField(labelWithString: "")
@@ -256,6 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         toolbar.addArrangedSubview(removeKeyButton)
         toolbar.addArrangedSubview(capturePoseButton)
         toolbar.addArrangedSubview(clearButton)
+        toolbar.addArrangedSubview(cameraButton)
+        toolbar.addArrangedSubview(frameShotButton)
+        toolbar.addArrangedSubview(modeControl)
         toolbar.addArrangedSubview(interpolationLabel)
         toolbar.addArrangedSubview(interpolationPopup)
         toolbar.addArrangedSubview(titleLabel)
@@ -301,13 +417,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         view.enableSetNeedsDisplay = true
         view.framebufferOnly = true
         view.autoResizeDrawable = true
-        view.onOrbit = { [weak self] deltaX, deltaY in
-            guard let self = self else { return }
-            self.camera.orbit(deltaAzimuth: -deltaX * 0.01, deltaElevation: deltaY * 0.01)
-            self.renderView?.needsDisplay = true
+        view.onPointerDown = { [weak self] point in
+            self?.viewportMouseDown(point)
+        }
+        view.onPointerDrag = { [weak self] point, deltaX, deltaY in
+            self?.viewportMouseDragged(point, deltaX: deltaX, deltaY: deltaY)
+        }
+        view.onPointerUp = { [weak self] point in
+            self?.viewportMouseUp(point)
         }
         view.onZoom = { [weak self] delta in
             guard let self = self else { return }
+            if self.lookThroughCamera {
+                // Zoom the free view only; the shot camera keeps its lens.
+                return
+            }
             self.camera.zoom(by: exp(-delta * 0.02))
             self.renderView?.needsDisplay = true
         }
@@ -404,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let reset = NSButton(title: "Reset View", target: self, action: #selector(resetView))
         reset.bezelStyle = .rounded
 
-        let statusText = NSTextField(labelWithString: "Select an object to edit. K: add key · ⇧K: remove key")
+        let statusText = NSTextField(labelWithString: "Click a mesh to select. Drag to orbit in Select mode; drag the selection in Move or Rotate mode.")
         statusText.textColor = .secondaryLabelColor
         statusText.lineBreakMode = .byTruncatingTail
         statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -510,15 +634,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - Document and evaluation
 
     private func makeOrbitCamera(doc: SceneDocument, base: Scene) -> OrbitCamera {
-        var result: OrbitCamera
-        if let sceneCamera = doc.activeCamera {
-            result = sceneCamera.orbitCamera(sceneCenter: base.bounds.center)
-        } else {
-            result = OrbitCamera.defaultView(for: base.bounds)
+        doc.shotCamera(sceneCenter: base.bounds.center)
+    }
+
+    /// The camera used to draw the preview: the shot camera when the Camera
+    /// button is on, otherwise the free orbit view.
+    private func viewCamera() -> OrbitCamera {
+        if lookThroughCamera, let doc = document, let base = baseScene {
+            return doc.shotCamera(sceneCenter: base.bounds.center)
         }
-        result.fstop = doc.fstop
-        result.dofEnabled = doc.dofEnabled
-        return result
+        return camera
     }
 
     private func makeTimeline(for doc: SceneDocument, currentFrame: Int) -> Timeline {
@@ -560,6 +685,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
         document = evaluated
         camera = makeOrbitCamera(doc: evaluated, base: base)
+        lookThroughCamera = false
+        cameraButton?.state = .off
+        cameraButton?.title = "Camera"
+        undoHistory.clear()
+        isDirty = false
         editorPanel?.skeletons = base.skeletons
         editorPanel?.document = evaluated
         installRenderScene(evaluated)
@@ -573,28 +703,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         renderView?.needsDisplay = true
     }
 
+    private func markDirty() {
+        isDirty = true
+        updateTitle()
+    }
+
+    private func pushUndo() {
+        guard let doc = document, let base = baseScene else { return }
+        undoHistory.record(EditorSnapshot(document: doc, baseScene: base))
+    }
+
+    @objc private func undoAction() {
+        guard let doc = document, let base = baseScene else { return }
+        guard let previous = undoHistory.undo(current: EditorSnapshot(document: doc, baseScene: base)) else {
+            statusMessage("Nothing to undo")
+            return
+        }
+        restore(previous)
+        statusMessage("Undid the last edit")
+    }
+
+    @objc private func redoAction() {
+        guard let doc = document, let base = baseScene else { return }
+        guard let next = undoHistory.redo(current: EditorSnapshot(document: doc, baseScene: base)) else {
+            statusMessage("Nothing to redo")
+            return
+        }
+        restore(next)
+        statusMessage("Redid the edit")
+    }
+
+    private func restore(_ snapshot: EditorSnapshot) {
+        baseScene = snapshot.baseScene
+        let evaluated = snapshot.document.evaluated(atFrame: timeline.steppedCurrentFrame)
+        document = evaluated
+        editorPanel?.skeletons = snapshot.baseScene.skeletons
+        editorPanel?.document = evaluated
+        installRenderScene(evaluated)
+        markDirty()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+    }
+
     private func editorDidChange(_ newDocument: SceneDocument, cameraAffected: Bool) {
-        guard let previous = document, let base = baseScene else { return }
+        guard let previous = document else { return }
+        pushUndo()
         let poseFrame = timeline.steppedCurrentFrame
         let edited = newDocument.applyingEdits(
             from: previous,
             atFrame: poseFrame,
             interpolation: preferredInterpolation
         )
-        let oldActiveCamera = previous.activeCamera
-        let cameraFollowsKeys = edited.activeCamera.map { edited.hasAnyKeyframes(targetID: $0.id) } ?? false
-        let cameraNeedsReset = (cameraAffected && oldActiveCamera != edited.activeCamera)
-            || (cameraFollowsKeys && oldActiveCamera != edited.activeCamera)
-
         document = edited
         installRenderScene(edited)
-        if cameraNeedsReset {
-            camera = makeOrbitCamera(doc: edited, base: base)
-        }
         if edited != newDocument {
             editorPanel?.document = edited
         }
-        updateTitle()
+        markDirty()
         updateLabels()
         updateTimelineView()
         renderView?.needsDisplay = true
@@ -605,16 +771,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
         let changed = evaluated != document
         document = evaluated
-        if let base = baseScene {
-            installRenderScene(evaluated)
-            if let cameraAsset = evaluated.activeCamera, evaluated.hasAnyKeyframes(targetID: cameraAsset.id) {
-                camera = makeOrbitCamera(doc: evaluated, base: base)
-            }
-        }
+        installRenderScene(evaluated)
         if changed {
             editorPanel?.document = evaluated
         }
-        updateTitle()
+        markDirty()
         updateLabels()
         updateTimelineView()
         renderView?.needsDisplay = true
@@ -623,8 +784,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func updateTitle() {
         guard let doc = document else { return }
         let fileName = URL(fileURLWithPath: doc.glbPath).lastPathComponent
-        window?.title = "Toon Studio — \(doc.name) [\(doc.style.rawValue)]"
-        titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects"
+        let dirtyMark = isDirty ? " •" : ""
+        window?.title = "Toon Studio — \(doc.name) [\(doc.style.rawValue)]\(dirtyMark)"
+        window?.isDocumentEdited = isDirty
+        titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects\(dirtyMark)"
     }
 
     private func selectedTargetID() -> UUID? {
@@ -637,7 +800,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
+    // MARK: - File actions
+
+    /// Asks to save when there are unsaved changes. Returns false to cancel.
+    private func confirmDiscardIfNeeded() -> Bool {
+        guard isDirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes before continuing?"
+        alert.informativeText = "Your scene has unsaved changes."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don't Save")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            return saveDocument(forceDialog: false)
+        }
+        if response == .alertSecondButtonReturn {
+            return false
+        }
+        return true
+    }
+
     @objc private func openScene() {
+        guard confirmDiscardIfNeeded() else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -654,23 +840,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func saveScene() {
-        guard let doc = document else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json]
-        if let currentURL = currentSceneURL {
-            panel.directoryURL = currentURL.deletingLastPathComponent()
-            panel.nameFieldStringValue = currentURL.lastPathComponent
-        } else {
-            panel.nameFieldStringValue = "\(doc.name).toonscene"
+        _ = saveDocument(forceDialog: false)
+    }
+
+    @objc private func saveSceneAs() {
+        _ = saveDocument(forceDialog: true)
+    }
+
+    /// Saves to the current `.toonscene` when there is one, otherwise shows
+    /// the save dialog. Returns true when the file was written.
+    @discardableResult
+    private func saveDocument(forceDialog: Bool) -> Bool {
+        guard let doc = document else { return false }
+        var targetURL = currentSceneURL
+        if forceDialog || targetURL == nil {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json]
+            if let currentURL = currentSceneURL {
+                panel.directoryURL = currentURL.deletingLastPathComponent()
+                panel.nameFieldStringValue = currentURL.lastPathComponent
+            } else {
+                panel.nameFieldStringValue = "\(doc.name).toonscene"
+            }
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            targetURL = url
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = targetURL else { return false }
         do {
             try doc.save(to: url)
             currentSceneURL = url
+            isDirty = false
             refreshLibrary()
+            updateTitle()
             statusMessage("Saved \(url.path)")
+            return true
         } catch {
             presentError("Could not save scene", error.localizedDescription)
+            return false
         }
     }
 
@@ -681,6 +887,191 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let renderScene = doc.makeScene(base: base)
         guard doc.animationEnabled else { return renderScene }
         return animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)
+    }
+
+    // MARK: - Viewport interaction
+
+    private func viewportMouseDown(_ point: NSPoint) {
+        guard let view = renderView, let doc = document, let base = baseScene else { return }
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let nx = Float(point.x / size.width)
+        let ny = Float(1 - point.y / size.height)
+        let aspect = Float(size.width / size.height)
+        let scene = doc.makeScene(base: base)
+        if let hit = ViewportMath.pick(
+            scene: scene,
+            camera: viewCamera(),
+            aspect: aspect,
+            normalizedX: nx,
+            normalizedY: ny
+        ) {
+            selectHit(hit, doc: doc)
+        }
+        dragPushedUndo = false
+        dragTarget = dragTargetForSelection()
+    }
+
+    private func selectHit(_ hit: ViewportPick, doc: SceneDocument) {
+        let visibleObjects = doc.objects.filter(\.isVisible)
+        if hit.instanceIndex < visibleObjects.count {
+            editorPanel?.select(row: .object(visibleObjects[hit.instanceIndex].id))
+            return
+        }
+        let visibleCharacters = doc.sceneCharacters.filter(\.isVisible)
+        let characterIndex = hit.instanceIndex - visibleObjects.count
+        if characterIndex >= 0, characterIndex < visibleCharacters.count {
+            editorPanel?.select(row: .character(visibleCharacters[characterIndex].id))
+        }
+    }
+
+    private func dragTargetForSelection() -> DragTarget {
+        guard let selection = editorPanel?.currentSelection else { return .orbit }
+        switch transformMode {
+        case .select:
+            return .orbit
+        case .move:
+            switch selection {
+            case .object(let id): return .moveObject(id)
+            case .character(let id): return .moveCharacter(id)
+            default: return .orbit
+            }
+        case .rotate:
+            switch selection {
+            case .object(let id): return .rotateObject(id)
+            case .character(let id):
+                if let joint = editorPanel?.currentJointIndex {
+                    return .rotateJoint(id, joint)
+                }
+                return .rotateCharacter(id)
+            default: return .orbit
+            }
+        }
+    }
+
+    private func viewportMouseDragged(_ point: NSPoint, deltaX: Float, deltaY: Float) {
+        guard let target = dragTarget else { return }
+        switch target {
+        case .orbit:
+            guard !lookThroughCamera else { return }
+            camera.orbit(deltaAzimuth: -deltaX * 0.01, deltaElevation: deltaY * 0.01)
+            renderView?.needsDisplay = true
+        case .moveObject, .rotateObject, .moveCharacter, .rotateCharacter, .rotateJoint:
+            if !dragPushedUndo {
+                pushUndo()
+                dragPushedUndo = true
+            }
+            applyDrag(target: target, deltaX: deltaX, deltaY: deltaY)
+        }
+    }
+
+    private func viewportMouseUp(_ point: NSPoint) {
+        dragTarget = nil
+        dragPushedUndo = false
+    }
+
+    private func applyDrag(target: DragTarget, deltaX: Float, deltaY: Float) {
+        guard let view = renderView, var doc = document else { return }
+        let previous = doc
+        let frame = timeline.steppedCurrentFrame
+        let viewHeight = Float(max(view.bounds.height, 1))
+        let cam = viewCamera()
+        let downY = -deltaY
+
+        switch target {
+        case .orbit:
+            return
+        case .moveObject(let id):
+            guard let index = doc.objects.firstIndex(where: { $0.id == id }) else { return }
+            let distance = cam.position().distance(to: doc.objects[index].position)
+            let delta = ViewportMath.dragTranslation(
+                deltaX: deltaX,
+                deltaY: downY,
+                camera: cam,
+                viewportHeight: viewHeight,
+                distance: distance
+            )
+            doc.objects[index].position = doc.objects[index].position + delta
+            let edited = doc.applyingEdits(from: previous, atFrame: frame, interpolation: preferredInterpolation)
+            document = edited
+            installRenderScene(edited)
+            editorPanel?.document = edited
+        case .rotateObject(let id):
+            guard let index = doc.objects.firstIndex(where: { $0.id == id }) else { return }
+            let delta = ViewportMath.dragRotation(deltaX: deltaX, deltaY: downY)
+            doc.objects[index].rotationDegrees = doc.objects[index].rotationDegrees + delta
+            let edited = doc.applyingEdits(from: previous, atFrame: frame, interpolation: preferredInterpolation)
+            document = edited
+            installRenderScene(edited)
+            editorPanel?.document = edited
+        case .moveCharacter(let id):
+            guard let index = doc.characterIndex(id) else { return }
+            let distance = cam.position().distance(to: doc.characters![index].position)
+            let delta = ViewportMath.dragTranslation(
+                deltaX: deltaX,
+                deltaY: downY,
+                camera: cam,
+                viewportHeight: viewHeight,
+                distance: distance
+            )
+            doc.characters![index].position = doc.characters![index].position + delta
+            document = doc
+            installRenderScene(doc)
+            editorPanel?.document = doc
+        case .rotateCharacter(let id):
+            guard let index = doc.characterIndex(id) else { return }
+            let delta = ViewportMath.dragRotation(deltaX: deltaX, deltaY: downY)
+            doc.characters![index].rotationDegrees = doc.characters![index].rotationDegrees + delta
+            document = doc
+            installRenderScene(doc)
+            editorPanel?.document = doc
+        case .rotateJoint(let id, let joint):
+            guard let index = doc.characterIndex(id) else { return }
+            let old = doc.characters![index].jointRotations.indices.contains(joint)
+                ? doc.characters![index].jointRotations[joint]
+                : .zero
+            let delta = ViewportMath.dragRotation(deltaX: deltaX, deltaY: downY)
+            doc.setCharacterJointRotation(characterID: id, jointIndex: joint, rotationDegrees: old + delta)
+            document = doc
+            installRenderScene(doc)
+            editorPanel?.document = doc
+        }
+        markDirty()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+    }
+
+    // MARK: - Camera and transform controls
+
+    @objc private func toggleCameraView() {
+        lookThroughCamera.toggle()
+        cameraButton?.state = lookThroughCamera ? .on : .off
+        cameraButton?.title = lookThroughCamera ? "Free View" : "Camera"
+        renderView?.needsDisplay = true
+        statusMessage(lookThroughCamera ? "Looking through the shot camera" : "Free view")
+    }
+
+    @objc private func frameShotAction() {
+        guard var doc = document else { return }
+        pushUndo()
+        // Frame from the current view: the free view, or the shot camera
+        // itself when the Camera button is on.
+        let source = lookThroughCamera ? viewCamera() : camera
+        let framed = doc.frameActiveCamera(from: source)
+        document = doc
+        installRenderScene(doc)
+        editorPanel?.document = doc
+        markDirty()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+        statusMessage("Framed shot camera '\(framed.name)' from the current view")
+    }
+
+    @objc private func transformModeChanged(_ sender: Any?) {
+        let segment = modeControl?.selectedSegment ?? 0
+        transformMode = TransformMode(rawValue: segment) ?? .select
     }
 
     // MARK: - Timeline and transport
@@ -695,18 +1086,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     /// Evaluates the document at the current stepped pose frame and refreshes
-    /// the view. The same frame always gives the same pose.
+    /// the view. The same frame always gives the same pose. Seeking never
+    /// moves the free orbit camera.
     private func frameDidChange() {
-        guard let doc = document, let base = baseScene else { return }
+        guard let doc = document else { return }
         let poseFrame = timeline.steppedCurrentFrame
         let updated = doc.evaluated(atFrame: poseFrame)
         let documentChanged = updated != doc
         if documentChanged {
             document = updated
             installRenderScene(updated)
-            if let cameraAsset = updated.activeCamera, updated.hasAnyKeyframes(targetID: cameraAsset.id) {
-                camera = makeOrbitCamera(doc: updated, base: base)
-            }
             editorPanel?.document = updated
         } else if let renderer = renderer {
             renderer.settings = doc.renderSettings
@@ -769,6 +1158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         if let end = requestedEnd, end >= 0 { newEnd = end }
         let rangeChanged = newStart != timeline.startFrame || newEnd != timeline.endFrame
         if rangeChanged {
+            pushUndo()
             timeline = Timeline(
                 fps: timeline.fps,
                 startFrame: newStart,
@@ -779,6 +1169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             )
             document?.startFrame = timeline.startFrame
             document?.endFrame = timeline.endFrame
+            markDirty()
         }
         var frameChanged = false
         if let frame = requestedFrame, frame >= 0, frame != timeline.currentFrame {
@@ -797,6 +1188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard document != nil else { return }
         let newStep = stepPopup?.indexOfSelectedItem == 0 ? 1 : 2
         guard newStep != timeline.stepSize else { return }
+        pushUndo()
         timeline = Timeline(
             fps: timeline.fps,
             startFrame: timeline.startFrame,
@@ -806,15 +1198,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             stepOffset: timeline.stepOffset
         )
         document?.stepSize = newStep
+        markDirty()
         frameDidChange()
     }
 
     @objc private func interpolationChanged(_ sender: Any?) {
-        preferredInterpolation = interpolationPopup?.indexOfSelectedItem == 1 ? .linear : .ease
+        let index = interpolationPopup?.indexOfSelectedItem ?? 0
+        let cases = KeyInterpolation.allCases
+        preferredInterpolation = cases.indices.contains(index) ? cases[index] : .constant
         guard var doc = document, let targetID = selectedTargetID() else { return }
         let frame = timeline.steppedCurrentFrame
         let hadKey = doc.allKeyframeFrames(targetID: targetID).contains(frame)
         if hadKey {
+            pushUndo()
             doc.setInterpolationForKeys(targetID: targetID, frame: frame, interpolation: preferredInterpolation)
             applyAnimationDocument(doc)
             statusMessage("Set keys at frame \(frame) to \(preferredInterpolation.displayName)")
@@ -852,6 +1248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             statusMessage("The selection cannot be keyframed.", isError: true)
             return
         }
+        pushUndo()
         applyAnimationDocument(doc)
         statusMessage("Added \(added) keys at frame \(frame) (\(preferredInterpolation.displayName))")
     }
@@ -868,6 +1265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 statusMessage("No captured pose at frame \(frame) for the selection.", isError: true)
                 return
             }
+            pushUndo()
             doc.removeKeyframes(targetID: targetID, frame: frame)
             applyAnimationDocument(doc)
             statusMessage("Removed pose at frame \(frame)")
@@ -877,6 +1275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             statusMessage("No key at frame \(frame) for the selection.", isError: true)
             return
         }
+        pushUndo()
         doc.removeKeyframes(targetID: targetID, frame: frame)
         applyAnimationDocument(doc)
         statusMessage("Removed keys at frame \(frame)")
@@ -896,6 +1295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard var doc = document, let index = doc.characterIndex(characterID) else { return }
         let frame = timeline.steppedCurrentFrame
         let existing = doc.characters![index].poseKeyframes?.first(where: { $0.frame == frame })?.interpolation
+        pushUndo()
         doc.captureCharacterPose(
             characterID: characterID,
             frame: frame,
@@ -931,6 +1331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             presentError("Could not load model", error.localizedDescription)
             return
         }
+        pushUndo()
         let name = url.deletingPathExtension().lastPathComponent
         let placement = camera.target
         let added = doc.addAsset(
@@ -951,7 +1352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             editorPanel?.select(row: .object(objectID))
         }
         installRenderScene(evaluated)
-        updateTitle()
+        markDirty()
         updateLabels()
         updateTimelineView()
         renderView?.needsDisplay = true
@@ -961,13 +1362,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func clearTimelineAction() {
         guard var doc = document else { return }
-        guard !doc.animationTracks.isEmpty else {
+        guard doc.hasTimelineContent else {
             statusMessage("The timeline is already empty.")
             return
         }
+        pushUndo()
         doc.clearTimeline()
         applyAnimationDocument(doc)
         statusMessage("Cleared the timeline")
+    }
+
+    @objc private func setKeysConstantAction() {
+        setKeysInterpolation(.constant)
     }
 
     @objc private func setKeysLinearAction() {
@@ -980,13 +1386,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func setKeysInterpolation(_ interpolation: KeyInterpolation) {
         preferredInterpolation = interpolation
-        interpolationPopup?.selectItem(at: interpolation == .ease ? 0 : 1)
+        let cases = KeyInterpolation.allCases
+        if let index = cases.firstIndex(of: interpolation) {
+            interpolationPopup?.selectItem(at: index)
+        }
         guard var doc = document, let targetID = selectedTargetID() else { return }
         let frame = timeline.steppedCurrentFrame
         guard doc.allKeyframeFrames(targetID: targetID).contains(frame) else {
             statusMessage("No key at frame \(frame) for the selection.")
             return
         }
+        pushUndo()
         doc.setInterpolationForKeys(targetID: targetID, frame: frame, interpolation: interpolation)
         applyAnimationDocument(doc)
         statusMessage("Set keys at frame \(frame) to \(interpolation.displayName)")
@@ -1028,25 +1438,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         renderView?.needsDisplay = true
     }
 
-    @objc private func renderCurrentFrame() {
-        guard let animated = animatedScene(), let renderer = renderer else { return }
-        let frame = timeline.currentFrame
-        let outputURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    /// Folder for Render Frame output: `out/` next to the scene file, or
+    /// `out/` in the launch folder when the scene is not saved yet.
+    private func renderOutputDirectory() -> URL {
+        if let url = currentSceneURL {
+            return url.deletingLastPathComponent().appendingPathComponent("out", isDirectory: true)
+        }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("out", isDirectory: true)
+    }
+
+    @objc private func renderCurrentFrame() {
+        guard let animated = animatedScene(), let renderer = renderer,
+              let doc = document, let base = baseScene else { return }
+        let frame = timeline.currentFrame
+        let outputURL = renderOutputDirectory()
             .appendingPathComponent(String(format: "frame_%04ld.png", frame))
-        let width = document?.width ?? options.width
-        let height = document?.height ?? options.height
-        let style = document?.style.rawValue ?? options.style.rawValue
+        let width = doc.width
+        let height = doc.height
+        let style = doc.style.rawValue
+        // Render Frame always uses the active shot camera, never the free view.
+        let shotCamera = doc.shotCamera(sceneCenter: base.bounds.center)
         do {
             try FrameExporter.writePNG(
                 scene: animated,
-                camera: camera,
+                camera: shotCamera,
                 width: width,
                 height: height,
                 to: outputURL,
                 settings: renderer.settings
             )
-            statusMessage("Saved \(outputURL.path) (\(width)×\(height), \(style))")
+            let cameraName = doc.activeCamera?.name ?? "Default View"
+            statusMessage("Saved \(outputURL.path) (\(width)×\(height), \(style), camera '\(cameraName)')")
         } catch {
             statusMessage("Render failed: \(error.localizedDescription)", isError: true)
         }
@@ -1145,7 +1568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             try renderer.render(
                 commandBuffer: commandBuffer,
                 scene: animated,
-                camera: camera,
+                camera: viewCamera(),
                 width: width,
                 height: height,
                 targetPass: pass

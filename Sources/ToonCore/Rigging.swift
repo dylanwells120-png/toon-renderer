@@ -11,7 +11,7 @@ public struct PoseKeyframe: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: UUID = UUID(),
         frame: Int,
-        interpolation: KeyInterpolation = .ease,
+        interpolation: KeyInterpolation = .constant,
         jointRotations: [Vec3]
     ) {
         self.id = id
@@ -92,10 +92,11 @@ public struct RigCharacter: Codable, Equatable, Sendable, Identifiable {
             let a = keys[index]
             let b = keys[index + 1]
             guard frame >= a.frame, frame <= b.frame else { continue }
-            if b.frame == a.frame { return b.jointRotations }
+            if b.frame == a.frame || frame == b.frame { return b.jointRotations }
             let t = Float(frame - a.frame) / Float(b.frame - a.frame)
             let curved: Float
             switch a.interpolation {
+            case .constant: curved = 0
             case .linear: curved = t
             case .ease: curved = t * t * (3 - 2 * t)
             }
@@ -178,7 +179,7 @@ public extension SceneDocument {
         characterID: UUID,
         frame: Int,
         jointRotations: [Vec3],
-        interpolation: KeyInterpolation = .ease
+        interpolation: KeyInterpolation = .constant
     ) {
         guard let index = characterIndex(characterID) else { return }
         var keys = characters![index].poseKeyframes ?? []
@@ -208,7 +209,7 @@ public extension SceneDocument {
             characterID: characterID,
             frame: frame,
             jointRotations: rotations,
-            interpolation: interpolation ?? existing ?? .ease
+            interpolation: interpolation ?? existing ?? .constant
         )
         return true
     }
