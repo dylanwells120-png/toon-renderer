@@ -57,6 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         var baseScene: Scene
     }
 
+    private struct PendingMovieJob {
+        var timeline: MovieTimeline
+        var outputURL: URL
+        var overwrite: Bool
+        var isPreview: Bool
+        var previewDirectory: URL?
+    }
+
     private enum DragTarget {
         case orbit
         case moveObject(UUID)
@@ -137,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var movieExportCancelButton: NSButton?
     private var movieExportCancellation: RenderQueueCancellationToken?
     private var movieJobIsPreview = false
+    private var pendingMovieJob: PendingMovieJob?
+    private var activeMoviePreviewDirectory: URL?
     private var moviePreviewWindow: MoviePreviewWindow?
 
     private var playTimer: Timer?
@@ -265,6 +275,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stopTimer()
+        pendingMovieJob = nil
+        movieExportCancellation?.cancel()
+        if let previewDirectory = activeMoviePreviewDirectory {
+            try? FileManager.default.removeItem(at: previewDirectory)
+        }
+        activeMoviePreviewDirectory = nil
+        moviePreviewWindow?.close()
+        moviePreviewWindow = nil
         mcpBridge?.stop()
         mcpBridge = nil
         NotificationCenter.default.removeObserver(self)
@@ -2847,6 +2865,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         isPreview: Bool,
         previewDirectory: URL?
     ) {
+        // If a preview is still cancelling, queue this request instead of
+        // rejecting it. It starts as soon as the old job finishes.
+        if movieExportCancellation != nil, movieJobIsPreview, renderQueueCancellation == nil {
+            pendingMovieJob = PendingMovieJob(
+                timeline: timeline,
+                outputURL: outputURL,
+                overwrite: overwrite,
+                isPreview: isPreview,
+                previewDirectory: previewDirectory
+            )
+            invalidateMoviePreview()
+            statusMessage("Cancelling the current preview to start the new \(isPreview ? "preview" : "export")…")
+            return
+        }
         guard movieExportCancellation == nil,
               renderQueueCancellation == nil,
               !timeline.clips.isEmpty,
@@ -2918,6 +2950,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let token = RenderQueueCancellationToken()
         movieExportCancellation = token
         movieJobIsPreview = isPreview
+        activeMoviePreviewDirectory = isPreview ? previewDirectory : nil
         let animationEnabled = options.animationEnabled
         showMovieExportProgress(totalFrames: totalFrames, outputURL: outputURL, isPreview: isPreview)
 
@@ -3086,27 +3119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         movieExportCancelButton = nil
         movieExportCancellation = nil
         movieJobIsPreview = false
+        activeMoviePreviewDirectory = nil
         if let failure {
             let action = isPreview ? "Movie preview" : "Movie export"
             statusMessage("\(action) failed: \(failure)", isError: true)
             presentError("\(action) failed", failure)
         } else if cancelled {
-            var cleanupFailure: String?
-            if isPreview, let previewDirectory,
-               FileManager.default.fileExists(atPath: previewDirectory.path) {
-                do {
-                    try FileManager.default.removeItem(at: previewDirectory)
-                } catch {
-                    cleanupFailure = "Could not remove temporary movie preview at \(previewDirectory.path): \(error.localizedDescription)"
-                }
-            }
-            if let cleanupFailure {
-                statusMessage(cleanupFailure, isError: true)
-                presentError("Preview cleanup failed", cleanupFailure)
-            } else {
+            if pendingMovieJob == nil {
                 statusMessage(isPreview ? "Movie preview cancelled." : "Movie export cancelled.")
             }
-        } else if isPreview, let previewDirectory {
+        } else if isPreview, pendingMovieJob == nil, let previewDirectory {
             let preview = MoviePreviewWindow(
                 url: outputURL,
                 temporaryDirectory: previewDirectory,
@@ -3121,8 +3143,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             moviePreviewWindow = preview
             preview.show()
             statusMessage("Movie preview is ready. Edit the timeline and preview again to refresh it.")
-        } else {
+        } else if pendingMovieJob == nil {
             statusMessage("Exported movie to \(outputURL.path)")
+        }
+        if let pending = pendingMovieJob {
+            pendingMovieJob = nil
+            startMovieJob(
+                timeline: pending.timeline,
+                to: pending.outputURL,
+                overwrite: pending.overwrite,
+                isPreview: pending.isPreview,
+                previewDirectory: pending.previewDirectory
+            )
         }
     }
 

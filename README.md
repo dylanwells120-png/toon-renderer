@@ -61,7 +61,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.4.2`) and
+The app version is shown in the window title, in the toolbar (`v0.4.3`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -308,6 +308,15 @@ swift run ToonRenderer --glb samples/toon_sample_blender.glb --style toon
   and Ease interpolation. The built-in stop-motion animator also moves the
   named Sakerton nodes with a pure function of stepped time. Blender-authored
   glTF animation clips are not imported.
+
+## Lighting editor
+
+The **Lighting** tab exposes clay environment sky/ground colors, ambient fill,
+and shadow strength/softness. In the **Scene** tab, select a light to set its
+enabled state, color, intensity, position (point) or direction (directional),
+and active key role. Up to four point lights affect either render style; the
+active directional light drives toon shading and the clay key. Environment fill
+and soft shadows apply to Clay mode only.
 
 ## Episode projects
 
