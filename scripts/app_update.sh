@@ -9,13 +9,28 @@
 #
 # Environment:
 #   TOON_REPO_PATH    local repo (default: ~/Developer/toon-renderer)
-#   TOON_APP_PATH     installed app (default: ~/Applications/Toon Studio.app)
+#   TOON_APP_PATH     installed app (default: first found of
+#                     /Applications/Toon Studio/Toon Studio.app,
+#                     /Applications/Toon Studio.app, ~/Applications/Toon Studio.app)
 #   TOON_REMOTE_URL   repo URL used when cloning
 #   TOON_NO_RELAUNCH  1 = do not open the app after an update (for tests)
 set -u
 
 REPO="${TOON_REPO_PATH:-$HOME/Developer/toon-renderer}"
-APP="${TOON_APP_PATH:-$HOME/Applications/Toon Studio.app}"
+if [ -z "${TOON_APP_PATH:-}" ]; then
+    APP=""
+    for candidate in "/Applications/Toon Studio/Toon Studio.app" \
+        "/Applications/Toon Studio.app" \
+        "$HOME/Applications/Toon Studio.app"; do
+        if [ -d "$candidate" ]; then
+            APP="$candidate"
+            break
+        fi
+    done
+    APP="${APP:-$HOME/Applications/Toon Studio.app}"
+else
+    APP="$TOON_APP_PATH"
+fi
 REMOTE_URL="${TOON_REMOTE_URL:-https://github.com/dylanwells120-png/toon-renderer.git}"
 RELAUNCH=1
 [ "${TOON_NO_RELAUNCH:-0}" = "1" ] && RELAUNCH=0

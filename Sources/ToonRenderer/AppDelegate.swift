@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         StudioTheme.applyToApp()
+        StudioWorkspace.ensureFolders()
         let loadedDocument: SceneDocument
         let loadedBase: Scene
         let loadedURL: URL?
@@ -853,14 +854,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
               var baseScene else {
             throw StudioControlError("Import requires an open scene and a .glb file.")
         }
-        let extra = try GLBLoader.load(contentsOf: url)
+        let assetURL = StudioWorkspace.importAsset(url)
+        let extra = try GLBLoader.load(contentsOf: assetURL)
         pushUndo()
-        let name = url.deletingPathExtension().lastPathComponent
+        let name = assetURL.deletingPathExtension().lastPathComponent
         let added = document.addAsset(
             from: extra,
             baseScene: &baseScene,
             name: name,
-            glbPath: url.path,
+            glbPath: assetURL.path,
             placement: camera.target
         )
         self.baseScene = baseScene
@@ -995,6 +997,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         newProject.keyEquivalentModifierMask = [.command, .shift]
         newProject.target = self
         fileMenu.addItem(newProject)
+
+        fileMenu.addItem(.separator())
+
+        let revealStudio = NSMenuItem(
+            title: "Reveal Studio Folder",
+            action: #selector(revealStudioFolder),
+            keyEquivalent: ""
+        )
+        revealStudio.target = self
+        fileMenu.addItem(revealStudio)
 
         fileMenu.addItem(.separator())
 
@@ -1879,6 +1891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json, .json]
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let doc = try SceneDocument.load(from: url)
@@ -2034,6 +2047,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [UTType(filenameExtension: "toonproj") ?? .json]
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.projectsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
@@ -2057,6 +2071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "toonproj") ?? .json]
         panel.nameFieldStringValue = "\(doc.name).toonproj"
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.projectsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         let shot = EpisodeShot(name: "Shot 01", sceneDocument: doc)
@@ -2121,6 +2136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 panel.directoryURL = currentURL.deletingLastPathComponent()
                 panel.nameFieldStringValue = currentURL.lastPathComponent
             } else {
+                StudioWorkspace.prepare(panel, folder: StudioWorkspace.projectsURL)
                 panel.nameFieldStringValue = "\(project.name).toonproj"
             }
             guard panel.runModal() == .OK, let url = panel.url else { return false }
@@ -2218,6 +2234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             UTType(filenameExtension: "toonscene") ?? .json,
             UTType(filenameExtension: "glb") ?? .data,
         ]
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
@@ -2228,11 +2245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 importedBase = try sourceDocument.loadBaseScene(relativeTo: url)
                 importedDocument = absoluteResourceReferences(in: sourceDocument, relativeTo: url)
             } else {
-                importedBase = try GLBLoader.load(contentsOf: url)
+                let assetURL = StudioWorkspace.importAsset(url)
+                importedBase = try GLBLoader.load(contentsOf: assetURL)
                 importedDocument = SceneDocument(
                     importing: importedBase,
                     name: importedBase.name,
-                    glbPath: url.standardizedFileURL.path
+                    glbPath: assetURL.standardizedFileURL.path
                 )
             }
 
@@ -2383,6 +2401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 panel.directoryURL = currentURL.deletingLastPathComponent()
                 panel.nameFieldStringValue = currentURL.lastPathComponent
             } else {
+                StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
                 panel.nameFieldStringValue = "\(doc.name).toonscene"
             }
             guard panel.runModal() == .OK, let url = panel.url else { return false }
@@ -2885,7 +2904,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func refreshLibrary() {
         let bundledLibrary = Bundle.main.resourceURL?.appendingPathComponent("library", isDirectory: true)
-        let folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL, resourceFolder: bundledLibrary)
+        var folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL, resourceFolder: bundledLibrary)
+        StudioWorkspace.ensureFolders()
+        let assets = StudioWorkspace.assetsURL
+        if !folders.contains(where: { $0.standardizedFileURL.path == assets.path }) {
+            folders.append(assets)
+        }
         let items = PropLibrary.scan(folders: folders)
         editorPanel?.setPropLibraryItems(items)
     }
@@ -2895,6 +2919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [UTType(filenameExtension: "glb") ?? .data]
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         addGLB(at: url)
     }
@@ -2903,21 +2928,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     /// target. Rigged files become characters with a joint tree.
     private func addGLB(at url: URL) {
         guard var doc = document, var base = baseScene else { return }
+        let assetURL = StudioWorkspace.importAsset(url)
         let extra: Scene
         do {
-            extra = try GLBLoader.load(contentsOf: url)
+            extra = try GLBLoader.load(contentsOf: assetURL)
         } catch {
             presentError("Could not load model", error.localizedDescription)
             return
         }
         pushUndo()
-        let name = url.deletingPathExtension().lastPathComponent
+        let name = assetURL.deletingPathExtension().lastPathComponent
         let placement = camera.target
         let added = doc.addAsset(
             from: extra,
             baseScene: &base,
             name: name,
-            glbPath: url.path,
+            glbPath: assetURL.path,
             placement: placement
         )
         baseScene = base
@@ -3074,6 +3100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         editor.show()
     }
 
+    @objc private func revealStudioFolder() {
+        StudioWorkspace.ensureFolders()
+        NSWorkspace.shared.open(StudioWorkspace.rootURL)
+        statusMessage("Studio folder: \(StudioWorkspace.rootURL.path)")
+    }
+
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = ToonStudioVersion.displayString
@@ -3116,6 +3148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
             process.arguments = [helper.path] + arguments
             process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+            var environment = ProcessInfo.processInfo.environment
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                environment["TOON_APP_PATH"] = Bundle.main.bundleURL.path
+            }
+            process.environment = environment
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = pipe
@@ -3226,7 +3263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
             if status == 0 && trimmed.contains("UPDATED") {
                 self.statusMessage("Updated")
-                self.showAlert(title: "Updated", message: "Toon Studio was updated. Open it again from ~/Applications.")
+                self.showAlert(title: "Updated", message: "Toon Studio was updated. Open it again from Applications or ~/Applications.")
                 return
             }
             let detail = trimmed.isEmpty ? "The updater exited with status \(status)." : String(trimmed.suffix(800))
@@ -3258,7 +3295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
             if status == 0 && trimmed.contains("INSTALLED_FROM") {
                 self.statusMessage("Update installed")
-                self.showAlert(title: "Update installed", message: "The new app is in ~/Applications. Open Toon Studio again.")
+                self.showAlert(title: "Update installed", message: "The new app is in Applications or ~/Applications. Open Toon Studio again.")
                 return
             }
             let detail = trimmed.isEmpty ? "The installer exited with status \(status)." : String(trimmed.suffix(800))
@@ -3303,14 +3340,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         renderView?.needsDisplay = true
     }
 
-    /// Folder for Render Frame output: `out/` next to the scene file, or
-    /// `out/` in the launch folder when the scene is not saved yet.
+    /// Rendered frames, movies and render-queue output go to the workspace
+    /// Renders folder, so every project keeps its output in one place.
     private func renderOutputDirectory() -> URL {
-        if let url = currentSceneURL {
-            return url.deletingLastPathComponent().appendingPathComponent("out", isDirectory: true)
-        }
-        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("out", isDirectory: true)
+        StudioWorkspace.ensureFolders()
+        return StudioWorkspace.rendersURL
     }
 
     @objc private func openMovieAssembly() {

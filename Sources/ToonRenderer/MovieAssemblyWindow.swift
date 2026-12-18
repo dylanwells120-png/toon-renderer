@@ -168,9 +168,11 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         openPanel.allowedContentTypes = [.audio]
         openPanel.allowsMultipleSelection = true
         openPanel.canChooseDirectories = false
+        StudioWorkspace.prepare(openPanel, folder: StudioWorkspace.assetsURL)
         guard openPanel.runModal() == .OK else { return }
         for url in openPanel.urls {
-            timeline.audioClips.append(MovieAudioClip(path: url.standardizedFileURL.path))
+            let assetURL = StudioWorkspace.importAsset(url)
+            timeline.audioClips.append(MovieAudioClip(path: assetURL.standardizedFileURL.path))
         }
         changed()
         if !timeline.audioClips.isEmpty {
@@ -224,6 +226,7 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         savePanel.allowedContentTypes = [.quickTimeMovie]
         savePanel.canCreateDirectories = true
         savePanel.nameFieldStringValue = "\(project.name).mov"
+        StudioWorkspace.prepare(savePanel, folder: StudioWorkspace.rendersURL)
         guard savePanel.runModal() == .OK, let outputURL = savePanel.url else { return }
 
         var overwrite = false

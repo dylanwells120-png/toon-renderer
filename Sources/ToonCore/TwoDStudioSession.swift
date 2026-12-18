@@ -1354,14 +1354,23 @@ public struct TwoDStudioSession: Sendable {
     }
 
     /// Stores an imported image relative to the document when it lives in
-    /// the same folder, so the project folder stays portable.
+    /// the same folder or in a sibling `Assets/` folder (for example
+    /// `../Assets/cel.png`), so a studio folder stays portable.
     private func storedPath(for url: URL) -> String {
         guard let documentURL else { return url.path }
-        let folder = documentURL.deletingLastPathComponent().path
-        if url.deletingLastPathComponent().path == folder {
-            return url.lastPathComponent
+        let folder = documentURL.deletingLastPathComponent().standardizedFileURL
+        let target = url.standardizedFileURL
+        let folderPath = folder.path
+        let targetPath = target.path
+        if targetPath.hasPrefix(folderPath + "/") {
+            return String(targetPath.dropFirst(folderPath.count + 1))
         }
-        return url.path
+        let workspaceRoot = folder.deletingLastPathComponent()
+        let assetsPath = workspaceRoot.appendingPathComponent("Assets").path
+        if targetPath.hasPrefix(assetsPath + "/") {
+            return "../" + String(targetPath.dropFirst(workspaceRoot.path.count + 1))
+        }
+        return targetPath
     }
 
     static func string(_ arguments: [String: Any], _ key: String) -> String? {

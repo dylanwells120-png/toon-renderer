@@ -296,7 +296,38 @@ reflection only lags in timing with Kai's exact expression.
 
 Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
 
-## Install the Mac app and update it
+## Install the Mac app, DMG, and studio folder
+
+### DMG installer
+
+Build a drag-to-install disk image with one command:
+
+```sh
+scripts/build_dmg.sh
+open dist/"Toon Studio-0.13.0.dmg"
+```
+
+The DMG holds one **Toon Studio** folder with `Toon Studio.app` and ready
+`Projects/`, `Scenes/`, `Assets/` and `Renders/` subfolders, plus an
+`Applications` shortcut. Drag the **Toon Studio** folder into Applications,
+then open **Toon Studio.app** from Applications > Toon Studio.
+
+All saved work stays in that folder:
+
+- `Projects/` — saved `.toonproj` episode projects
+- `Scenes/` — saved `.toon2d` animations and `.toonscene` 3D scenes
+- `Assets/` — imported images, clips, audio and `.glb` models
+- `Renders/` — rendered PNG frames, movies and exports
+
+Save, Open, Import and Export dialogs start in these folders. Imported
+images, clips, audio and models are copied into `Assets/`. **File > Reveal
+Studio Folder** opens the folder in Finder. The prop library also scans
+`Assets/`. If the app runs from somewhere else (for example `swift run` or
+`~/Applications/Toon Studio.app`), it uses `~/Toon Studio` with the same
+subfolders and creates them on first launch. Set `TOON_STUDIO_FOLDER` to use
+another folder.
+
+### Command-line install into ~/Applications
 
 Build and install **Toon Studio.app** into `~/Applications` with one command:
 
@@ -316,7 +347,8 @@ used. The app works from Finder.
 - **App menu > Check for Updates…** runs the bundled `update.sh` helper. It
   pulls the latest `main` from
   GitHub into `~/Developer/toon-renderer` (cloning it there if missing), builds
-  the release app, swaps the bundle in `~/Applications` and opens the new
+  the release app, replaces the running app bundle (the DMG studio folder
+  under `/Applications/Toon Studio/` or `~/Applications/`) and opens the new
   version. A small sheet shows "Updating…"; an alert shows "Already up to
   date", success, or the error.
 - **Automatic check:** on launch Toon Studio quietly checks `main` on GitHub.
@@ -324,8 +356,11 @@ used. The app works from Finder.
   **Update Now** and **Later**.
 - **App menu > Install Update from Folder…** installs a new app build without
   git. Choose a folder that holds `Toon Studio.app`, or choose the `.app`
-  itself. It copies the new bundle over `~/Applications/Toon Studio.app` and
-  reopens it. If the new build is bad, the old app stays in place.
+  itself. It copies the new bundle over the running app location
+  (`/Applications/Toon Studio/Toon Studio.app` or
+  `~/Applications/Toon Studio.app`) and reopens it. If the new build is bad,
+  the old app stays in place. In-app updates replace the app bundle and leave
+  `Projects/`, `Scenes/`, `Assets/` and `Renders/` beside it untouched.
 - **Terminal update:**
 
   ```sh
@@ -393,7 +428,7 @@ swift build -c release
 | Scroll           | Zoom in and out                                   |
 | Space            | Play / pause the timeline                         |
 | Left / Right     | Step one frame back / forward                     |
-| R                | Render the current frame to `out/frame_<n>.png`   |
+| R                | Render the current frame to `Renders/frame_<n>.png` |
 | Cmd+N            | Start a new 2D or 3D production                   |
 | Cmd+R            | Render the current frame                          |
 | Cmd+Shift+R      | Render the current shot's PNG range               |
@@ -571,8 +606,9 @@ Notes:
 
 - The window starts at the scene camera's position and direction, so the
   first view matches the PNG export.
-- "Render Frame" and the `R` key write to `out/` beside the saved scene or
-  project, or in the launch folder if the scene is unsaved.
+- "Render Frame" and the `R` key write to `Renders/` in the studio folder
+  (`~/Toon Studio/Renders` unless the app runs from a DMG-installed studio
+  folder).
 - The window uses the window's aspect ratio. The PNG uses the `--width` and
   `--height` aspect ratio (16:9 by default, like the film).
 - To make "Render Frame" write 1920x1080, the app re-renders off-screen with
@@ -733,8 +769,8 @@ reordering, and copying shots between projects are not implemented yet.
 Use **Render → Render Current Shot Range…** for the active shot, or
 **Render → Render All Project Shots…** for the episode. PNG frames render
 serially in the background with progress and cancellation. Each run writes to
-a new `out/renders-<id>/` folder, with frames grouped under `shot_01/`,
-`shot_02/`, and so on. Cancelling leaves completed frames in that folder; the
+a new `Renders/renders-<id>/` folder in the studio folder, with frames grouped
+under `shot_01/`, `shot_02/`, and so on. Cancelling leaves completed frames in that folder; the
 queue does not yet resume an earlier run.
 
 ## Movie assembly
@@ -801,7 +837,8 @@ tools/generate_sakerton_sample_glb.py  writes samples/sakerton_state_a_set01.glb
 tools/generate_sample_glb.py           writes samples/toon_sample.glb without Blender
 samples/sakerton_state_a_set01.glb     default scene: Sakerton State A on Set 01
 samples/toon_sample.glb                original toon sample scene
-out/                                   rendered frames (created on demand, ignored by git)
+dist/                                  DMG output from scripts/build_dmg.sh (ignored by git)
+out/                                   CLI --out default frames (created on demand, ignored by git)
 ```
 
 On Linux, `Package.swift` builds only `ToonCore` and its tests. `ToonMetal`
@@ -922,11 +959,12 @@ and builds do not verify runtime shader compilation or sustained performance):
    to the hero camera.
 4. Space plays/pauses; the frame counter advances and loops 1..24 at 24 fps,
    and the pose changes on twos (12 fps).
-5. Click "Render Frame". `out/frame_0000.png` appears. Open it: it should
+5. Click "Render Frame". `Renders/frame_0000.png` appears in the studio folder
+   (`~/Toon Studio` or the DMG-installed studio folder). Open it: it should
    match the window (16:9 framing, 1920x1080, same colors).
 6. Render a short shot range and verify the numbered PNGs appear under the
-   reported `out/renders-<id>/shot_01/` folder. Cancel a longer range and check
-   that completed frames remain on disk.
+   reported `Renders/renders-<id>/shot_01/` folder. Cancel a longer range and
+   check that completed frames remain on disk.
 7. Run the command line exports above and open the PNGs.
 8. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
    the old cel + outline look.

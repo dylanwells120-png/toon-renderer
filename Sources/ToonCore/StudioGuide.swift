@@ -109,8 +109,8 @@ public enum StudioGuide {
             body: """
             - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes an H.264 MP4 with raster cels, paint, camera, and film look applied. If a soundtrack is attached (Import ▾ Audio…) it is mixed in; otherwise the MP4 is silent.
             - Assemble Episode… (in the Glass Lung template window) renders every openable scene in story order into one episode MP4 at 1280×720. Assembly is silent for now — attach per-scene audio for scene exports, or add a final mix in an editor.
-            - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied.
-            - Save keeps the .toon2d scene; image files stay beside it.
+            - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied; the export dialog starts in Renders/.
+            - Save keeps the .toon2d scene in Scenes/; imported images are copied into Assets/ and referenced relative to the studio folder.
             """
         ),
         Section(
@@ -149,7 +149,7 @@ public enum StudioGuide {
         Section(
             title: "Updating the app",
             body: """
-            - App menu > Check for Updates… pulls the latest main from GitHub, rebuilds, swaps the app in ~/Applications, and reopens it. The app also checks quietly on launch and offers Update Now / Later.
+            - App menu > Check for Updates… pulls the latest main from GitHub, rebuilds, replaces the running app bundle (in Applications/Toon Studio or ~/Applications), and reopens it. The app also checks quietly on launch and offers Update Now / Later.
             - App menu > Install Update from Folder… installs a build without git.
             - Samples and the episode manifest live in the repo's samples/ folder (~/Developer/toon-renderer/samples after an update): cel scenes, cel images in glass-lung-cels/, shape/timing samples, and glass-lung-ep01-episode.json.
             """

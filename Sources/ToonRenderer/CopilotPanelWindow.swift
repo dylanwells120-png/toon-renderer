@@ -291,6 +291,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             panel.prompt = "Choose Project Folder"
             panel.message = "Where should copilot-requests/ live? "
                 + "(Save the scene first to skip this next time.)"
+            StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             projectFolder = chosen
         }
@@ -350,6 +351,8 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         if let url = context.documentURL {
             panel.directoryURL = url.deletingLastPathComponent()
                 .appendingPathComponent(CopilotPackage.requestsFolderName)
+        } else {
+            StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
         }
         guard panel.runModal() == .OK, let folder = panel.url else { return }
 

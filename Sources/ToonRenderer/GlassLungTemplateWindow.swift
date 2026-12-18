@@ -127,6 +127,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = "glass-lung-ep01-assembly.mp4"
         panel.message = "Assemble \(GlassLungTemplate.assemblyScenes.count) scenes in story order into one episode movie (silent; per-scene audio is not mixed in assembly yet)."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
         guard panel.runModal() == .OK, let outputURL = panel.url else { return }
 
         var renders: [TwoDLookMedia.EpisodeSceneRender] = []

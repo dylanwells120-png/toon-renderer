@@ -1078,10 +1078,16 @@ public enum TwoDLookToolRunner {
                 .appendingPathComponent(
                     movieURL.deletingPathExtension().lastPathComponent + "-frames")
         }
+        let assetDirectory: URL?
+        if let directory = string(arguments, "asset_directory") {
+            assetDirectory = URL(fileURLWithPath: directory, isDirectory: true).standardizedFileURL
+        } else {
+            assetDirectory = session.documentURL?.deletingLastPathComponent()
+        }
         let export = try TwoDLookMedia.exportMovie(
             document: document, plan: plan, movieURL: movieURL,
             framesDirectory: framesDirectory,
-            documentDirectory: session.documentURL?.deletingLastPathComponent(),
+            documentDirectory: assetDirectory,
             overwrite: bool(arguments, "overwrite") ?? false
         )
         return [

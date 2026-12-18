@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-line terminal update for Toon Studio: pull main, build release, replace
-# the app in ~/Applications and reopen it.
+# the installed app (found under /Applications or ~/Applications) and reopen it.
 #
 # Usage: scripts/update.sh
 set -euo pipefail

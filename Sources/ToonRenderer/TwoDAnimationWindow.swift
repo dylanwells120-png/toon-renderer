@@ -223,6 +223,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.allowedContentTypes = [Self.documentType]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             document = try TwoDAnimationDocument.load(from: url)
@@ -250,6 +251,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             panel.nameFieldStringValue = "\(document.name).toon2d"
             if let currentURL = documentURL {
                 panel.directoryURL = currentURL.deletingLastPathComponent()
+            } else {
+                StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
             }
             guard panel.runModal() == .OK, let url = panel.url else { return false }
             documentURL = url.pathExtension.lowercased() == "toon2d"
@@ -532,9 +535,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.allowedContentTypes = [.audio]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a voice clip. Loudness picks the switch children in order: closed → half → open."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let audio = try Self.readMonoSamples(from: url)
+            let audioURL = StudioWorkspace.importAsset(url)
+            let audio = try Self.readMonoSamples(from: audioURL)
             let frameCount = document.endFrame - document.startFrame + 1
             let levels = TwoDSwitchLipSync.frameLevels(
                 samples: audio.samples, sampleRate: audio.sampleRate,
@@ -776,11 +781,13 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.message = "Choose sheet or frame images to import as cels (held on twos)."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let paths = panel.urls.map { storedPath(for: $0) }
+        let assetURLs = panel.urls.map { StudioWorkspace.importAsset($0) }
+        let paths = assetURLs.map { storedPath(for: $0) }
         let previous = document
         let imported: Bool
-        if paths.count == 1, let url = panel.urls.first,
+        if paths.count == 1, let url = assetURLs.first,
            let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 {
             let scale = min(
                 CGFloat(document.width) / image.size.width,
@@ -814,13 +821,26 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         markChanged()
     }
 
+    /// Stores paths inside the studio folder relative to the scene folder
+    /// (for example `../Assets/cel.png`), so moving the studio folder keeps
+    /// the saved scene linked to its assets.
     private func storedPath(for url: URL) -> String {
-        guard let documentURL else { return url.path }
-        let folder = documentURL.deletingLastPathComponent().path
-        if url.path.hasPrefix(folder + "/") {
-            return String(url.path.dropFirst(folder.count + 1))
+        let base = documentURL?.deletingLastPathComponent().standardizedFileURL
+            ?? StudioWorkspace.scenesURL.standardizedFileURL
+        let target = url.standardizedFileURL
+        let root = StudioWorkspace.rootURL.standardizedFileURL.path
+        let inWorkspace = target.path.hasPrefix(root + "/")
+        let inBase = target.path.hasPrefix(base.path + "/")
+        guard inWorkspace || inBase else { return target.path }
+        let baseParts = base.pathComponents
+        let targetParts = target.pathComponents
+        var shared = 0
+        while shared < baseParts.count, shared < targetParts.count,
+              baseParts[shared] == targetParts[shared] {
+            shared += 1
         }
-        return url.path
+        let ups = Array(repeating: "..", count: baseParts.count - shared)
+        return (ups + Array(targetParts[shared...])).joined(separator: "/")
     }
 
     /// Adds a mirror layer following the selected layer, delayed by the Lag
@@ -906,9 +926,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a clip to import as cels on twos (12 drawings/sec)."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let assetURL = StudioWorkspace.importAsset(url)
         runMediaTool("studio_2d_import_video", arguments: [
-            "path": url.path, "layer": layer.name, "frame": currentFrame,
+            "path": assetURL.path, "layer": layer.name, "frame": currentFrame,
         ])
     }
 
@@ -923,9 +945,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a 12-panel production sheet to slice into cels on twos."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let assetURL = StudioWorkspace.importAsset(url)
         runMediaTool("studio_2d_import_sheet", arguments: [
-            "path": url.path, "layer": layer.name, "frame": currentFrame,
+            "path": assetURL.path, "layer": layer.name, "frame": currentFrame,
         ])
     }
 
@@ -935,22 +959,17 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the scene soundtrack. Keep the file beside the .toon2d — the path is stored relative."
+        panel.message = "Choose the scene soundtrack. It is copied into Assets/ and mixed into Export ▾ → Movie…."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let assetURL = StudioWorkspace.importAsset(url)
         let previous = document
-        if let documentURL {
-            let directory = documentURL.deletingLastPathComponent().path
-            document.audioFilePath = url.path.hasPrefix(directory + "/")
-                ? String(url.path.dropFirst(directory.count + 1))
-                : url.path
-        } else {
-            document.audioFilePath = url.path
-        }
+        document.audioFilePath = storedPath(for: assetURL)
         recordUndo(previous)
         markChanged()
         let alert = NSAlert()
         alert.messageText = "Soundtrack Attached"
-        alert.informativeText = "\(url.lastPathComponent) will be mixed into Export ▾ → Movie…. Save the scene to keep the link."
+        alert.informativeText = "\(assetURL.lastPathComponent) will be mixed into Export ▾ → Movie…. Save the scene to keep the link."
         alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
@@ -966,12 +985,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = "\(document.name).mp4"
-        if let documentURL {
-            panel.directoryURL = documentURL.deletingLastPathComponent()
-        }
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         runMediaTool("studio_2d_export_movie", arguments: [
             "path": url.path, "overwrite": true,
+            "asset_directory": (documentURL?.deletingLastPathComponent()
+                ?? StudioWorkspace.scenesURL).path,
         ])
     }
 
@@ -979,9 +998,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "\(document.name).celpack"
-        if let documentURL {
-            panel.directoryURL = documentURL.deletingLastPathComponent()
-        }
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try document.saveCelpack(to: url)
@@ -2695,9 +2712,13 @@ private final class TwoDCanvasView: NSView {
     private func drawRasterImage(
         _ raster: TwoDRasterImage, layer: TwoDLayer, frame: Int, opacity: Float
     ) {
-        let url = raster.filePath.hasPrefix("/")
-            ? URL(fileURLWithPath: raster.filePath)
-            : documentBaseURL?.appendingPathComponent(raster.filePath)
+        let url: URL?
+        if raster.filePath.hasPrefix("/") {
+            url = URL(fileURLWithPath: raster.filePath).standardizedFileURL
+        } else {
+            let base = documentBaseURL?.standardizedFileURL ?? StudioWorkspace.scenesURL
+            url = base.appendingPathComponent(raster.filePath).standardizedFileURL
+        }
         guard let url else { return }
         let image: NSImage
         if let cached = imageCache[url.path] {

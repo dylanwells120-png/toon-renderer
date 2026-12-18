@@ -353,3 +353,20 @@ Limits: sculpt bends stroke points only (not raster cels); smudge
 stacks patches (file growth); headless flood-fill cannot decode raster
 images; glow is procedural ellipses, not true halation. Version
 0.11.0 -> 0.12.0 build 20.
+
+## DMG installer and studio folder (0.13.0, 2026-12-18)
+
+Dylan: need a .dmg installer that installs a folder so saved projects,
+scenes and assets live in one organized place. `scripts/build_dmg.sh`
+builds `dist/Toon Studio-<version>.dmg` with a `Toon Studio` folder
+containing `Toon Studio.app` plus ready `Projects/`, `Scenes/`, `Assets/`
+and `Renders/` subfolders, and an Applications shortcut. `StudioWorkspace`
+uses the folder around the app when it is installed that way, and falls
+back to `~/Toon Studio` elsewhere (override `TOON_STUDIO_FOLDER`).
+Save/Open/Import/Export dialogs start in the right workspace folder,
+imported images/clips/audio/GLB files are copied into `Assets/`, renders
+and movie/celpack exports default to `Renders/`, the prop library scans
+`Assets/`, and **File > Reveal Studio Folder** opens the folder. In-app
+updates pass the running app bundle path, and `app_update.sh` finds the
+DMG install under `/Applications/Toon Studio/` as well as
+`~/Applications`. Version bumped 0.12.0 → 0.13.0 build 21.
