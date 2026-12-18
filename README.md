@@ -61,7 +61,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.4.3`) and
+The app version is shown in the window title, in the toolbar (`v0.4.4`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -275,7 +275,11 @@ base color, roughness (`roughnessFactor`) and emissive color
 first perspective camera. It computes normals if a mesh has none. Not yet:
 textures, animation clips, morph targets, multiple buffers, or lights from the
 file. Rigged characters can be posed and their poses captured in the editor;
-animation clips authored in Blender are not imported.
+animation clips authored in Blender are not imported. Static props can be
+given an auto-weighted starter rig in the Scene tab, where bones can be added,
+removed, renamed, reparented and edited; rest-pose edits recalculate weights.
+This does not yet include manual weight painting, rest-hierarchy editing for
+Blender-imported rigs, or GLB export.
 
 ### Rebuild the toon sample with Blender
 
@@ -460,8 +464,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 149 tests; macOS adds four MCP tests
-and two movie-export tests (155 total). They cover:
+The cross-platform `ToonCore` target has 159 tests; macOS adds four MCP tests
+and two movie-export tests (165 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -489,6 +493,9 @@ and two movie-export tests (155 total). They cover:
 - `ProjectDocumentTests`: ordered shot persistence, duplicate/remove
   operations, movie shot order and trims, audio asset packaging, relative
   geometry resolution and invalid project rejection.
+- `MovieRenderLimitsTests`: preview and full-export frame limits (3,600 preview
+  frames, 1,000,000 full frames) and output sizing (960 px preview limit, even
+  dimensions, no upscaling).
 - `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
   request/response and owner locking, headless project creation safeguards,
   and document replacement confirmation.

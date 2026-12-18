@@ -749,6 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.baseScene = baseScene
         let evaluated = document.evaluated(atFrame: timeline.steppedCurrentFrame)
         self.document = evaluated
+        editorPanel?.baseScene = baseScene
         editorPanel?.skeletons = baseScene.skeletons
         editorPanel?.document = evaluated
         if let characterID = added.characterID {
@@ -1191,6 +1192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         // Sidebar
         let panel = SceneEditorPanel()
         panel.skeletons = baseScene?.skeletons ?? []
+        panel.baseScene = baseScene
         panel.document = document
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.onChange = { [weak self] newDocument, cameraAffected in
@@ -1201,6 +1203,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
         panel.onCapturePose = { [weak self] characterID in
             self?.capturePose(characterID: characterID)
+        }
+        panel.onCaptureObjectRigPose = { [weak self] objectID in
+            self?.captureObjectRigPose(objectID: objectID)
+        }
+        panel.onCreateRig = { [weak self] objectID in
+            self?.createRig(objectID: objectID)
+        }
+        panel.onError = { [weak self] message in
+            self?.statusMessage(message, isError: true)
         }
         panel.onAddPropLibraryItem = { [weak self] url in
             self?.addGLB(at: url)
@@ -1504,6 +1515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         undoHistory.clear()
         isDirty = false
         editorPanel?.skeletons = base.skeletons
+        editorPanel?.baseScene = base
         editorPanel?.document = evaluated
         installRenderScene(evaluated)
         if let character = evaluated.sceneCharacters.first {
@@ -1551,6 +1563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let evaluated = snapshot.document.evaluated(atFrame: timeline.steppedCurrentFrame)
         document = evaluated
         editorPanel?.skeletons = snapshot.baseScene.skeletons
+        editorPanel?.baseScene = snapshot.baseScene
         editorPanel?.document = evaluated
         installRenderScene(evaluated)
         markDirty()
@@ -2464,6 +2477,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         statusMessage("Captured pose at frame \(frame) (\((existing ?? preferredInterpolation).displayName))")
     }
 
+    private func createRig(objectID: UUID) {
+        guard var doc = document,
+              let baseScene,
+              let objectIndex = doc.objects.firstIndex(where: { $0.id == objectID }) else {
+            statusMessage("The selected object's source mesh is unavailable.", isError: true)
+            return
+        }
+        let meshIndex = doc.objects[objectIndex].meshIndex
+        guard baseScene.meshes.indices.contains(meshIndex) else {
+            statusMessage("The selected object's source mesh is unavailable.", isError: true)
+            return
+        }
+        guard doc.objects[objectIndex].rigging == nil else {
+            statusMessage("This object already has an editable rig.", isError: true)
+            return
+        }
+        do {
+            let objectName = doc.objects[objectIndex].name
+            doc.objects[objectIndex].rigging = try RigDefinition.automaticRig(
+                for: baseScene.meshes[meshIndex],
+                name: "\(objectName) Rig"
+            )
+            editorDidChange(doc, cameraAffected: false)
+            editorPanel?.document = document
+            editorPanel?.select(row: .object(objectID))
+            statusMessage("Created an auto-weighted rig for '\(objectName)'. Refine the bones in the Scene tab.")
+        } catch {
+            statusMessage("Could not create rig: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func captureObjectRigPose(objectID: UUID) {
+        guard var doc = document,
+              let index = doc.objects.firstIndex(where: { $0.id == objectID }),
+              var rigging = doc.objects[index].rigging else {
+            statusMessage("Select a rigged mesh to capture its pose.", isError: true)
+            return
+        }
+        let frame = timeline.steppedCurrentFrame
+        let existing = rigging.poseKeyframes?.first(where: { $0.frame == frame })?.interpolation
+        pushUndo()
+        rigging.capturePose(atFrame: frame, interpolation: existing ?? preferredInterpolation)
+        doc.objects[index].rigging = rigging
+        applyAnimationDocument(doc)
+        statusMessage("Captured rig pose at frame \(frame) (\((existing ?? preferredInterpolation).displayName))")
+    }
+
     private func refreshLibrary() {
         let bundledLibrary = Bundle.main.resourceURL?.appendingPathComponent("library", isDirectory: true)
         let folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL, resourceFolder: bundledLibrary)
@@ -2505,6 +2565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let evaluated = doc.evaluated(atFrame: timeline.steppedCurrentFrame)
         document = evaluated
         editorPanel?.skeletons = base.skeletons
+        editorPanel?.baseScene = base
         editorPanel?.document = evaluated
         if let characterID = added.characterID {
             editorPanel?.select(row: .character(characterID))
@@ -2911,26 +2972,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             presentError("Could not \(action) movie", "The movie timeline has an invalid shot or frame range.")
             return
         }
-        var totalFrames = 0
-        for clip in timeline.clips {
-            guard let count = clip.frameCount else {
-                let action = isPreview ? "preview" : "export"
-                presentError("Could not \(action) movie", "A shot has an invalid frame range.")
-                return
-            }
-            let sum = totalFrames.addingReportingOverflow(count)
-            guard !sum.overflow, sum.partialValue <= 1_000_000 else {
-                let action = isPreview ? "preview" : "export"
-                presentError("Could not \(action) movie", "Movies are limited to 1,000,000 frames.")
-                return
-            }
-            totalFrames = sum.partialValue
-        }
-        if isPreview, totalFrames > 3_600 {
-            presentError(
-                "Preview is too long",
-                "Movie previews are limited to 3,600 frames. Shorten the cut list to preview it, or use Export Movie for a full-length render."
+        let totalFrames: Int
+        do {
+            totalFrames = try MovieRenderLimits.totalFrames(
+                of: timeline.clips,
+                limit: MovieRenderLimits.maximumFrames(isPreview: isPreview)
             )
+        } catch MovieFrameLimitError.tooManyFrames(_) {
+            if isPreview {
+                presentError(
+                    "Preview is too long",
+                    "Movie previews are limited to 3,600 frames. Shorten the cut list to preview it, or use Export Movie for a full-length render."
+                )
+            } else {
+                presentError("Could not export movie", "Movies are limited to 1,000,000 frames.")
+            }
+            return
+        } catch {
+            let action = isPreview ? "preview" : "export"
+            presentError("Could not \(action) movie", "A shot has an invalid frame range.")
             return
         }
         invalidateMoviePreview()
@@ -2962,7 +3022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     projectURL: savedProjectURL,
                     timeline: timeline,
                     outputDirectory: workDirectory,
-                    maximumDimension: isPreview ? 960 : nil,
+                    maximumDimension: isPreview ? MovieRenderLimits.previewMaximumDimension : nil,
                     animationEnabled: animationEnabled,
                     isCancelled: { token.isCancelled },
                     progress: { completed, total, shotName in

@@ -10,13 +10,15 @@ committed to `main`.
 A studio window with a Metal preview and a left sidebar. The sidebar lists
 meshes, lights and cameras. Pick a row to edit position, rotation and scale of
 a mesh, or move and rotate a camera, or set a light's color, intensity and
-direction. `+ Light` and `+ Camera` add new items; the key light and active
-camera can be switched. The **Clay Look** tab edits the selected material
-(base color, roughness) and the clay look (subsurface, specular, bump,
-fingerprint and tool marks, shadows, ambient, exposure, warm tint, vignette,
-depth of field). **Open Scene…** and **Save Scene…** read and write a
-`.toonscene` JSON file that points at the `.glb` geometry and stores every
-edit. `--scene <file>` opens or renders a scene file from the command line.
+direction, and enable/disable lights. `+ Light` and `+ Point` add new lights;
+the key light and active camera can be switched. The **Lighting** tab edits
+sky/ground fill colors, ambient strength, and shadow strength/softness. The
+**Clay Look** tab edits the selected material (base color, roughness) and clay
+surface look (subsurface, specular, bump, fingerprint and tool marks, exposure,
+warm tint, vignette, depth of field). **Open Scene…** and **Save Scene…** read
+and write a `.toonscene` JSON file that points at the `.glb` geometry and
+stores every edit. `--scene <file>` opens or renders a scene file from the
+command line.
 
 ## Phase 2 — Timeline and shots (done)
 
@@ -44,6 +46,14 @@ renders. The **Library** tab lists `.glb` models from
 characters and other files become props. **Import GLB…** adds a model from
 any folder. Sample props and the rigged Sakerton dog are in `library/`.
 Thumbnails and texture loading are not built yet.
+
+Static props can now get an editable two-bone starter rig with automatic
+weights from the Scene tab. Bone names, hierarchy, rest transforms and pose
+rotations are editable; adding/removing bones and changing rest transforms
+recalculates weights, and captured rig poses are stored in the scene timeline.
+This is a rigging foundation, not a finished auto-rigger: manual weight
+painting, editing the rest hierarchy of Blender-imported rigs, and GLB export
+are still to do.
 
 ## Phase 4 — Episode project files (done)
 

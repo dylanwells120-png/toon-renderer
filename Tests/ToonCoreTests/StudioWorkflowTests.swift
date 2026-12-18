@@ -190,6 +190,51 @@ final class StudioWorkflowTests: XCTestCase {
         _ = point
     }
 
+    func testAutomaticRigBindsAndDeformsAnySceneObject() throws {
+        let base = makeBaseScene()
+        var doc = makeDocument()
+        var rig = try RigDefinition.automaticRig(for: base.meshes[0], name: "Hero Rig")
+        XCTAssertEqual(rig.bones.count, 2)
+        XCTAssertEqual(rig.bones[1].parentIndex, 0)
+        XCTAssertEqual(rig.influencesByPrimitive.count, 1)
+        XCTAssertEqual(rig.influencesByPrimitive[0].count, base.meshes[0].primitives[0].positions.count)
+        for influence in rig.influencesByPrimitive[0] {
+            let total = influence.weights.x + influence.weights.y + influence.weights.z + influence.weights.w
+            XCTAssertEqual(total, 1, accuracy: 1e-4)
+        }
+
+        doc.objects[0].rigging = rig
+        let restScene = doc.makeScene(base: base)
+        let restMesh = restScene.meshes[restScene.instances[0].meshIndex]
+        for index in base.meshes[0].primitives[0].positions.indices {
+            assertVec(
+                restMesh.primitives[0].positions[index],
+                base.meshes[0].primitives[0].positions[index]
+            )
+        }
+
+        rig.jointRotations[1] = Vec3(0, 0, 45)
+        doc.objects[0].rigging = rig
+        let posedScene = doc.makeScene(base: base)
+        let posedMesh = posedScene.meshes[posedScene.instances[0].meshIndex]
+        XCTAssertNotEqual(posedMesh.primitives[0].positions, base.meshes[0].primitives[0].positions)
+
+        let encoded = try JSONEncoder().encode(doc)
+        XCTAssertEqual(try SceneDocument.decode(encoded), doc)
+    }
+
+    func testRigHierarchyCanAddAndRemoveLeafBonesWithoutCycles() throws {
+        let mesh = makeBaseScene().meshes[0]
+        var rig = try RigDefinition.automaticRig(for: mesh, name: "Test")
+        let leaf = try XCTUnwrap(rig.addChildBone(to: 1, name: "Hand"))
+        XCTAssertEqual(rig.bones[leaf].parentIndex, 1)
+        XCTAssertFalse(rig.setParent(of: 0, to: leaf))
+        XCTAssertFalse(rig.removeLeafBone(at: 1))
+        XCTAssertTrue(rig.removeLeafBone(at: leaf))
+        XCTAssertEqual(rig.bones.count, 2)
+        XCTAssertNoThrow(try rig.rebindWeights(to: mesh))
+    }
+
     // MARK: - Scene list editing
 
     func testSceneListRenameDuplicateDeleteForAllKinds() {

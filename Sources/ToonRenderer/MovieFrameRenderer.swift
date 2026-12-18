@@ -33,7 +33,7 @@ enum MovieFrameRenderer {
                 throw EpisodeProjectError.invalidProject("movie timeline contains an invalid shot clip")
             }
             let total = totalFrames.addingReportingOverflow(count)
-            guard !total.overflow, total.partialValue <= 1_000_000 else {
+            guard !total.overflow, total.partialValue <= MovieRenderLimits.fullMaximumFrames else {
                 throw EpisodeProjectError.invalidProject("movie timeline is limited to 1,000,000 frames")
             }
             totalFrames = total.partialValue
@@ -69,25 +69,13 @@ enum MovieFrameRenderer {
             )
             let firstEvaluated = document.evaluated(atFrame: sceneTimeline.steppedCurrentFrame)
             if outputWidth == nil || outputHeight == nil {
-                let scale: Double
-                if let maximumDimension {
-                    scale = min(
-                        1,
-                        Double(maximumDimension) / Double(max(firstEvaluated.width, firstEvaluated.height))
-                    )
-                } else {
-                    scale = 1
-                }
-                outputWidth = renderDimension(
-                    firstEvaluated.width,
-                    scale: scale,
-                    roundUp: maximumDimension == nil
+                let size = MovieRenderLimits.outputSize(
+                    width: firstEvaluated.width,
+                    height: firstEvaluated.height,
+                    maximumDimension: maximumDimension
                 )
-                outputHeight = renderDimension(
-                    firstEvaluated.height,
-                    scale: scale,
-                    roundUp: maximumDimension == nil
-                )
+                outputWidth = size.width
+                outputHeight = size.height
             }
             let firstScene = firstEvaluated.makeScene(base: baseScene)
             let exporter = try FrameSequenceExporter(
@@ -152,11 +140,6 @@ enum MovieFrameRenderer {
         )
     }
 
-    private static func renderDimension(_ value: Int, scale: Double, roundUp: Bool) -> Int {
-        let scaled = max(2, Int((Double(value) * scale).rounded(.down)))
-        let even = roundUp && scaled.isMultiple(of: 2) == false ? scaled + 1 : scaled - scaled % 2
-        return max(2, even)
-    }
 }
 
 private enum MovieFrameRenderError: Error, LocalizedError {

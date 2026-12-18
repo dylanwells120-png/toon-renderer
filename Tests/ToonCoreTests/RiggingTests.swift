@@ -264,6 +264,30 @@ final class RiggingTests: XCTestCase {
         XCTAssertEqual(doc.allKeyframeFrames(targetID: characterID), [0, 10])
     }
 
+    func testAuthoredRigPoseKeysParticipateInTimelineOperations() throws {
+        var doc = SceneDocument(importing: makeBaseScene(), glbPath: "samples/test.glb")
+        var rigging = try RigDefinition.automaticRig(for: makeSkinnedMesh(), name: "Prop Rig")
+        let objectID = doc.objects[0].id
+        rigging.jointRotations[0] = Vec3(0, 0, 10)
+        rigging.capturePose(atFrame: 0, interpolation: .linear)
+        rigging.jointRotations[0] = Vec3(0, 0, 50)
+        rigging.capturePose(atFrame: 10, interpolation: .linear)
+        doc.objects[0].rigging = rigging
+
+        XCTAssertTrue(doc.hasTimelineContent)
+        XCTAssertTrue(doc.hasAnyKeyframes(targetID: objectID))
+        XCTAssertEqual(doc.allKeyframeFrames(targetID: objectID), [0, 10])
+        assertVec(doc.evaluated(atFrame: 5).objects[0].rigging!.jointRotations[0], Vec3(0, 0, 30))
+
+        doc.setInterpolationForKeys(targetID: objectID, frame: 10, interpolation: .ease)
+        XCTAssertEqual(doc.objects[0].rigging?.poseKeyframes?.last?.interpolation, .ease)
+        doc.removeKeyframes(targetID: objectID, frame: 0)
+        XCTAssertEqual(doc.allKeyframeFrames(targetID: objectID), [10])
+        doc.clearTimeline()
+        XCTAssertFalse(doc.hasTimelineContent)
+        XCTAssertNil(doc.objects[0].rigging?.poseKeyframes)
+    }
+
     // MARK: - Adding assets and rendering scene
 
     func testAddAssetRecordsOffsetsAndCreatesCharacter() {

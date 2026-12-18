@@ -170,6 +170,7 @@ public struct SceneObject: Codable, Equatable, Sendable, Identifiable {
     public var rotationDegrees: Vec3
     public var scale: Vec3
     public var isVisible: Bool
+    public var rigging: RigDefinition?
 
     public init(
         id: UUID = UUID(),
@@ -178,7 +179,8 @@ public struct SceneObject: Codable, Equatable, Sendable, Identifiable {
         position: Vec3 = .zero,
         rotationDegrees: Vec3 = .zero,
         scale: Vec3 = .one,
-        isVisible: Bool = true
+        isVisible: Bool = true,
+        rigging: RigDefinition? = nil
     ) {
         self.id = id
         self.name = name
@@ -187,6 +189,7 @@ public struct SceneObject: Codable, Equatable, Sendable, Identifiable {
         self.rotationDegrees = rotationDegrees
         self.scale = scale
         self.isVisible = isVisible
+        self.rigging = rigging
     }
 
     /// Matrix that places the object: translate * rotateZ * rotateY * rotateX * scale.
@@ -640,6 +643,9 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         if let character = sceneCharacters.first(where: { $0.id == targetID }) {
             return !(character.poseKeyframes ?? []).isEmpty
         }
+        if let object = objects.first(where: { $0.id == targetID }) {
+            return !(object.rigging?.poseKeyframes ?? []).isEmpty
+        }
         return false
     }
 
@@ -770,18 +776,29 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         all.removeAll { $0.keyframes.isEmpty }
         animationTracks = all
         removeCharacterPoseKey(characterID: targetID, frame: frame)
+        if let index = objects.firstIndex(where: { $0.id == targetID }),
+           var rigging = objects[index].rigging {
+            rigging.poseKeyframes?.removeAll { $0.frame == frame }
+            objects[index].rigging = rigging
+        }
     }
 
     public mutating func removeAllKeyframes(targetID: UUID) {
         var all = animationTracks
         all.removeAll { $0.targetID == targetID }
         animationTracks = all
+        if let index = objects.firstIndex(where: { $0.id == targetID }),
+           var rigging = objects[index].rigging {
+            rigging.poseKeyframes = nil
+            objects[index].rigging = rigging
+        }
     }
 
     /// True when the timeline has any key, including captured character poses.
     public var hasTimelineContent: Bool {
         if !animationTracks.isEmpty { return true }
         return sceneCharacters.contains { !($0.poseKeyframes ?? []).isEmpty }
+            || objects.contains { !($0.rigging?.poseKeyframes ?? []).isEmpty }
     }
 
     public mutating func clearTimeline() {
@@ -790,6 +807,9 @@ public struct SceneDocument: Codable, Equatable, Sendable {
             for index in characters!.indices {
                 characters![index].poseKeyframes = nil
             }
+        }
+        for index in objects.indices {
+            objects[index].rigging?.poseKeyframes = nil
         }
     }
 
@@ -819,6 +839,16 @@ public struct SceneDocument: Codable, Equatable, Sendable {
                 }
             }
         }
+        for objectIndex in objects.indices {
+            if let targetID = targetID, objects[objectIndex].id != targetID { continue }
+            guard var rigging = objects[objectIndex].rigging else { continue }
+            var keys = rigging.poseKeyframes ?? []
+            for keyIndex in keys.indices where keys[keyIndex].frame == frame {
+                keys[keyIndex].interpolation = interpolation
+            }
+            rigging.poseKeyframes = keys.isEmpty ? nil : keys
+            objects[objectIndex].rigging = rigging
+        }
     }
 
     /// Key frames of one target (all channels), or of every target when nil.
@@ -833,6 +863,12 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         for character in sceneCharacters {
             if let targetID = targetID, character.id != targetID { continue }
             for key in character.poseKeyframes ?? [] {
+                frames.insert(key.frame)
+            }
+        }
+        for object in objects {
+            if let targetID = targetID, object.id != targetID { continue }
+            for key in object.rigging?.poseKeyframes ?? [] {
                 frames.insert(key.frame)
             }
         }
@@ -858,6 +894,11 @@ public struct SceneDocument: Codable, Equatable, Sendable {
                 if let pose = characters![index].interpolatedPose(atFrame: frame) {
                     characters![index].jointRotations = pose
                 }
+            }
+        }
+        for index in objects.indices {
+            if let pose = objects[index].rigging?.interpolatedPose(atFrame: frame) {
+                objects[index].rigging?.jointRotations = pose
             }
         }
     }
@@ -930,8 +971,36 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public func makeScene(base: Scene) -> Scene {
         var instances: [MeshInstance] = []
         instances.reserveCapacity(objects.count)
+        var renderMeshes = base.meshes
         for object in objects {
             guard object.isVisible, object.meshIndex >= 0, object.meshIndex < base.meshes.count else { continue }
+            if let rigging = object.rigging,
+               rigging.validHierarchy,
+               rigging.influencesByPrimitive.count == base.meshes[object.meshIndex].primitives.count {
+                var skinnedMesh = base.meshes[object.meshIndex]
+                for primitiveIndex in skinnedMesh.primitives.indices {
+                    guard rigging.influencesByPrimitive[primitiveIndex].count
+                        == skinnedMesh.primitives[primitiveIndex].positions.count else {
+                        continue
+                    }
+                    skinnedMesh.primitives[primitiveIndex].skinInfluences =
+                        rigging.influencesByPrimitive[primitiveIndex]
+                }
+                let deformed = Skinning.deformedMesh(
+                    skinnedMesh,
+                    skeleton: rigging.skeleton,
+                    jointRotations: rigging.jointRotations
+                )
+                renderMeshes.append(deformed)
+                instances.append(
+                    MeshInstance(
+                        name: object.name,
+                        meshIndex: renderMeshes.count - 1,
+                        worldMatrix: object.worldMatrix
+                    )
+                )
+                continue
+            }
             instances.append(
                 MeshInstance(
                     name: object.name,
@@ -940,7 +1009,6 @@ public struct SceneDocument: Codable, Equatable, Sendable {
                 )
             )
         }
-        var renderMeshes = base.meshes
         for character in sceneCharacters where character.isVisible {
             guard character.skeletonIndex >= 0, character.skeletonIndex < base.skeletons.count else { continue }
             let skeleton = base.skeletons[character.skeletonIndex]

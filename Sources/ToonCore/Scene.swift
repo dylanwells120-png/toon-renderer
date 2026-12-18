@@ -51,13 +51,38 @@ public struct Material: Equatable, Sendable, Codable {
 }
 
 /// One vertex's skin binding: up to four joint indices and their weights.
-public struct SkinInfluence: Equatable, Sendable {
+public struct SkinInfluence: Codable, Equatable, Sendable {
     public var joints: SIMD4<UInt16>
     public var weights: Vec4
 
     public init(joints: SIMD4<UInt16>, weights: Vec4) {
         self.joints = joints
         self.weights = weights
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case joints
+        case weights
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let joints = try container.decode([UInt16].self, forKey: .joints)
+        guard joints.count == 4 else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .joints,
+                in: container,
+                debugDescription: "skin influence must contain exactly four joint indices"
+            )
+        }
+        self.joints = SIMD4(joints[0], joints[1], joints[2], joints[3])
+        weights = try container.decode(Vec4.self, forKey: .weights)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode([joints.x, joints.y, joints.z, joints.w], forKey: .joints)
+        try container.encode(weights, forKey: .weights)
     }
 }
 
