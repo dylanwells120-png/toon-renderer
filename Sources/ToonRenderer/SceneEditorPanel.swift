@@ -26,6 +26,12 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// or its transform / lens changed.
     var onChange: ((SceneDocument, Bool) -> Void)?
 
+    /// Called when the list selection changes.
+    var onSelectionChanged: ((Row?) -> Void)?
+
+    /// Currently selected row, if any.
+    var currentSelection: Row? { selectedRow }
+
     private var rows: [Row] = []
     private var selectedRow: Row?
     private var selectedMaterialIndex = 0
@@ -805,6 +811,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         isUpdatingUI = true
         updateInspectorControls()
         isUpdatingUI = false
+        onSelectionChanged?(selectedRow)
     }
 }
 #endif

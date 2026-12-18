@@ -203,7 +203,7 @@ public struct SceneObject: Codable, Equatable, Sendable, Identifiable {
 /// comes from the `.glb` file named by `glbPath`; this document holds the
 /// edits on top of it.
 public struct SceneDocument: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var version: Int
     public var name: String
@@ -230,6 +230,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public var fstop: Float
     public var width: Int
     public var height: Int
+    /// Keyframe tracks for objects, cameras and lights. nil means no animation.
+    public var tracks: [KeyframeTrack]? = nil
 
     public init(
         version: Int = SceneDocument.currentVersion,
@@ -253,7 +255,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         dofEnabled: Bool = true,
         fstop: Float = 2.8,
         width: Int = 1920,
-        height: Int = 1080
+        height: Int = 1080,
+        tracks: [KeyframeTrack]? = nil
     ) {
         self.version = version
         self.name = name
@@ -277,6 +280,7 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         self.fstop = fstop
         self.width = width
         self.height = height
+        self.tracks = tracks
     }
 
     /// Makes an editable document from a scene loaded from a `.glb` file.
@@ -413,7 +417,275 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         keyLightID = id
     }
 
+    // MARK: - Animation (keyframes)
+
+    /// All keyframe tracks. Setting an empty list clears the timeline.
+    public var animationTracks: [KeyframeTrack] {
+        get { tracks ?? [] }
+        set { tracks = newValue.isEmpty ? nil : newValue }
+    }
+
+    public func track(targetID: UUID, channel: AnimationChannel) -> KeyframeTrack? {
+        animationTracks.first(where: { $0.targetID == targetID && $0.channel == channel })
+    }
+
+    public func hasKeyframes(targetID: UUID, channel: AnimationChannel) -> Bool {
+        guard let track = track(targetID: targetID, channel: channel) else { return false }
+        return !track.keyframes.isEmpty
+    }
+
+    public func hasAnyKeyframes(targetID: UUID) -> Bool {
+        animationTracks.contains(where: { $0.targetID == targetID && !$0.keyframes.isEmpty })
+    }
+
+    /// The channels that apply to a mesh object, camera or light.
+    public func channels(forTarget targetID: UUID) -> [AnimationChannel] {
+        if objects.contains(where: { $0.id == targetID }) {
+            return [.position, .rotation, .scale]
+        }
+        if cameras.contains(where: { $0.id == targetID }) {
+            return [.position, .rotation, .fov]
+        }
+        if lights.contains(where: { $0.id == targetID }) {
+            return [.color, .intensity]
+        }
+        return []
+    }
+
+    /// Current value of an animated property in this document (scalars use x).
+    public func animationValue(targetID: UUID, channel: AnimationChannel) -> Vec3? {
+        if let index = objects.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .position: return objects[index].position
+            case .rotation: return objects[index].rotationDegrees
+            case .scale: return objects[index].scale
+            default: return nil
+            }
+        }
+        if let index = cameras.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .position: return cameras[index].position
+            case .rotation: return cameras[index].rotationDegrees
+            case .fov: return Vec3(cameras[index].yfovDegrees, 0, 0)
+            default: return nil
+            }
+        }
+        if let index = lights.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .color: return lights[index].color
+            case .intensity: return Vec3(lights[index].intensity, 0, 0)
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// Writes a value to the animated property in this document.
+    public mutating func setAnimationValue(_ value: Vec3, targetID: UUID, channel: AnimationChannel) {
+        if let index = objects.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .position: objects[index].position = value
+            case .rotation: objects[index].rotationDegrees = value
+            case .scale: objects[index].scale = value
+            default: break
+            }
+            return
+        }
+        if let index = cameras.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .position: cameras[index].position = value
+            case .rotation: cameras[index].rotationDegrees = value
+            case .fov: cameras[index].yfovDegrees = value.x
+            default: break
+            }
+            return
+        }
+        if let index = lights.firstIndex(where: { $0.id == targetID }) {
+            switch channel {
+            case .color: lights[index].color = value
+            case .intensity: lights[index].intensity = value.x
+            default: break
+            }
+        }
+    }
+
+    /// Adds a key at `frame`, or replaces the value and interpolation of the
+    /// key that is already there.
+    public mutating func setKeyframe(
+        targetID: UUID,
+        channel: AnimationChannel,
+        frame: Int,
+        value: Vec3,
+        interpolation: KeyInterpolation = .ease
+    ) {
+        var all = animationTracks
+        if let trackIndex = all.firstIndex(where: { $0.targetID == targetID && $0.channel == channel }) {
+            var track = all[trackIndex]
+            if let keyIndex = track.keyframes.firstIndex(where: { $0.frame == frame }) {
+                track.keyframes[keyIndex].value = value
+                track.keyframes[keyIndex].interpolation = interpolation
+            } else {
+                track.keyframes.append(Keyframe(frame: frame, interpolation: interpolation, value: value))
+            }
+            track.keyframes.sort { $0.frame < $1.frame }
+            all[trackIndex] = track
+        } else {
+            all.append(
+                KeyframeTrack(
+                    targetID: targetID,
+                    channel: channel,
+                    keyframes: [Keyframe(frame: frame, interpolation: interpolation, value: value)]
+                )
+            )
+        }
+        animationTracks = all
+    }
+
+    public func interpolation(targetID: UUID, channel: AnimationChannel, frame: Int) -> KeyInterpolation? {
+        track(targetID: targetID, channel: channel)?.keyframes.first(where: { $0.frame == frame })?.interpolation
+    }
+
+    /// Removes the key at `frame` for one channel. Empty tracks are dropped.
+    public mutating func removeKeyframe(targetID: UUID, channel: AnimationChannel, frame: Int) {
+        var all = animationTracks
+        guard let trackIndex = all.firstIndex(where: { $0.targetID == targetID && $0.channel == channel }) else { return }
+        all[trackIndex].keyframes.removeAll { $0.frame == frame }
+        if all[trackIndex].keyframes.isEmpty {
+            all.remove(at: trackIndex)
+        }
+        animationTracks = all
+    }
+
+    /// Removes the keys at `frame` for every channel of one target.
+    public mutating func removeKeyframes(targetID: UUID, frame: Int) {
+        var all = animationTracks
+        for index in all.indices where all[index].targetID == targetID {
+            all[index].keyframes.removeAll { $0.frame == frame }
+        }
+        all.removeAll { $0.keyframes.isEmpty }
+        animationTracks = all
+    }
+
+    public mutating func removeAllKeyframes(targetID: UUID) {
+        var all = animationTracks
+        all.removeAll { $0.targetID == targetID }
+        animationTracks = all
+    }
+
+    public mutating func clearTimeline() {
+        tracks = nil
+    }
+
+    /// Changes the interpolation of keys at `frame`. Pass nil to change all
+    /// targets, or a target id to change only that item.
+    public mutating func setInterpolationForKeys(
+        targetID: UUID? = nil,
+        frame: Int,
+        interpolation: KeyInterpolation
+    ) {
+        var all = animationTracks
+        for trackIndex in all.indices {
+            if let targetID = targetID, all[trackIndex].targetID != targetID { continue }
+            for keyIndex in all[trackIndex].keyframes.indices
+            where all[trackIndex].keyframes[keyIndex].frame == frame {
+                all[trackIndex].keyframes[keyIndex].interpolation = interpolation
+            }
+        }
+        animationTracks = all
+    }
+
+    /// Key frames of one target (all channels), or of every target when nil.
+    public func allKeyframeFrames(targetID: UUID? = nil) -> [Int] {
+        var frames = Set<Int>()
+        for track in animationTracks {
+            if let targetID = targetID, track.targetID != targetID { continue }
+            for key in track.keyframes {
+                frames.insert(key.frame)
+            }
+        }
+        return frames.sorted()
+    }
+
+    /// Copy of this document with every keyframed property evaluated at `frame`.
+    public func evaluated(atFrame frame: Int) -> SceneDocument {
+        var copy = self
+        copy.applyKeyframes(atFrame: frame)
+        return copy
+    }
+
+    /// Writes the keyframed values at `frame` into the document's objects,
+    /// cameras and lights. Channels without keys are left alone.
+    public mutating func applyKeyframes(atFrame frame: Int) {
+        for track in animationTracks {
+            guard let value = track.value(atFrame: frame) else { continue }
+            setAnimationValue(value, targetID: track.targetID, channel: track.channel)
+        }
+    }
+
+    /// Applies edits made in the editor. When a channel already has keyframes,
+    /// the new value is written as a key at `frame`; otherwise it stays a
+    /// plain property change.
+    public func applyingEdits(
+        from previous: SceneDocument,
+        atFrame frame: Int,
+        interpolation defaultInterpolation: KeyInterpolation = .ease
+    ) -> SceneDocument {
+        var result = self
+
+        for object in objects {
+            guard let old = previous.objects.first(where: { $0.id == object.id }) else { continue }
+            if object.position != old.position, result.hasKeyframes(targetID: object.id, channel: .position) {
+                let interp = result.interpolation(targetID: object.id, channel: .position, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: object.id, channel: .position, frame: frame, value: object.position, interpolation: interp)
+            }
+            if object.rotationDegrees != old.rotationDegrees, result.hasKeyframes(targetID: object.id, channel: .rotation) {
+                let interp = result.interpolation(targetID: object.id, channel: .rotation, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: object.id, channel: .rotation, frame: frame, value: object.rotationDegrees, interpolation: interp)
+            }
+            if object.scale != old.scale, result.hasKeyframes(targetID: object.id, channel: .scale) {
+                let interp = result.interpolation(targetID: object.id, channel: .scale, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: object.id, channel: .scale, frame: frame, value: object.scale, interpolation: interp)
+            }
+        }
+
+        for camera in cameras {
+            guard let old = previous.cameras.first(where: { $0.id == camera.id }) else { continue }
+            if camera.position != old.position, result.hasKeyframes(targetID: camera.id, channel: .position) {
+                let interp = result.interpolation(targetID: camera.id, channel: .position, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: camera.id, channel: .position, frame: frame, value: camera.position, interpolation: interp)
+            }
+            if camera.rotationDegrees != old.rotationDegrees, result.hasKeyframes(targetID: camera.id, channel: .rotation) {
+                let interp = result.interpolation(targetID: camera.id, channel: .rotation, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: camera.id, channel: .rotation, frame: frame, value: camera.rotationDegrees, interpolation: interp)
+            }
+            if camera.yfovDegrees != old.yfovDegrees, result.hasKeyframes(targetID: camera.id, channel: .fov) {
+                let interp = result.interpolation(targetID: camera.id, channel: .fov, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: camera.id, channel: .fov, frame: frame, value: Vec3(camera.yfovDegrees, 0, 0), interpolation: interp)
+            }
+        }
+
+        for light in lights {
+            guard let old = previous.lights.first(where: { $0.id == light.id }) else { continue }
+            if light.color != old.color, result.hasKeyframes(targetID: light.id, channel: .color) {
+                let interp = result.interpolation(targetID: light.id, channel: .color, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: light.id, channel: .color, frame: frame, value: light.color, interpolation: interp)
+            }
+            if light.intensity != old.intensity, result.hasKeyframes(targetID: light.id, channel: .intensity) {
+                let interp = result.interpolation(targetID: light.id, channel: .intensity, frame: frame) ?? defaultInterpolation
+                result.setKeyframe(targetID: light.id, channel: .intensity, frame: frame, value: Vec3(light.intensity, 0, 0), interpolation: interp)
+            }
+        }
+
+        return result
+    }
+
     // MARK: - Scene building
+
+    /// Builds the renderable scene from this document and the GLB geometry,
+    /// with keyframes evaluated at `frame`.
+    public func makeScene(base: Scene, atFrame frame: Int) -> Scene {
+        evaluated(atFrame: frame).makeScene(base: base)
+    }
 
     /// Builds the renderable scene from this document and the GLB geometry.
     public func makeScene(base: Scene) -> Scene {

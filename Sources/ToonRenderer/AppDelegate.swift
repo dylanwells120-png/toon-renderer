@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 import ToonCore
 import ToonMetal
 
-/// Owns the studio window: scene editor sidebar, Metal preview, timeline and
-/// the editable scene document.
+/// Owns the studio window: scene editor sidebar, Metal preview, timeline
+/// strip and the editable scene document.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private let options: CLIOptions
@@ -24,14 +24,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var commandQueue: MTLCommandQueue?
     private var camera: OrbitCamera = OrbitCamera(target: .zero, azimuth: 0.55, elevation: 0.22, distance: 5)
     private var timeline = Timeline()
+    private var preferredInterpolation: KeyInterpolation = .ease
 
     private var window: NSWindow?
     private var renderView: RenderView?
     private var editorPanel: SceneEditorPanel?
     private var titleLabel: NSTextField?
-    private var frameLabel: NSTextField?
-    private var statusLabel: NSTextField?
+
+    // Timeline strip controls
+    private var timelineView: TimelineView?
     private var playButton: NSButton?
+    private var frameField: NSTextField?
+    private var frameCountLabel: NSTextField?
+    private var frameInfoLabel: NSTextField?
+    private var startField: NSTextField?
+    private var endField: NSTextField?
+    private var stepPopup: NSPopUpButton?
+    private var interpolationPopup: NSPopUpButton?
+    private var statusLabel: NSTextField?
+    private var isUpdatingTimelineFields = false
+
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
     private var keyMonitor: Any?
@@ -95,13 +107,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return
         }
 
-        let renderScene = loadedDocument.makeScene(base: loadedBase)
+        let initialTimeline = makeTimeline(for: loadedDocument, currentFrame: options.frame)
+        let evaluatedDocument = loadedDocument.evaluated(atFrame: initialTimeline.steppedCurrentFrame)
+        let renderScene = evaluatedDocument.makeScene(base: loadedBase)
         let metalRenderer: MetalRenderer
         do {
             metalRenderer = try MetalRenderer(
                 device: device,
                 scene: renderScene,
-                settings: loadedDocument.renderSettings
+                settings: evaluatedDocument.renderSettings
             )
         } catch {
             presentFatalError("Could not start the renderer", error.localizedDescription)
@@ -109,23 +123,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
 
         baseScene = loadedBase
-        document = loadedDocument
+        document = evaluatedDocument
         currentSceneURL = loadedURL
         renderer = metalRenderer
         commandQueue = queue
-        camera = makeOrbitCamera(doc: loadedDocument, base: loadedBase)
-        timeline = makeTimeline(for: loadedDocument, currentFrame: options.frame)
+        camera = makeOrbitCamera(doc: evaluatedDocument, base: loadedBase)
+        timeline = initialTimeline
 
-        buildWindow(device: device, renderer: metalRenderer, document: loadedDocument)
+        installMenu()
+        buildWindow(device: device, renderer: metalRenderer, document: evaluatedDocument)
         installKeyMonitor()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(timelineTextEndEditing(_:)),
+            name: NSControl.textDidEndEditingNotification,
+            object: nil
+        )
         updateTitle()
         updateLabels()
+        updateTimelineView()
         renderView?.needsDisplay = true
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         stopTimer()
+        NotificationCenter.default.removeObserver(self)
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -136,9 +159,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         true
     }
 
+    // MARK: - Menu
+
+    private func installMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+        appMenu.addItem(withTitle: "About Toon Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Toon Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let animationItem = NSMenuItem()
+        mainMenu.addItem(animationItem)
+        let animationMenu = NSMenu(title: "Animation")
+        animationItem.submenu = animationMenu
+
+        let addKey = NSMenuItem(title: "Add Key", action: #selector(addKeyframeAction), keyEquivalent: "k")
+        addKey.target = self
+        animationMenu.addItem(addKey)
+
+        let removeKey = NSMenuItem(title: "Remove Key", action: #selector(removeKeyframeAction), keyEquivalent: "k")
+        removeKey.keyEquivalentModifierMask = [.command, .shift]
+        removeKey.target = self
+        animationMenu.addItem(removeKey)
+
+        animationMenu.addItem(.separator())
+
+        let clear = NSMenuItem(title: "Clear Timeline", action: #selector(clearTimelineAction), keyEquivalent: "")
+        clear.target = self
+        animationMenu.addItem(clear)
+
+        let linear = NSMenuItem(title: "Keys at Playhead: Linear", action: #selector(setKeysLinearAction), keyEquivalent: "")
+        linear.target = self
+        animationMenu.addItem(linear)
+
+        let ease = NSMenuItem(title: "Keys at Playhead: Ease", action: #selector(setKeysEaseAction), keyEquivalent: "")
+        ease.target = self
+        animationMenu.addItem(ease)
+
+        NSApplication.shared.mainMenu = mainMenu
+    }
+
     // MARK: - Window
 
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
+        // Top toolbar: file actions, key controls, interpolation, title
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
         toolbar.alignment = .centerY
@@ -151,65 +219,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let saveButton = NSButton(title: "Save Scene…", target: self, action: #selector(saveScene))
         saveButton.bezelStyle = .rounded
 
+        let addKeyButton = NSButton(title: "Add Key", target: self, action: #selector(addKeyframeAction))
+        addKeyButton.bezelStyle = .rounded
+        let removeKeyButton = NSButton(title: "Remove Key", target: self, action: #selector(removeKeyframeAction))
+        removeKeyButton.bezelStyle = .rounded
+        let clearButton = NSButton(title: "Clear Timeline", target: self, action: #selector(clearTimelineAction))
+        clearButton.bezelStyle = .rounded
+
+        let interpolationLabel = NSTextField(labelWithString: "Interpolation")
+        interpolationLabel.font = NSFont.systemFont(ofSize: 11)
+        interpolationLabel.textColor = .secondaryLabelColor
+        let interpolationPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        interpolationPopup.addItems(withTitles: ["Ease", "Linear"])
+        interpolationPopup.selectItem(at: preferredInterpolation == .ease ? 0 : 1)
+        interpolationPopup.target = self
+        interpolationPopup.action = #selector(interpolationChanged(_:))
+        interpolationPopup.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        self.interpolationPopup = interpolationPopup
+
         let titleLabel = NSTextField(labelWithString: "")
         titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         titleLabel.textColor = .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         self.titleLabel = titleLabel
 
         toolbar.addArrangedSubview(openButton)
         toolbar.addArrangedSubview(saveButton)
+        toolbar.addArrangedSubview(addKeyButton)
+        toolbar.addArrangedSubview(removeKeyButton)
+        toolbar.addArrangedSubview(clearButton)
+        toolbar.addArrangedSubview(interpolationLabel)
+        toolbar.addArrangedSubview(interpolationPopup)
         toolbar.addArrangedSubview(titleLabel)
 
+        // Sidebar
         let panel = SceneEditorPanel()
         panel.document = document
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.onChange = { [weak self] newDocument, cameraAffected in
             self?.editorDidChange(newDocument, cameraAffected: cameraAffected)
         }
+        panel.onSelectionChanged = { [weak self] _ in
+            self?.updateTimelineView()
+        }
         editorPanel = panel
 
-        // Bottom playback bar
-        let controlBar = NSStackView()
-        controlBar.orientation = .horizontal
-        controlBar.alignment = .centerY
-        controlBar.spacing = 8
-        controlBar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        controlBar.translatesAutoresizingMaskIntoConstraints = false
-
-        let play = NSButton(title: "Play", target: self, action: #selector(togglePlayback))
-        play.bezelStyle = .rounded
-        let back = NSButton(title: "◀ Frame", target: self, action: #selector(stepBackward))
-        back.bezelStyle = .rounded
-        let forward = NSButton(title: "Frame ▶", target: self, action: #selector(stepForward))
-        forward.bezelStyle = .rounded
-        let render = NSButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
-        render.bezelStyle = .rounded
-        let reset = NSButton(title: "Reset View", target: self, action: #selector(resetView))
-        reset.bezelStyle = .rounded
-        playButton = play
-
-        let frameLabel = NSTextField(labelWithString: "")
-        frameLabel.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        frameLabel.setContentHuggingPriority(.required, for: .horizontal)
-        self.frameLabel = frameLabel
-
-        let statusText = NSTextField(labelWithString: "Pick an object in the list to edit it. Drag: orbit · Scroll: zoom · Space: play/pause · ←/→: step · R: render")
-        statusText.textColor = .secondaryLabelColor
-        statusText.lineBreakMode = .byTruncatingTail
-        statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        self.statusLabel = statusText
-
-        controlBar.addArrangedSubview(play)
-        controlBar.addArrangedSubview(back)
-        controlBar.addArrangedSubview(forward)
-        controlBar.addArrangedSubview(frameLabel)
-        controlBar.addArrangedSubview(render)
-        controlBar.addArrangedSubview(reset)
-        controlBar.addArrangedSubview(statusText)
-
-        let view = RenderView(frame: NSRect(x: 0, y: 0, width: 1060, height: 700), device: device)
+        // Render preview
+        let view = RenderView(frame: NSRect(x: 0, y: 0, width: 1060, height: 640), device: device)
         view.translatesAutoresizingMaskIntoConstraints = false
         view.delegate = self
         view.colorPixelFormat = .bgra8Unorm
@@ -232,11 +290,138 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
         renderView = view
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 860))
+        // Timeline strip
+        let timelineContainer = NSView()
+        timelineContainer.translatesAutoresizingMaskIntoConstraints = false
+        timelineContainer.heightAnchor.constraint(equalToConstant: 130).isActive = true
+
+        let controls = NSStackView()
+        controls.orientation = .horizontal
+        controls.alignment = .centerY
+        controls.spacing = 6
+        controls.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 4, right: 12)
+        controls.translatesAutoresizingMaskIntoConstraints = false
+
+        let jumpStart = NSButton(title: "⏮", target: self, action: #selector(jumpToStart))
+        jumpStart.bezelStyle = .rounded
+        jumpStart.toolTip = "Jump to start frame"
+        let back = NSButton(title: "◀ Frame", target: self, action: #selector(stepBackward))
+        back.bezelStyle = .rounded
+        let play = NSButton(title: "Play", target: self, action: #selector(togglePlayback))
+        play.bezelStyle = .rounded
+        let forward = NSButton(title: "Frame ▶", target: self, action: #selector(stepForward))
+        forward.bezelStyle = .rounded
+        let jumpEnd = NSButton(title: "⏭", target: self, action: #selector(jumpToEnd))
+        jumpEnd.bezelStyle = .rounded
+        jumpEnd.toolTip = "Jump to end frame"
+        playButton = play
+
+        let frameTitle = NSTextField(labelWithString: "Frame")
+        frameTitle.font = NSFont.systemFont(ofSize: 11)
+        frameTitle.textColor = .secondaryLabelColor
+        let frameField = NSTextField(string: "0")
+        frameField.identifier = NSUserInterfaceItemIdentifier("tl.frame")
+        frameField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        frameField.alignment = .right
+        frameField.translatesAutoresizingMaskIntoConstraints = false
+        frameField.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        frameField.target = self
+        frameField.action = #selector(timelineFieldAction(_:))
+        self.frameField = frameField
+
+        let frameCountLabel = NSTextField(labelWithString: "of 24")
+        frameCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        frameCountLabel.textColor = .secondaryLabelColor
+        self.frameCountLabel = frameCountLabel
+
+        let frameInfoLabel = NSTextField(labelWithString: "")
+        frameInfoLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        frameInfoLabel.textColor = .secondaryLabelColor
+        frameInfoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.frameInfoLabel = frameInfoLabel
+
+        let startTitle = NSTextField(labelWithString: "Start")
+        startTitle.font = NSFont.systemFont(ofSize: 11)
+        startTitle.textColor = .secondaryLabelColor
+        let startField = NSTextField(string: "0")
+        startField.identifier = NSUserInterfaceItemIdentifier("tl.start")
+        startField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        startField.alignment = .right
+        startField.translatesAutoresizingMaskIntoConstraints = false
+        startField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        startField.target = self
+        startField.action = #selector(timelineFieldAction(_:))
+        self.startField = startField
+
+        let endTitle = NSTextField(labelWithString: "End")
+        endTitle.font = NSFont.systemFont(ofSize: 11)
+        endTitle.textColor = .secondaryLabelColor
+        let endField = NSTextField(string: "23")
+        endField.identifier = NSUserInterfaceItemIdentifier("tl.end")
+        endField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        endField.alignment = .right
+        endField.translatesAutoresizingMaskIntoConstraints = false
+        endField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        endField.target = self
+        endField.action = #selector(timelineFieldAction(_:))
+        self.endField = endField
+
+        let stepTitle = NSTextField(labelWithString: "Step")
+        stepTitle.font = NSFont.systemFont(ofSize: 11)
+        stepTitle.textColor = .secondaryLabelColor
+        let stepPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        stepPopup.addItems(withTitles: ["On 1s", "On 2s"])
+        stepPopup.target = self
+        stepPopup.action = #selector(stepChanged(_:))
+        stepPopup.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        self.stepPopup = stepPopup
+
+        let render = NSButton(title: "Render Frame", target: self, action: #selector(renderCurrentFrame))
+        render.bezelStyle = .rounded
+        let reset = NSButton(title: "Reset View", target: self, action: #selector(resetView))
+        reset.bezelStyle = .rounded
+
+        let statusText = NSTextField(labelWithString: "Select an object to edit. K: add key · ⇧K: remove key")
+        statusText.textColor = .secondaryLabelColor
+        statusText.lineBreakMode = .byTruncatingTail
+        statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusText.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        self.statusLabel = statusText
+
+        for item: NSView in [
+            jumpStart, back, play, forward, jumpEnd, frameTitle, frameField, frameCountLabel,
+            frameInfoLabel, startTitle, startField, endTitle, endField, stepTitle, stepPopup,
+            render, reset, statusText,
+        ] {
+            controls.addArrangedSubview(item)
+        }
+
+        let canvas = TimelineView()
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvas.onSeek = { [weak self] frame in
+            self?.seekToFrame(frame)
+        }
+        canvas.setContentHuggingPriority(.defaultLow, for: .vertical)
+        timelineView = canvas
+
+        timelineContainer.addSubview(controls)
+        timelineContainer.addSubview(canvas)
+        NSLayoutConstraint.activate([
+            controls.topAnchor.constraint(equalTo: timelineContainer.topAnchor),
+            controls.leadingAnchor.constraint(equalTo: timelineContainer.leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo: timelineContainer.trailingAnchor),
+            canvas.topAnchor.constraint(equalTo: controls.bottomAnchor),
+            canvas.leadingAnchor.constraint(equalTo: timelineContainer.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: timelineContainer.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: timelineContainer.bottomAnchor),
+            canvas.heightAnchor.constraint(equalToConstant: 82),
+        ])
+
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 880))
         root.addSubview(toolbar)
         root.addSubview(panel)
         root.addSubview(view)
-        root.addSubview(controlBar)
+        root.addSubview(timelineContainer)
         NSLayoutConstraint.activate([
             toolbar.topAnchor.constraint(equalTo: root.topAnchor),
             toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -245,27 +430,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             panel.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             panel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             panel.widthAnchor.constraint(equalToConstant: 340),
-            panel.bottomAnchor.constraint(equalTo: controlBar.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),
 
             view.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             view.leadingAnchor.constraint(equalTo: panel.trailingAnchor),
             view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: controlBar.topAnchor),
+            view.bottomAnchor.constraint(equalTo: timelineContainer.topAnchor),
 
-            controlBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            controlBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            controlBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            timelineContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            timelineContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            timelineContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1400, height: 860),
+            contentRect: NSRect(x: 0, y: 0, width: 1400, height: 880),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.contentView = root
-        window.setContentSize(NSSize(width: 1400, height: 860))
-        window.contentMinSize = NSSize(width: 960, height: 560)
+        window.setContentSize(NSSize(width: 1400, height: 880))
+        window.contentMinSize = NSSize(width: 1000, height: 620)
         window.center()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
@@ -285,8 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     private func presentError(_ title: String, _ message: String) {
-        statusLabel?.stringValue = "\(title): \(message)"
-        statusLabel?.textColor = .systemRed
+        statusMessage("\(title): \(message)", isError: true)
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -295,7 +479,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         alert.runModal()
     }
 
-    // MARK: - Document
+    private func statusMessage(_ text: String, isError: Bool = false) {
+        statusLabel?.stringValue = text
+        statusLabel?.textColor = isError ? .systemRed : .secondaryLabelColor
+    }
+
+    // MARK: - Document and evaluation
 
     private func makeOrbitCamera(doc: SceneDocument, base: Scene) -> OrbitCamera {
         var result: OrbitCamera
@@ -323,36 +512,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func applyDocument(_ newDocument: SceneDocument, base: Scene, url: URL?) {
         stopTimer()
         baseScene = base
-        document = newDocument
         currentSceneURL = url
+        timeline = makeTimeline(for: newDocument, currentFrame: 0)
+        let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
+        document = evaluated
+        camera = makeOrbitCamera(doc: evaluated, base: base)
         if let renderer = renderer {
-            let renderScene = newDocument.makeScene(base: base)
-            renderer.scene = renderScene
-            renderer.settings = newDocument.renderSettings
+            renderer.scene = evaluated.makeScene(base: base)
+            renderer.settings = evaluated.renderSettings
             renderView?.clearColor = renderer.clearColor
         }
-        camera = makeOrbitCamera(doc: newDocument, base: base)
-        timeline = makeTimeline(for: newDocument, currentFrame: timeline.currentFrame)
-        editorPanel?.document = newDocument
+        editorPanel?.document = evaluated
         updateTitle()
         updateLabels()
+        updateTimelineView()
         renderView?.needsDisplay = true
     }
 
     private func editorDidChange(_ newDocument: SceneDocument, cameraAffected: Bool) {
-        let cameraNeedsReset = cameraAffected && document?.activeCamera != newDocument.activeCamera
+        guard let previous = document, let base = baseScene else { return }
+        let poseFrame = timeline.steppedCurrentFrame
+        let edited = newDocument.applyingEdits(
+            from: previous,
+            atFrame: poseFrame,
+            interpolation: preferredInterpolation
+        )
+        let oldActiveCamera = previous.activeCamera
+        let cameraFollowsKeys = edited.activeCamera.map { edited.hasAnyKeyframes(targetID: $0.id) } ?? false
+        let cameraNeedsReset = (cameraAffected && oldActiveCamera != edited.activeCamera)
+            || (cameraFollowsKeys && oldActiveCamera != edited.activeCamera)
+
+        document = edited
+        if let renderer = renderer {
+            renderer.scene = edited.makeScene(base: base)
+            renderer.settings = edited.renderSettings
+            renderView?.clearColor = renderer.clearColor
+            if cameraNeedsReset {
+                camera = makeOrbitCamera(doc: edited, base: base)
+            }
+        }
+        if edited != newDocument {
+            editorPanel?.document = edited
+        }
+        updateTitle()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+    }
+
+    /// Pushes a document edit that came from the timeline/key buttons.
+    private func applyAnimationDocument(_ newDocument: SceneDocument) {
+        let changed = newDocument != document
         document = newDocument
         if let base = baseScene, let renderer = renderer {
-            let renderScene = newDocument.makeScene(base: base)
-            renderer.scene = renderScene
-            renderer.settings = newDocument.renderSettings
+            let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
+            document = evaluated
+            renderer.scene = evaluated.makeScene(base: base)
+            renderer.settings = evaluated.renderSettings
             renderView?.clearColor = renderer.clearColor
-            if cameraNeedsReset || document?.activeCamera == nil {
-                camera = makeOrbitCamera(doc: newDocument, base: base)
+            if let cameraAsset = evaluated.activeCamera, evaluated.hasAnyKeyframes(targetID: cameraAsset.id) {
+                camera = makeOrbitCamera(doc: evaluated, base: base)
+            }
+            if changed || evaluated != newDocument {
+                editorPanel?.document = evaluated
             }
         }
         updateTitle()
         updateLabels()
+        updateTimelineView()
         renderView?.needsDisplay = true
     }
 
@@ -361,6 +588,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let fileName = URL(fileURLWithPath: doc.glbPath).lastPathComponent
         window?.title = "Toon Studio — \(doc.name) [\(doc.style.rawValue)]"
         titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects"
+    }
+
+    private func selectedTargetID() -> UUID? {
+        guard let selection = editorPanel?.currentSelection else { return nil }
+        switch selection {
+        case .object(let id): return id
+        case .light(let id): return id
+        case .camera(let id): return id
+        }
     }
 
     @objc private func openScene() {
@@ -374,8 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             let glbURL = doc.resolveGLBURL(relativeTo: url)
             let base = try GLBLoader.load(contentsOf: glbURL)
             applyDocument(doc, base: base, url: url)
-            statusLabel?.stringValue = "Opened \(url.lastPathComponent)"
-            statusLabel?.textColor = .secondaryLabelColor
+            statusMessage("Opened \(url.lastPathComponent)")
         } catch {
             presentError("Could not open scene", error.localizedDescription)
         }
@@ -395,8 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         do {
             try doc.save(to: url)
             currentSceneURL = url
-            statusLabel?.stringValue = "Saved \(url.path)"
-            statusLabel?.textColor = .secondaryLabelColor
+            statusMessage("Saved \(url.path)")
         } catch {
             presentError("Could not save scene", error.localizedDescription)
         }
@@ -411,7 +645,229 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         return animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)
     }
 
-    // MARK: - Controls
+    // MARK: - Timeline and transport
+
+    private func seekToFrame(_ frame: Int) {
+        if timeline.isPlaying {
+            timeline.pause()
+            stopTimer()
+        }
+        timeline.seek(to: frame)
+        frameDidChange()
+    }
+
+    /// Evaluates the document at the current stepped pose frame and refreshes
+    /// the view. The same frame always gives the same pose.
+    private func frameDidChange() {
+        guard let doc = document, let base = baseScene else { return }
+        let poseFrame = timeline.steppedCurrentFrame
+        let updated = doc.evaluated(atFrame: poseFrame)
+        let documentChanged = updated != doc
+        if documentChanged {
+            document = updated
+            if let renderer = renderer {
+                renderer.scene = updated.makeScene(base: base)
+                renderer.settings = updated.renderSettings
+                renderView?.clearColor = renderer.clearColor
+            }
+            if let cameraAsset = updated.activeCamera, updated.hasAnyKeyframes(targetID: cameraAsset.id) {
+                camera = makeOrbitCamera(doc: updated, base: base)
+            }
+            editorPanel?.document = updated
+        } else if let renderer = renderer {
+            renderer.settings = doc.renderSettings
+        }
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+    }
+
+    private func updateTimelineView() {
+        guard let view = timelineView else { return }
+        view.startFrame = timeline.startFrame
+        view.endFrame = timeline.endFrame
+        view.currentFrame = timeline.currentFrame
+        view.steppedFrame = timeline.steppedCurrentFrame
+        view.keyFrames = document?.allKeyframeFrames(targetID: selectedTargetID()) ?? []
+    }
+
+    private func updateLabels() {
+        isUpdatingTimelineFields = true
+        frameField?.stringValue = "\(timeline.currentFrame)"
+        startField?.stringValue = "\(timeline.startFrame)"
+        endField?.stringValue = "\(timeline.endFrame)"
+        stepPopup?.selectItem(at: timeline.stepSize <= 1 ? 0 : 1)
+        isUpdatingTimelineFields = false
+        frameCountLabel?.stringValue = "of \(timeline.frameCount)"
+        frameInfoLabel?.stringValue = String(
+            format: "pose #%ld · on %lds (%.0f fps)",
+            timeline.steppedCurrentFrame,
+            timeline.stepSize,
+            timeline.effectiveFPS
+        )
+        playButton?.title = timeline.isPlaying ? "Pause" : "Play"
+    }
+
+    @objc private func timelineFieldAction(_ sender: Any?) {
+        applyTimelineFields()
+    }
+
+    @objc private func timelineTextEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField,
+              let id = field.identifier?.rawValue, id.hasPrefix("tl.") else { return }
+        applyTimelineFields()
+    }
+
+    private func applyTimelineFields() {
+        guard !isUpdatingTimelineFields, document != nil else { return }
+        func clean(_ field: NSTextField?) -> Int? {
+            guard let field = field else { return nil }
+            let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+            return Int(text)
+        }
+        let requestedFrame = clean(frameField)
+        let requestedStart = clean(startField)
+        let requestedEnd = clean(endField)
+
+        var newStart = timeline.startFrame
+        var newEnd = timeline.endFrame
+        if let start = requestedStart, start >= 0 { newStart = start }
+        if let end = requestedEnd, end >= 0 { newEnd = end }
+        let rangeChanged = newStart != timeline.startFrame || newEnd != timeline.endFrame
+        if rangeChanged {
+            timeline = Timeline(
+                fps: timeline.fps,
+                startFrame: newStart,
+                endFrame: newEnd,
+                currentFrame: timeline.currentFrame,
+                stepSize: timeline.stepSize,
+                stepOffset: timeline.stepOffset
+            )
+            document?.startFrame = timeline.startFrame
+            document?.endFrame = timeline.endFrame
+        }
+        var frameChanged = false
+        if let frame = requestedFrame, frame >= 0, frame != timeline.currentFrame {
+            timeline.seek(to: frame)
+            frameChanged = true
+        }
+        guard rangeChanged || frameChanged else {
+            updateLabels()
+            updateTimelineView()
+            return
+        }
+        frameDidChange()
+    }
+
+    @objc private func stepChanged(_ sender: Any?) {
+        guard document != nil else { return }
+        let newStep = stepPopup?.indexOfSelectedItem == 0 ? 1 : 2
+        guard newStep != timeline.stepSize else { return }
+        timeline = Timeline(
+            fps: timeline.fps,
+            startFrame: timeline.startFrame,
+            endFrame: timeline.endFrame,
+            currentFrame: timeline.currentFrame,
+            stepSize: newStep,
+            stepOffset: timeline.stepOffset
+        )
+        document?.stepSize = newStep
+        frameDidChange()
+    }
+
+    @objc private func interpolationChanged(_ sender: Any?) {
+        preferredInterpolation = interpolationPopup?.indexOfSelectedItem == 1 ? .linear : .ease
+        guard var doc = document, let targetID = selectedTargetID() else { return }
+        let frame = timeline.steppedCurrentFrame
+        let hadKey = doc.allKeyframeFrames(targetID: targetID).contains(frame)
+        if hadKey {
+            doc.setInterpolationForKeys(targetID: targetID, frame: frame, interpolation: preferredInterpolation)
+            applyAnimationDocument(doc)
+            statusMessage("Set keys at frame \(frame) to \(preferredInterpolation.displayName)")
+        } else {
+            statusMessage("New keys will use \(preferredInterpolation.displayName)")
+        }
+    }
+
+    @objc private func addKeyframeAction() {
+        guard var doc = document else { return }
+        guard let targetID = selectedTargetID() else {
+            statusMessage("Select an object, camera or light first to add a key.", isError: true)
+            return
+        }
+        let frame = timeline.steppedCurrentFrame
+        var added = 0
+        for channel in doc.channels(forTarget: targetID) {
+            guard let value = doc.animationValue(targetID: targetID, channel: channel) else { continue }
+            let interpolation = doc.interpolation(targetID: targetID, channel: channel, frame: frame)
+                ?? preferredInterpolation
+            doc.setKeyframe(
+                targetID: targetID,
+                channel: channel,
+                frame: frame,
+                value: value,
+                interpolation: interpolation
+            )
+            added += 1
+        }
+        guard added > 0 else {
+            statusMessage("The selection cannot be keyframed.", isError: true)
+            return
+        }
+        applyAnimationDocument(doc)
+        statusMessage("Added \(added) keys at frame \(frame) (\(preferredInterpolation.displayName))")
+    }
+
+    @objc private func removeKeyframeAction() {
+        guard var doc = document else { return }
+        guard let targetID = selectedTargetID() else {
+            statusMessage("Select an object, camera or light first to remove a key.", isError: true)
+            return
+        }
+        let frame = timeline.steppedCurrentFrame
+        guard doc.hasAnyKeyframes(targetID: targetID), doc.allKeyframeFrames(targetID: targetID).contains(frame) else {
+            statusMessage("No key at frame \(frame) for the selection.", isError: true)
+            return
+        }
+        doc.removeKeyframes(targetID: targetID, frame: frame)
+        applyAnimationDocument(doc)
+        statusMessage("Removed keys at frame \(frame)")
+    }
+
+    @objc private func clearTimelineAction() {
+        guard var doc = document else { return }
+        guard !doc.animationTracks.isEmpty else {
+            statusMessage("The timeline is already empty.")
+            return
+        }
+        doc.clearTimeline()
+        applyAnimationDocument(doc)
+        statusMessage("Cleared the timeline")
+    }
+
+    @objc private func setKeysLinearAction() {
+        setKeysInterpolation(.linear)
+    }
+
+    @objc private func setKeysEaseAction() {
+        setKeysInterpolation(.ease)
+    }
+
+    private func setKeysInterpolation(_ interpolation: KeyInterpolation) {
+        preferredInterpolation = interpolation
+        interpolationPopup?.selectItem(at: interpolation == .ease ? 0 : 1)
+        guard var doc = document, let targetID = selectedTargetID() else { return }
+        let frame = timeline.steppedCurrentFrame
+        guard doc.allKeyframeFrames(targetID: targetID).contains(frame) else {
+            statusMessage("No key at frame \(frame) for the selection.")
+            return
+        }
+        doc.setInterpolationForKeys(targetID: targetID, frame: frame, interpolation: interpolation)
+        applyAnimationDocument(doc)
+        statusMessage("Set keys at frame \(frame) to \(interpolation.displayName)")
+    }
+
+    // MARK: - Transport controls
 
     @objc private func togglePlayback() {
         timeline.togglePlayback()
@@ -425,14 +881,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func stepBackward() {
         timeline.step(by: -1)
-        updateLabels()
-        renderView?.needsDisplay = true
+        frameDidChange()
     }
 
     @objc private func stepForward() {
         timeline.step(by: 1)
-        updateLabels()
-        renderView?.needsDisplay = true
+        frameDidChange()
+    }
+
+    @objc private func jumpToStart() {
+        seekToFrame(timeline.startFrame)
+    }
+
+    @objc private func jumpToEnd() {
+        seekToFrame(timeline.endFrame)
     }
 
     @objc private func resetView() {
@@ -459,28 +921,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 to: outputURL,
                 settings: renderer.settings
             )
-            statusLabel?.stringValue = "Saved \(outputURL.path) (\(width)×\(height), \(style))"
-            statusLabel?.textColor = .secondaryLabelColor
+            statusMessage("Saved \(outputURL.path) (\(width)×\(height), \(style))")
         } catch {
-            statusLabel?.stringValue = "Render failed: \(error.localizedDescription)"
-            statusLabel?.textColor = .systemRed
+            statusMessage("Render failed: \(error.localizedDescription)", isError: true)
         }
-    }
-
-    private func updateLabels() {
-        let index = timeline.currentFrame - timeline.startFrame + 1
-        frameLabel?.stringValue = String(
-            format: "Frame %ld / %ld  (#%ld)  %.3f s  @ %.0f fps · pose #%ld on %lds (%.0f fps)",
-            index,
-            timeline.frameCount,
-            timeline.currentFrame,
-            timeline.currentTime,
-            timeline.fps,
-            timeline.steppedCurrentFrame,
-            timeline.stepSize,
-            timeline.effectiveFPS
-        )
-        playButton?.title = timeline.isPlaying ? "Pause" : "Play"
     }
 
     private func installKeyMonitor() {
@@ -501,6 +945,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 return nil
             case 15: // R
                 self.renderCurrentFrame()
+                return nil
+            case 40: // K
+                if event.modifierFlags.contains(.shift) {
+                    self.removeKeyframeAction()
+                } else {
+                    self.addKeyframeAction()
+                }
                 return nil
             default:
                 return event
@@ -533,11 +984,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let delta = now - lastTickTime
         lastTickTime = now
-        let before = timeline.steppedCurrentFrame
+        let beforeFrame = timeline.currentFrame
+        let beforePose = timeline.steppedCurrentFrame
         timeline.advance(bySeconds: delta)
-        if timeline.steppedCurrentFrame != before {
-            updateLabels()
-            renderView?.needsDisplay = true
+        if timeline.currentFrame != beforeFrame {
+            if timeline.steppedCurrentFrame != beforePose {
+                frameDidChange()
+            } else {
+                updateLabels()
+                updateTimelineView()
+            }
         }
     }
 
@@ -570,8 +1026,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 targetPass: pass
             )
         } catch {
-            statusLabel?.stringValue = "Render failed: \(error.localizedDescription)"
-            statusLabel?.textColor = .systemRed
+            statusMessage("Render failed: \(error.localizedDescription)", isError: true)
             return
         }
         commandBuffer.present(drawable)

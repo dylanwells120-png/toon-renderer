@@ -18,15 +18,18 @@ depth of field). **Open Scene…** and **Save Scene…** read and write a
 `.toonscene` JSON file that points at the `.glb` geometry and stores every
 edit. `--scene <file>` opens or renders a scene file from the command line.
 
-## Phase 2 — Timeline and shots
+## Phase 2 — Timeline and shots (done)
 
-The window gets a timeline strip under the preview: frame ruler, play head,
-keyframe diamonds, and transport controls (play/pause, step, jump, frame
-range). Keyframes hold object transform and camera values; drag the play head
-to scrub, press play for a real-time preview at 24 fps with stop-motion
-stepping on 2s (or 1s for hero frames). A project holds several shots, each
-with its own frame range and camera; a shot list switches between them and
-`swift run` renders any shot range.
+The window has a timeline strip under the preview: frame ruler, draggable
+play head, keyframe diamonds, and transport controls (play/pause, step back
+and forward, jump to start/end, editable frame, start, end and step size).
+Keyframes live in the same `.toonscene` file: object position/rotation/scale,
+camera position/rotation/FOV, and light color/intensity. Add/remove keys at
+the play head with Linear or Ease interpolation; editing a keyed property
+updates the key at the current pose frame. Playback previews at 24 fps with
+stop-motion stepping on 2s (or 1s), and `--frame N` renders the same
+keyframed pose. Multiple shots per scene file are not built yet; that moves
+to the later project-file phase.
 
 ## Phase 3 — Characters and props
 

@@ -38,9 +38,21 @@ func makeCamera(scene: Scene, options: CLIOptions) -> OrbitCamera {
 
 /// Renders one frame from a saved scene file.
 func renderSavedScene(sceneURL: URL, outputPath: String) throws {
-    let doc = try SceneDocument.load(from: sceneURL)
-    let glbURL = doc.resolveGLBURL(relativeTo: sceneURL)
+    let savedDoc = try SceneDocument.load(from: sceneURL)
+    let glbURL = savedDoc.resolveGLBURL(relativeTo: sceneURL)
     let base = try GLBLoader.load(contentsOf: glbURL)
+
+    let timeline = Timeline(
+        fps: savedDoc.fps,
+        startFrame: savedDoc.startFrame,
+        endFrame: savedDoc.endFrame,
+        currentFrame: options.frame,
+        stepSize: savedDoc.stepSize,
+        stepOffset: savedDoc.stepOffset
+    )
+    // Keyframes are evaluated at the held pose frame (on twos by default).
+    let poseFrame = timeline.steppedCurrentFrame
+    let doc = savedDoc.evaluated(atFrame: poseFrame)
     let renderScene = doc.makeScene(base: base)
 
     var camera: OrbitCamera
@@ -52,14 +64,6 @@ func renderSavedScene(sceneURL: URL, outputPath: String) throws {
     camera.fstop = doc.fstop
     camera.dofEnabled = doc.dofEnabled
 
-    let timeline = Timeline(
-        fps: doc.fps,
-        startFrame: doc.startFrame,
-        endFrame: doc.endFrame,
-        currentFrame: options.frame,
-        stepSize: doc.stepSize,
-        stepOffset: doc.stepOffset
-    )
     let animator = StopMotionAnimator(enabled: options.animationEnabled && doc.animationEnabled)
     let animatedScene = animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)
     let outputURL = URL(fileURLWithPath: outputPath)
@@ -72,7 +76,7 @@ func renderSavedScene(sceneURL: URL, outputPath: String) throws {
         settings: doc.renderSettings
     )
     print(
-        "Rendered frame \(options.frame) (pose \(timeline.steppedCurrentFrame), \(doc.style.rawValue) style, on \(doc.stepSize)s) "
+        "Rendered frame \(options.frame) (pose \(poseFrame), \(doc.style.rawValue) style, on \(doc.stepSize)s) "
             + "from scene '\(sceneURL.lastPathComponent)' to \(outputURL.path) (\(doc.width)x\(doc.height))"
     )
 }
