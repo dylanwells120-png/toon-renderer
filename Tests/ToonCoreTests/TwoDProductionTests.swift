@@ -369,6 +369,16 @@ final class TwoDProductionTests: XCTestCase {
             "glass-lung-ep01-episode.json",
             "New 2D Anime Project", "Glass Lung template", "Start from Template",
             "B — Brush", "G — Grease", "Cmd+Z", "Cmd+Q",
+            "color wheel", "Glass Lung palette", "G-Pen Ink", "Brush Pen",
+            "Screentone Dots", "Paper Grain", "Taper", "Texture",
+            "Shaders", "Window > Shaders", "Ink Outline", "Cel Posterize",
+            "Bloom Glow", "Chromatic Aberration", "Speed Lines",
+            "Film Grain", "Halftone Screentone",
+            "studio_2d_shaders_get", "studio_2d_shader_add",
+            "studio_2d_shader_update", "studio_2d_shader_remove",
+            "studio_2d_shaders_clear", "studio_2d_add_text",
+            "Toggle 2D Audio Panel", "collapsible", "Stop",
+            "Live bridge", "Copy Client Config", "socket", "--headless",
         ] {
             XCTAssertTrue(text.contains(needle), "guide missing: \(needle)")
         }

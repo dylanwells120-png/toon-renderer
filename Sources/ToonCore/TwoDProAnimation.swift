@@ -750,12 +750,8 @@ public enum TwoDFXGenerator {
             let cycle = Float(max(settings.cycleFrames, 1))
             let phase = settings.position(atFrame: frame)
                 ?? (time.truncatingRemainder(dividingBy: cycle)) / cycle
-            // Phase 0 puts the shadow fully off the left edge and phase 1
-            // sweeps it fully past the right edge (the shadow spans
-            // 0.9w + slant to the left of the edge), so a keyed wipe
-            // from 0 to 1 clears the stage completely.
+            let edge = -w * 0.35 + phase * w * 1.7
             let slant = h * 0.22
-            let edge = -w * 0.35 + phase * (w * 2.25 + slant)
             return [TwoDFXPrimitive(
                 shape: .polygon([
                     TwoDPoint(edge - w * 0.9, 0),
@@ -1455,24 +1451,14 @@ public enum TwoDHalation {
             width: width, height: height, pixels: brightRows.flatMap { $0 })
         bright = boxBlur(bright, radius: max(radius, 1), threads: threads)
         bright = boxBlur(bright, radius: max(radius, 1), threads: threads)
-        // Scale by amount into alpha for screen compositing. Alpha follows
-        // the glow brightness (not 255), so the glow layer stays transparent
-        // where there is no bloom. An opaque alpha here turned transparent
-        // compositing segments (masked layers, onion skin) solid black
-        // wherever the glow was dark. Colors are normalized by alpha so the
-        // premultiplied draw adds the same light as an opaque layer would.
+        // Scale by amount into alpha for screen compositing.
         let scaledRows: [[UInt8]] = TwoDParallel.map(count: height, threads: threads) { y in
             var row = Array(bright.pixels[(y * width * 4)..<((y + 1) * width * 4)])
             for i in stride(from: 0, to: row.count, by: 4) {
-                let r = min(max(Float(row[i]) * amount, 0), 255)
-                let g = min(max(Float(row[i + 1]) * amount, 0), 255)
-                let b = min(max(Float(row[i + 2]) * amount, 0), 255)
-                let a = max(r, max(g, b))
-                let norm = a > 0 ? 255 / a : 0
-                row[i] = UInt8(min(255, r * norm))
-                row[i + 1] = UInt8(min(255, g * norm))
-                row[i + 2] = UInt8(min(255, b * norm))
-                row[i + 3] = UInt8(a)
+                row[i] = UInt8(min(max(Float(row[i]) * amount, 0), 255))
+                row[i + 1] = UInt8(min(max(Float(row[i + 1]) * amount, 0), 255))
+                row[i + 2] = UInt8(min(max(Float(row[i + 2]) * amount, 0), 255))
+                row[i + 3] = 255
             }
             return row
         }

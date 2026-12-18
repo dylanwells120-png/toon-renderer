@@ -956,44 +956,6 @@ public struct TwoDFXSpec: Codable, Equatable, Sendable {
         case positionKeys = "position_keys"
     }
 
-    /// Shadow Wipe position keys are written as `{frame, position}` (the
-    /// form studio_2d_add_fx and the tool docs use), so accept `position`
-    /// as well as `amount` when decoding a scene.
-    private struct PositionKeySpec: Decodable {
-        var frame: Int
-        var position: Float?
-        var amount: Float?
-        var interpolation: String?
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try container.decode(String.self, forKey: .kind)
-        amount = try container.decodeIfPresent(Float.self, forKey: .amount)
-        speed = try container.decodeIfPresent(Float.self, forKey: .speed)
-        color = try container.decodeIfPresent(TwoDColorValue.self, forKey: .color)
-        amountKeys = try container.decodeIfPresent(
-            [TwoDFXAmountKeySpec].self, forKey: .amountKeys)
-        cycleFrames = try container.decodeIfPresent(Int.self, forKey: .cycleFrames)
-        if let specs = try container.decodeIfPresent(
-            [PositionKeySpec].self, forKey: .positionKeys) {
-            var keys: [TwoDFXAmountKeySpec] = []
-            for (index, spec) in specs.enumerated() {
-                guard let value = spec.position ?? spec.amount else {
-                    throw DecodingError.dataCorrupted(DecodingError.Context(
-                        codingPath: container.codingPath + [CodingKeys.positionKeys],
-                        debugDescription: "position_keys[\(index)] entries need frame and position"))
-                }
-                keys.append(TwoDFXAmountKeySpec(
-                    frame: spec.frame, amount: value,
-                    interpolation: spec.interpolation))
-            }
-            positionKeys = keys
-        } else {
-            positionKeys = nil
-        }
-    }
-
     public func settings(palette: TwoDPalette = .glassLung) throws -> TwoDFXSettings {
         guard let fxKind = TwoDFXKind.named(kind) else {
             throw TwoDSceneBuilderError.invalid(

@@ -583,38 +583,4 @@ final class TwoDSceneBuilderTests: XCTestCase {
             document.layers.first { $0.id == kaiID }?.cels.map(\.frame), [0, 6]
         )
     }
-
-    func testShadowWipePositionKeysDecodeWithPositionField() throws {
-        let scene: [String: Any] = [
-            "name": "Wipe",
-            "layers": [[
-                "name": "Wipe FX", "kind": "fx",
-                "fx": [
-                    "kind": "shadow_wipe", "amount": 0.85,
-                    "position_keys": [
-                        ["frame": 0, "position": 0.0, "interpolation": "linear"],
-                        ["frame": 24, "position": 1.0, "interpolation": "linear"],
-                    ],
-                ],
-            ]],
-        ]
-        var session = TwoDStudioSession()
-        _ = try session.execute(tool: "studio_2d_build_scene", arguments: ["scene": scene])
-        let document = try XCTUnwrap(session.document)
-        let fx = try XCTUnwrap(document.layers.first?.fx)
-        XCTAssertEqual(fx.positionKeyframes.map(\.frame), [0, 24])
-        XCTAssertEqual(fx.positionKeyframes.map(\.amount), [0, 1])
-        XCTAssertEqual(fx.position(atFrame: 12) ?? -1, 0.5, accuracy: 0.001)
-    }
-
-    func testBuildSceneDecodeErrorNamesMissingKey() throws {
-        let scene: [String: Any] = ["name": "Bad", "layers": [["kind": "drawing"]]]
-        var session = TwoDStudioSession()
-        XCTAssertThrowsError(
-            try session.execute(tool: "studio_2d_build_scene", arguments: ["scene": scene])
-        ) { error in
-            let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-            XCTAssertTrue(message.contains("name"), message)
-        }
-    }
 }

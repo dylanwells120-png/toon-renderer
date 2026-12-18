@@ -97,10 +97,27 @@ imported video/sheet frames or from scratch:
   **Eraser (E)**, **Fill (F)** paint bucket, **Picker (I)** eyedropper,
   **Sculpt (S)** push/smooth/pinch stroke points, **Smudge (M)** smear
   wet paint (pro animation, 0.12.0 — see below).
-- **Size** (1–240 px, `[` / `]` keys), **Density** (how much medium each
-  dab lays down), **Hardness** (edge falloff), and **Stabilizer** (stroke
-  smoothing) sliders; each tool remembers its own settings. The brush
-  cursor circle previews the size on the canvas.
+- **Anime brush set (0.32.0):** the Drawing Tools card starts with brush
+  picker tiles (each tile draws a sample stroke and its name): **G-Pen
+  Ink** (hard solid ink lines), **Brush Pen**, **Soft / Medium / Rough
+  Pencil** (pick up paper grain), **Flat Marker**, **Screentone Dots**
+  and **Screentone Lines**, and **Soft / Hard Eraser**. Brushes also
+  accept `gpen`, `brush_pen`, `soft_pencil`, `medium_pencil`,
+  `rough_pencil`, `flat_marker`, `screentone_dots`, `screentone_lines`,
+  `eraser_soft` and `eraser_hard` names in MCP calls. Each brush
+  remembers its own settings. **Paper Grain** checkbox + slider adds a
+  subtle paper grain over the stage, saved in the scene and exported.
+- **Size** (1–240 px, `[` / `]` keys), **Opacity**, **Density** (how
+  much medium each dab lays down), **Hardness** (edge falloff), **Taper**,
+  **Texture** and **Stabilizer** (stroke smoothing) sliders; each tool
+  remembers its own settings. The brush cursor circle previews the size
+  on the canvas.
+- **Color wheel (0.31.0):** the sidebar **Color** card has a hue ring,
+  a saturation/value square, Hex / RGB / HSV entry, an Opacity slider
+  and saved swatches (press **+** to save the current color, click a
+  swatch to restore). The active color and swatches persist in
+  preferences, and the picker drives every drawing tool. One-click
+  **Glass Lung palette** swatches still set the color too.
 - Tablet pens report real pressure (size + density respond); a mouse is
   full pressure with ink/grease end taper. Strokes are stored as path +
   brush settings + pressures in the `.toon2d`, never baked pixels, and
@@ -109,12 +126,37 @@ imported video/sheet frames or from scratch:
   paint (background and layers below survive). **Option+Eraser** instead
   deletes whole strokes/fills it scrubs over. **Fill** recolors the fill
   region you click, or paints the cel background on empty area.
-  **Picker** samples stroke/fill/background color. The **Glass Lung
-  palette** swatches set the color in one click; the color well beside
-  the transport still works for custom colors. Undo covers all tools.
+  **Picker** samples stroke/fill/background color. Undo covers all tools.
 
 Honest limits: no brush-tip shapes beyond round textured dabs. Dab
 stamps are cached (0.14.0) so long strokes redraw fast.
+
+### Shaders window (0.35.0)
+
+**Window ▸ Shaders…** (or the filters icon in the 2D toolbar) opens a
+Shaders window that stacks Metal shaders on the **whole frame** or the
+**selected layer**. Kinds: **Ink Outline**, **Cel Posterize**, **Bloom
+Glow**, **Chromatic Aberration**, **Speed Lines**, **Film Grain** and
+**Halftone Screentone**. Add a shader to the stack, select an entry to
+edit **Enabled**, **Strength**, **Threshold**, **Density**, **Direction**
+and **Color**, reorder with **Move Up / Move Down**, **Remove** one or
+**Clear Stack**. A live preview renders through the same Metal look
+pipeline at the current frame. Stacks save in the `.toon2d` document,
+undo with Cmd+Z, and apply in canvas preview, PNG renders and movie
+export. MCP: `studio_2d_shaders_get`, `studio_2d_shader_add`,
+`studio_2d_shader_update`, `studio_2d_shader_remove`,
+`studio_2d_shaders_clear`. Core: `Sources/ToonCore/TwoDShaderStack.swift`,
+Metal: `Sources/ToonMetal/TwoDShaders.swift`, window:
+`Sources/ToonRenderer/ShadersWindow.swift`.
+
+### Collapsible 2D audio panel + Stop (0.33.0)
+
+The 2D Audio panel below the exposure sheet can be hidden and shown again
+with the chevron button in its header, the toolbar toggle, or **View ▸
+Toggle 2D Audio Panel**. The hidden state is remembered in preferences,
+the freed space goes to the timeline and canvas, and every audio clip,
+track and setting stays in the scene. The main transport bar also has a
+**Stop** button beside Play.
 
 ### Pro animation (0.12.0, limits removed 0.14.0)
 
@@ -689,8 +731,18 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   [1220,320,0.4]],"brush":{"kind":"grease","size":16,"density":0.85}}`
   — points are `[x, y]` or `[x, y, pressure]`, brush kinds are `ink`,
   `grease` (grease pencil), `paint`, `airbrush`, `eraser` (destination-
-  out in its cel), with `size`/`density`/`hardness`/`spacing`/`seed`.
+  out in its cel), plus the anime set `gpen`, `brush_pen`,
+  `soft_pencil`, `medium_pencil`, `rough_pencil`, `flat_marker`,
+  `screentone_dots`, `screentone_lines`, `eraser_soft`, `eraser_hard`,
+  with `size`/`density`/`hardness`/`opacity`/`taper`/`texture`/`spacing`/`seed`.
   Shapes may also carry `brush` for their outline.
+- `studio_2d_add_text` (0.34.0) — render a styled title or caption with
+  CoreText (font, size, fill, outline color/width, drop shadow, letter
+  tracking, rotation, opacity) to a transparent PNG under `<scene>/generated/`
+  and place it as a raster cel on a drawing layer (created if missing) at
+  `frame`, held for `hold` frames. `x`/`y` default to centered; `parallax 0`
+  keeps a title frame-locked during camera moves. Add several calls with
+  different opacity to fade a title in or out.
 - `studio_2d_add_layer`, `studio_2d_set_timing` — layers (drawing, cutout
   or `switch`), fps/frame range, and per-cel hold changes. Switch children
   use `parent` = the switch layer name; switch layers have no cels of their
@@ -717,6 +769,18 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `layer_parallax` multiplane factors.
 - `studio_2d_set_look` — `look: "glass-lung" | "none" | {grain,
   gate_weave, halation, vignette, grade, saturation, contrast, seed}`.
+- `studio_2d_shaders_get` / `studio_2d_shader_add` /
+  `studio_2d_shader_update` / `studio_2d_shader_remove` /
+  `studio_2d_shaders_clear` (0.35.0) — stackable 2D anime Metal shaders
+  on the whole frame (`target: "frame"`, default) or a layer
+  (`target: "layer"` + `layer`/`layer_id`). Kinds: `outline`,
+  `posterize`, `bloom`, `chromatic_aberration`, `speed_lines`,
+  `film_grain`, `halftone`; controls `enabled`, `strength`, `threshold`,
+  `density`, `direction (-180...180)`, `color`, plus `move_to` to reorder.
+  Stack order is application order (max 32 entries). They save in the
+  `.toon2d` document, are undoable in the live app and apply in canvas
+  preview, PNG renders and movie export. The Shaders window (Window ▸
+  Shaders…) edits the same stacks with a live preview.
 - `studio_2d_export_movie` — PNG sequence + H.264 MP4 with
   fills/camera/look and every audible audio track mixed to AAC
   (live and headless). Without `path`, returns the render plan plus

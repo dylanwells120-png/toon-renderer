@@ -90,9 +90,18 @@ public enum StudioGuide {
             - Fill (F) — bucket: recolors a filled region, or paints a background fill on empty stage
             - Picker (I) — eyedropper: samples stroke, fill, or background color
 
-            Sliders: Size (1-240 px, or [ and ] keys), Density (how strong each dab is), Hardness (edge falloff), Stabilizer (stroke smoothing). Each tool remembers its own settings. The circle cursor previews brush size. A tablet pen gives real pressure; with a mouse, ink/grease taper at stroke ends.
+            Anime brush set (brush picker tiles at the top of the Drawing Tools card, each tile shows a sample stroke and its name; the tile selects the brush and its saved settings):
 
-            Colors: the color well, or one-click Glass Lung palette swatches (teal-grey, sodium-amber, sickly-cyan, clock-red, kai-jacket, mara-maroon, …).
+            - G-Pen Ink — hard, solid ink for clean anime line art
+            - Brush Pen — bouncy tapered ink pen
+            - Soft Pencil, Medium Pencil, Rough Pencil — pencils that pick up paper grain
+            - Flat Marker — solid, untapered flat marker
+            - Screentone Dots, Screentone Lines — halftone dot and line screentone
+            - Soft Eraser, Hard Eraser — soft-edged and solid erasers
+
+            Sliders: Size (1-240 px, or [ and ] keys), Opacity (how opaque the stroke is), Density (how strong each dab is), Hardness (edge falloff), Taper (pressure/end taper), Texture (grain and tooth) and Stabilizer (stroke smoothing). Each tool remembers its own settings. Paper Grain checkbox and slider add a subtle paper grain over the stage (saved in the project and exported). The circle cursor previews brush size. A tablet pen gives real pressure; with a mouse, ink/grease taper at stroke ends.
+
+            Color: the Color card in the sidebar has a full color wheel picker — drag the hue ring, drag the saturation/value square, or type Hex, RGB or HSV values. The Opacity slider sets the drawing color's alpha. Press + to save the current color as a swatch and click a swatch to restore it (swatches and the active color are remembered between launches). It drives every drawing tool. The Glass Lung palette swatches (teal-grey, sodium-amber, sickly-cyan, clock-red, kai-jacket, mara-maroon, …) set the color in one click too.
             """
         ),
         Section(
@@ -124,7 +133,7 @@ public enum StudioGuide {
         Section(
             title: "Audio: tracks, clips, recording, markers",
             body: """
-            The Audio panel sits under the exposure sheet. Scenes start with Dialogue, Music, SFX and Ambience tracks; the + button adds custom tracks, and track headers carry mute (M), solo (S) and volume. Old scenes with a single soundtrack migrate onto the Music track automatically.
+            The Audio panel sits under the exposure sheet. It is collapsible: click the chevron button in the panel header, the toolbar toggle, or View > Toggle 2D Audio Panel to hide or show it. The panel frees the space for the timeline and canvas when hidden, remembers its state in preferences, and keeps every audio clip, track and setting in the scene. The main transport bar has Stop beside Play. Scenes start with Dialogue, Music, SFX and Ambience tracks; the + button adds custom tracks, and track headers carry mute (M), solo (S) and volume. Old scenes with a single soundtrack migrate onto the Music track automatically.
 
             - Add Clip… (or Import ▾ → Audio…) places a file on the selected track at the playhead, waveform drawn in the clip. Drag a clip to move it (drag vertically to change track), drag its edges to trim, Split at Playhead (K, Audio panel focused) cuts it in two, Delete removes the selected clip.
             - The inspector sliders set the selected clip's Volume, Pan, Fade In and Fade Out; Loop repeats the trimmed segment (rain/hum beds), Mute silences one clip. Track volume/pan combine with clip settings; Master sets the whole mix, Normalize peak-normalizes exports to -1 dB.
@@ -198,11 +207,32 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "Shaders: 2D anime Metal shader stacks",
+            body: """
+            Open the Shaders window from Window > Shaders… or the filters icon in the 2D toolbar. It stacks Metal shaders on the whole frame or on the selected layer. Stacks save in the .toon2d file, undo with Cmd+Z, and run in canvas preview, PNG renders and movie export.
+
+            - Apply to: pick Whole Frame or Selected Layer at the top of the window. Each target has its own stack.
+            - Shaders: Ink Outline (draws ink lines on edges), Cel Posterize (flat color bands), Bloom Glow (glow on bright areas), Chromatic Aberration (splits red and blue channels), Speed Lines (radial manga focus lines), Film Grain (moving grain) and Halftone Screentone (dots in dark areas).
+            - Pick a shader, click Add Shader, and it lands at the end of the stack. Clear Stack removes every shader from that target.
+            - Select an entry to edit its controls: Enabled checkbox, Strength, Threshold, Density, Direction and Color. The summary under the name explains what each slider does for that shader.
+            - Move Up / Move Down change the order (the stack runs top to bottom), Remove deletes the selected shader, and the live preview shows the result at the current frame.
+            - MCP tools: studio_2d_shaders_get, studio_2d_shader_add, studio_2d_shader_update, studio_2d_shader_remove and studio_2d_shaders_clear.
+            """
+        ),
+        Section(
             title: "AI control (MCP)",
             body: """
-            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Shapes support linear/radial `fill_gradient` stops, `clip_polygon` masks, `smooth` Catmull-Rom curves, and `pressures` for tapered ink outlines — enough for gradient-lit, masked and calligraphic drawn cels without raster imports. Copilot tools are studio_2d_copilot_list_requests, studio_2d_copilot_get_request, studio_2d_copilot_generate (Gemini/OpenAI key), studio_2d_copilot_generate_image (free AI Horde, saves PNG under generated/ and adds a Generated layer cel), and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing). Live edits apply to the open 2D window with undo.
+            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, look and shader stacks, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Shapes support linear/radial `fill_gradient` stops, `clip_polygon` masks, `smooth` Catmull-Rom curves, and `pressures` for tapered ink outlines — enough for gradient-lit, masked and calligraphic drawn cels without raster imports.
 
-            Open App menu > MCP Server… (or the network button in the 2D toolbar) to see whether the bridge is running, copy a ready client config, reveal the MCP folder, or start/stop the server. The installed app includes the ToonStudioMCP helper.
+            Text and titles: studio_2d_add_text draws a styled line with CoreText (font, size, fill, outline, drop shadow, letter spacing, rotation, opacity) to a transparent PNG under generated/ and places it as a raster cel on a drawing layer. Titles ride the normal raster, camera and export pipeline. Add several calls with different opacity to fade a title in or out.
+
+            Shaders: studio_2d_shaders_get reads the whole-frame and layer stacks, studio_2d_shader_add adds one (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone), studio_2d_shader_update changes its controls or moves it in the stack, studio_2d_shader_remove removes one, and studio_2d_shaders_clear empties a stack.
+
+            Copilot tools are studio_2d_copilot_list_requests, studio_2d_copilot_get_request, studio_2d_copilot_generate (Gemini/OpenAI key), studio_2d_copilot_generate_image (free AI Horde, saves PNG under generated/ and adds a Generated layer cel), and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing).
+
+            Live bridge (drive the open app): open App menu > MCP Server… (or the network button in the 2D toolbar). The live bridge is built into the app and starts with it. The window shows whether the bridge is running, the socket path and the server command, and a ready MCP client config. Click Copy Client Config, paste it into your MCP client (Claude Desktop, Muse, and others), and keep Toon Studio open. Tools then act on the open 2D window with undo. The installed app includes the ToonStudioMCP helper; source builds use .build/release/ToonStudioMCP. Only local processes can reach the socket.
+
+            Headless mode: add "--headless" to the client config args. The server then opens and saves scene files itself without the app window — good for batch builds and renders. Use the live bridge when you want to see each change in the open document; use headless for unattended runs.
             """
         ),
         Section(

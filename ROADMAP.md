@@ -683,3 +683,47 @@ round-trip/defaults, submit-refusal fallback to 512×512 with the same
 key, no retry for a refused 512 request, no retry for a 401 bad key, and
 no retry for a polling-stage 403. README, Studio Guide and ROADMAP
 updated. Version 0.27.0 -> 0.28.0 build 37.
+
+## Pose marks, timing charts and staging guides (0.29.0, 2026-12-18)
+
+Dope-sheet pose marks (Key/Breakdown/Inbetween, stored in the .toon2d),
+timing-chart spacing numbers, rule-of-thirds/action-safe/title-safe guides
+on stage (never exported), and a shot checklist in Director Check following
+The Fundamentals of Animation. Guide and template updated.
+
+## Color wheel, anime brushes, collapsible audio panel, text, shaders (0.31.0–0.35.0, 2026-12-18)
+
+- 0.31.0: full color wheel picker in the 2D sidebar — hue ring,
+  saturation/value square, Hex/RGB/HSV entry, opacity slider, saved
+  swatches remembered in preferences; drives every drawing tool
+  (`ColorWheel.swift`, `ColorWheelView.swift`).
+- 0.32.0: anime brush set — G-Pen hard ink, brush pen, soft/medium/rough
+  pencils, flat marker, airbrush, screentone dots and lines, soft and hard
+  erasers, paper grain checkbox/slider, and brush picker tiles with sample
+  strokes; new Taper/Texture/Opacity sliders (`TwoDBrush.swift`).
+- 0.33.0: 2D audio panel is collapsible (header chevron, toolbar toggle,
+  View ▸ Toggle 2D Audio Panel, remembered in preferences, clips kept) and
+  Stop is added to the main transport.
+- 0.33.2/0.33.3: MCP fixes — `studio_2d_build_scene` decodes shadow_wipe
+  `position_keys` written as `{frame, position}` and names bad keys;
+  masked layers/onion skin/glow composite right-side up; glow alpha no
+  longer blacks out segments; shadow wipe travels the full stage width.
+- 0.34.0: `studio_2d_add_text` title/caption tool rendered with CoreText
+  (font, size, fill, outline, drop shadow, tracking, rotation, opacity) to
+  a transparent PNG under `generated/` placed as a raster cel.
+- 0.35.0: Shaders window — stackable Metal shaders per layer or whole
+  frame (ink outline, cel posterize, bloom glow, chromatic aberration,
+  speed lines, film grain, halftone), with controls, reorder, toggle, live
+  preview, saved in the .toon2d, undo, export, and MCP tools
+  `studio_2d_shaders_get`, `studio_2d_shader_add`, `studio_2d_shader_update`,
+  `studio_2d_shader_remove`, `studio_2d_shaders_clear`
+  (`TwoDShaderStack.swift`, `TwoDShaders.swift`, `ShadersWindow.swift`).
+## Guide and docs sync for 0.31.0–0.35.0 (0.35.1, 2026-12-18)
+
+Studio Guide: Drawing tools section now covers the color wheel picker
+(hue ring, SV square, Hex/RGB/HSV, opacity, saved swatches), the anime
+brush set and picker tiles, Taper/Texture/Opacity controls and Paper
+Grain; Audio section covers the collapsible panel and transport Stop; new
+Shaders section; MCP section documents `studio_2d_add_text`, the shader
+tools and the live bridge workflow (socket/config in the MCP Server window)
+plus headless mode. README and ROADMAP updated to match.
