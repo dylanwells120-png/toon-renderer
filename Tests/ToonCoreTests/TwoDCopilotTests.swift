@@ -262,7 +262,8 @@ final class TwoDCopilotTests: XCTestCase {
             sceneName: "Hatch",
             description: "Kai drops through the hatch into warm light.",
             action: .inbetweens, character: .kai, celCount: 4,
-            referenceFiles: ["key_before.png", "key_after.png"])
+            referenceFiles: ["key_before.png", "key_after.png"],
+            palette: .classicAnime)
         let prompt = request.generationPrompt(celIndex: 2, total: 4)
         XCTAssertTrue(prompt.contains("cel 2 of 4"))
         XCTAssertTrue(prompt.contains("CHARACTER LOCK"))
@@ -273,6 +274,9 @@ final class TwoDCopilotTests: XCTestCase {
         XCTAssertTrue(prompt.contains("key_after.png"))
         XCTAssertTrue(prompt.contains("inbetween"))
         XCTAssertTrue(prompt.contains("Kai drops through the hatch"))
+        XCTAssertTrue(prompt.contains("CLASSIC ANIME PALETTE"))
+        XCTAssertTrue(prompt.contains("#F2C8A8"))
+        XCTAssertTrue(request.briefMarkdown().contains("## Palette (Classic Anime)"))
         let background = CopilotRequest(
             sceneName: "Hatch", description: "Empty corridor.",
             action: .background, style: .monochromeStoryboard)

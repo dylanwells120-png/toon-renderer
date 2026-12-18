@@ -128,6 +128,9 @@ public enum MovieFrameRenderer {
                         to: outputURL,
                         settings: evaluated.renderSettings,
                         updateMeshes: !evaluated.sceneCharacters.isEmpty
+                            || evaluated.objects.contains {
+                                !($0.rigging?.poseKeyframes ?? []).isEmpty
+                            }
                     )
                 }
                 renderedFrames.append(outputURL)

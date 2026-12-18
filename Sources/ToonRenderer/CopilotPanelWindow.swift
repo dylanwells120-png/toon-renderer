@@ -578,7 +578,8 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             targetLayerName: layerName ?? "Cels",
             targetFrame: context.currentFrame,
             referenceFiles: references.map(\.fileName),
-            productionReferences: matchedRefs)
+            productionReferences: matchedRefs,
+            palette: context.document.palette)
         return (request, references)
     }
 
@@ -1137,7 +1138,9 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
               let raster = cel.images.first,
               let url = resolve(raster.filePath, context: context),
               let buffer = Self.loadBuffer(url),
-              let cleaned = buffer.paletteCleanedParallel(threads: TwoDPerformanceStore.settings.resolvedThreads()),
+              let cleaned = buffer.paletteCleanedParallel(
+                palette: context.document.palette.colors,
+                threads: TwoDPerformanceStore.settings.resolvedThreads()),
               let output = outputURL(
                 name: "cleanup_\(cel.frame).png", context: context),
               Self.writePNG(cleaned, to: output)

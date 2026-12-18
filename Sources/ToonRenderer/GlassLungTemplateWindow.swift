@@ -115,13 +115,17 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func openExampleAction(_ sender: NSButton) {
-        guard GlassLungTemplate.lessons.indices.contains(sender.tag) else { return }
-        let lesson = GlassLungTemplate.lessons[sender.tag]
-        let files = lesson.allExampleFiles
-        if sender.tag >= 1000, files.indices.contains(sender.tag - 1000) {
-            onOpenPracticeFile?(files[sender.tag - 1000])
+        if sender.tag >= 1000 {
+            let lessonIndex = sender.tag / 1000 - 1
+            let extraIndex = sender.tag % 1000
+            guard GlassLungTemplate.lessons.indices.contains(lessonIndex) else { return }
+            let files = GlassLungTemplate.lessons[lessonIndex].allExampleFiles
+            guard files.indices.contains(extraIndex) else { return }
+            onOpenPracticeFile?(files[extraIndex])
             return
         }
+        guard GlassLungTemplate.lessons.indices.contains(sender.tag) else { return }
+        let lesson = GlassLungTemplate.lessons[sender.tag]
         if let file = lesson.exampleFile {
             onOpenPracticeFile?(file)
             return
@@ -510,7 +514,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
                     let extraButton = ThemedButton(
                         title: "Open practice: \(extra)",
                         target: self, action: #selector(openExampleAction(_:)))
-                    extraButton.tag = 1000 + offset + 1
+                    extraButton.tag = (index + 1) * 1000 + offset + 1
                     extraButton.image = NSImage(
                         systemSymbolName: "play.rectangle",
                         accessibilityDescription: "Open the \(extra) practice scene")

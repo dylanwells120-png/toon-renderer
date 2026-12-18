@@ -140,8 +140,8 @@ enum StudioMCPServer {
         // clips fills and strokes), smooth (true = Catmull-Rom curve for
         // polygon/polyline/stroke), pressures (0...1 per point tapers a
         // plain outline or polyline into a variable-width ink ribbon).
-        // Colors may be Glass Lung palette names: ink, wall-dark, wall,
-        // teal-grey, slate, sickly-cyan, sodium-amber, clock-red,
+        // Colors may use named roles from the active project palette; the
+        // built-in Glass Lung names are available in its default template.
         // kai-skin, kai-hair, kai-jacket, kai-pants, kai-tee,
         // mara-maroon, mara-hair, blanket, paper.
         tool(
@@ -151,6 +151,27 @@ enum StudioMCPServer {
         tool(
             "studio_2d_get_document",
             "Read the complete editable 2D document (.toon2d) as JSON, including every stroke."
+        ),
+        tool(
+            "studio_2d_get_palette",
+            "Read the active project palette and its named color roles."
+        ),
+        tool(
+            "studio_2d_set_palette",
+            "Select a built-in palette template or edit the current project palette. Palette changes affect new artwork only; existing art is never recolored automatically.",
+            properties: [
+                "template": enumeration(["Glass Lung", "Classic Anime", "Monochrome"]),
+                "name": property("string", "Optional display name for the project palette."),
+                "colors": arrayProperty("Replace all swatches with [{name, hex}, ...]."),
+                "color": objectProperty("Add or update one named swatch: {name, hex}."),
+                "remove_color": property("string", "Remove one swatch by name."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_audit_palette",
+            "Audit vector artwork colors against the active palette and list exact swatches that are not present. Raster image pixels are not scanned.",
+            destructive: false
         ),
         tool(
             "studio_2d_create",
@@ -163,7 +184,8 @@ enum StudioMCPServer {
                 "fps": property("number", "Timeline frame rate (default 24)."),
                 "start_frame": property("integer", "Inclusive start frame (default 0)."),
                 "end_frame": property("integer", "Inclusive end frame (default 47)."),
-                "background_color": colorProperty("Stage background color."),
+                "background_color": colorProperty("Stage background color; may use a name from the selected palette."),
+                "palette": anyProperty("Optional built-in template name (Glass Lung, Classic Anime, Monochrome) or project palette object {name, colors:[{name,hex}]} ."),
                 "template": property("boolean", "Start with Background+Character layers (default true)."),
                 "overwrite": property("boolean", "Set true to replace an existing file at path."),
                 "confirm_discard": property("boolean", "Set true to replace the current 2D document."),
@@ -291,7 +313,7 @@ enum StudioMCPServer {
             "studio_2d_build_scene",
             "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, switch_keys:[{frame, child}], cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Shape types: line, polyline, polygon, rectangle, ellipse, circle, stroke. Shapes accept color (outline), fill, shade + shade_offset (two-tone shadow), line_width, brush, fill_gradient ({type:\"linear\",from,to,stops} or {type:\"radial\",center,radius,stops} with stops [{offset,color}]), clip_polygon ([[x,y]...] clips that shape's fills and strokes), smooth (true = Catmull-Rom curve through polygon/polyline/stroke points) and pressures (0...1 per point to taper plain outlines/polylines into variable-width ink; stroke points may also be [x,y,pressure]). Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. A switch layer (kind \"switch\") has no cels: give its alternative drawings parent=<switch name> and use switch_keys to choose which child shows from each frame (first child shows before the first key). Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
             properties: [
-                "scene": objectProperty("The structured scene description object."),
+                "scene": objectProperty("The structured scene description object; optional palette is {name, colors:[{name,hex}]} and named colors resolve against it."),
                 "scene_json": property("string", "The scene description as a JSON string (alternative to scene)."),
                 "path": property("string", "Optional absolute .toon2d path to save to."),
                 "overwrite": property("boolean", "Set true to replace an existing file at path."),

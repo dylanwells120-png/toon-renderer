@@ -128,7 +128,8 @@ public struct MovieTimeline: Codable, Equatable, Sendable {
         guard let sourceIndex = clips.firstIndex(where: { $0.id == id }) else { return false }
         let destinationIndex = sourceIndex + offset
         guard clips.indices.contains(destinationIndex) else { return false }
-        clips.swapAt(sourceIndex, destinationIndex)
+        let clip = clips.remove(at: sourceIndex)
+        clips.insert(clip, at: destinationIndex)
         return true
     }
 
@@ -219,6 +220,8 @@ public struct EpisodeProject: Codable, Equatable, Sendable {
     public mutating func removeShot(_ id: UUID) -> Bool {
         guard let index = shots.firstIndex(where: { $0.id == id }) else { return false }
         shots.remove(at: index)
+        // Drop movie timeline clips that point at the removed shot.
+        movieTimeline?.clips.removeAll { $0.shotID == id }
         return true
     }
 

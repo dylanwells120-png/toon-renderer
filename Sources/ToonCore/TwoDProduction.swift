@@ -70,7 +70,9 @@ extension TwoDAnimationDocument {
     ) -> Bool {
         guard image.isValid, (startFrame...endFrame).contains(frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
-              layers[layerIndex].kind != .switchGroup else {
+              layers[layerIndex].kind != .switchGroup,
+              layers[layerIndex].kind != .fx,
+              layers[layerIndex].follow == nil else {
             return false
         }
         if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
@@ -96,12 +98,15 @@ extension TwoDAnimationDocument {
     ) -> Bool {
         guard !filePaths.isEmpty, holdFrames >= 1,
               start >= startFrame,
-              layers.contains(where: { $0.id == id && $0.kind != .switchGroup }) else { return false }
+              layers.contains(where: {
+                  $0.id == id && $0.kind != .switchGroup && $0.kind != .fx && $0.follow == nil
+              }) else { return false }
         let size = imageSize ?? TwoDPoint(Float(width), Float(height))
         let images = filePaths.map { TwoDRasterImage(filePath: $0, size: size) }
         guard images.allSatisfy(\.isValid) else { return false }
-        let lastFrame = start + (filePaths.count - 1) * holdFrames
-        guard lastFrame <= Self.maximumFrame,
+        let (frameOffset, frameOverflow) = holdFrames.multipliedReportingOverflow(by: filePaths.count - 1)
+        let (lastFrame, lastOverflow) = start.addingReportingOverflow(frameOffset)
+        guard !frameOverflow, !lastOverflow, lastFrame <= Self.maximumFrame,
               lastFrame - startFrame <= 1_000_000 else { return false }
 
         var copy = self

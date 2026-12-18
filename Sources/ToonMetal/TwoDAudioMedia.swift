@@ -753,13 +753,62 @@ public enum TwoDAudioMedia {
 /// what you hear is exactly the export mix: volume, pan, fades,
 /// loop, mute/solo and master included, starting frame-accurately
 /// at the playhead.
+/// Owns the playback session generation and serializes node scheduling
+/// with stop/new-play, so a background chunk rendered for an old session
+/// can never be scheduled onto the shared player.
+final class TwoDPlaybackScheduler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation = 0
+
+    /// Starts a new session and returns its token.
+    func beginSession() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        return generation
+    }
+
+    /// Invalidates the current session, then runs `stop` while holding
+    /// the lock so no schedule call can interleave with the stop.
+    @discardableResult
+    func endSession(_ stop: () -> Void = {}) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        stop()
+        return generation
+    }
+
+    /// Runs `action` only when `token` is still the current session.
+    /// The check and the schedule happen atomically under the lock.
+    @discardableResult
+    func schedule(token: Int, _ action: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation == token else { return false }
+        action()
+        return true
+    }
+
+    func currentToken() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+
+    func synchronized(_ action: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        action()
+    }
+}
+
 public final class TwoDAudioPlaybackEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let scrubPlayer = AVAudioPlayerNode()
     private var isConfigured = false
-    private let lock = NSLock()
-    private var generation = 0
+    private let scheduler = TwoDPlaybackScheduler()
     private let renderQueue = DispatchQueue(
         label: "toon.audio.playback-render", qos: .userInitiated)
 
@@ -777,7 +826,7 @@ public final class TwoDAudioPlaybackEngine: @unchecked Sendable {
         isConfigured = true
     }
 
-    private func makeBuffer(interleaved: [Float]) -> AVAudioPCMBuffer? {
+    private static func makeBuffer(interleaved: [Float]) -> AVAudioPCMBuffer? {
         guard let format = AVAudioFormat(
             standardFormatWithSampleRate: TwoDAudioMedia.sampleRate,
             channels: 2) else { return nil }
@@ -793,6 +842,10 @@ public final class TwoDAudioPlaybackEngine: @unchecked Sendable {
             channels[1][index] = interleaved[index * 2 + 1]
         }
         return buffer
+    }
+
+    private func makeBuffer(interleaved: [Float]) -> AVAudioPCMBuffer? {
+        Self.makeBuffer(interleaved: interleaved)
     }
 
     /// Start the mix at `fromFrame`. Returns false when nothing
@@ -817,40 +870,100 @@ public final class TwoDAudioPlaybackEngine: @unchecked Sendable {
             (Double(document.endFrame - fromFrame + 1) / document.fps
                 * TwoDAudioMedia.sampleRate).rounded()), 0)
         guard totalSamples > 0 else { return false }
-        lock.lock()
-        generation += 1
-        let token = generation
-        lock.unlock()
+        let token = scheduler.beginSession()
         let chunkSamples = Int(TwoDAudioMedia.sampleRate / 2)
         // First chunk now, so sound starts with the picture.
         let firstRange = 0..<min(chunkSamples, totalSamples)
-        if let buffer = makeBuffer(interleaved: TwoDAudioMedia.renderChunk(
+        let firstBuffer = makeBuffer(interleaved: TwoDAudioMedia.renderChunk(
             document: document, documentDirectory: documentDirectory,
-            startFrame: fromFrame, sampleRange: firstRange)) {
-            player.scheduleBuffer(buffer, completionHandler: nil)
+            startFrame: fromFrame, sampleRange: firstRange))
+        let player = self.player
+        var started = false
+        scheduler.schedule(token: token) {
+            if let firstBuffer {
+                player.scheduleBuffer(firstBuffer, completionHandler: nil)
+            }
+            player.play()
+            started = true
         }
-        player.play()
-        // Render and schedule the rest ahead of the playhead.
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            var start = firstRange.upperBound
-            while start < totalSamples {
-                self.lock.lock()
-                let current = self.generation
-                self.lock.unlock()
-                guard current == token else { return }
-                let range = start..<min(start + chunkSamples, totalSamples)
-                let chunk = TwoDAudioMedia.renderChunk(
+        guard started else { return false }
+        // Render and schedule the rest ahead of the playhead. Each chunk
+        // is re-checked against the session token at schedule time.
+        pumpChunks(
+            token: token,
+            totalSamples: totalSamples,
+            chunkSamples: chunkSamples,
+            startAt: firstRange.upperBound,
+            render: { range in
+                TwoDAudioMedia.renderChunk(
                     document: document,
                     documentDirectory: documentDirectory,
                     startFrame: fromFrame, sampleRange: range)
-                if let buffer = self.makeBuffer(interleaved: chunk) {
-                    self.player.scheduleBuffer(buffer, completionHandler: nil)
+            },
+            schedule: { _, chunk in
+                if let buffer = TwoDAudioPlaybackEngine.makeBuffer(
+                    interleaved: chunk) {
+                    player.scheduleBuffer(buffer, completionHandler: nil)
+                }
+            }
+        )
+        return true
+    }
+
+    /// Renders chunks on the background queue, then passes each one to
+    /// `schedule` only while its session token is still current. Stops
+    /// silently when the session ended (stop or a new play).
+    private func pumpChunks(
+        token: Int,
+        totalSamples: Int,
+        chunkSamples: Int,
+        startAt: Int,
+        render: @escaping (Range<Int>) -> [Float],
+        schedule: @escaping (Range<Int>, [Float]) -> Void,
+        completion: (() -> Void)? = nil
+    ) {
+        renderQueue.async { [weak self] in
+            guard let self else {
+                completion?()
+                return
+            }
+            var start = startAt
+            while start < totalSamples {
+                let range = start..<min(start + chunkSamples, totalSamples)
+                let chunk = render(range)
+                var accepted = false
+                accepted = self.scheduler.schedule(token: token) {
+                    schedule(range, chunk)
+                }
+                guard accepted else {
+                    completion?()
+                    return
                 }
                 start = range.upperBound
             }
+            completion?()
         }
-        return true
+    }
+
+    /// Test seam: runs the same background chunk pipeline and session
+    /// gate as play() without touching AVAudioEngine or audio files.
+    @discardableResult
+    func startChunkPipelineForTesting(
+        totalSamples: Int,
+        chunkSamples: Int,
+        render: @escaping (Range<Int>) -> [Float],
+        schedule: @escaping (Int, Range<Int>, [Float]) -> Void,
+        completion: @escaping () -> Void = {}
+    ) -> Int {
+        let token = scheduler.beginSession()
+        pumpChunks(
+            token: token, totalSamples: totalSamples,
+            chunkSamples: chunkSamples, startAt: 0,
+            render: render,
+            schedule: { range, chunk in schedule(token, range, chunk) },
+            completion: completion
+        )
+        return token
     }
 
     /// Short snippet at a frame while scrubbing (0.3 s of mix).
@@ -867,21 +980,23 @@ public final class TwoDAudioPlaybackEngine: @unchecked Sendable {
             if !engine.isRunning { try engine.start() }
         } catch { return }
         let samples = Int(TwoDAudioMedia.sampleRate * 0.3)
+        let token = scheduler.currentToken()
         let chunk = TwoDAudioMedia.renderChunk(
             document: document, documentDirectory: documentDirectory,
             startFrame: frame, sampleRange: 0..<samples)
         guard chunk.contains(where: { abs($0) > 0.0001 }),
-              let buffer = makeBuffer(interleaved: chunk) else { return }
-        scrubPlayer.stop()
-        scrubPlayer.scheduleBuffer(buffer, completionHandler: nil)
-        scrubPlayer.play()
+              let buffer = TwoDAudioPlaybackEngine.makeBuffer(
+                interleaved: chunk) else { return }
+        scheduler.schedule(token: token) {
+            scrubPlayer.stop()
+            scrubPlayer.scheduleBuffer(buffer, completionHandler: nil)
+            scrubPlayer.play()
+        }
     }
 
     public func stop() {
-        lock.lock()
-        generation += 1
-        lock.unlock()
-        if isConfigured {
+        scheduler.endSession { [weak self] in
+            guard let self, isConfigured else { return }
             player.stop()
             scrubPlayer.stop()
         }
@@ -952,7 +1067,15 @@ public final class TwoDAudioRecorder: @unchecked Sendable {
             }
         }
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            self.file = nil
+            fileURL = nil
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
         startedAt = Date()
         isRecording = true
     }

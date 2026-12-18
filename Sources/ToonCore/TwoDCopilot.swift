@@ -111,7 +111,7 @@ public enum CopilotStyle: String, Codable, Sendable, CaseIterable {
         switch self {
         case .glassLung:
             return "Painterly 1990s cel anime, 2-tone hard cel shading, "
-                + "teal-grey palette with sodium-amber light and red accents, "
+                + "use the selected project palette with cinematic lighting, "
                 + "film grain and halation, matching the Glass Lung template scenes."
         case .cleanCel:
             return "Clean flat cel animation: confident ink outlines, flat "
@@ -156,6 +156,8 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
     /// Production references auto-included by tag match (turnarounds,
     /// expressions, costume/environment locks). Empty in old packages.
     public var productionReferences: [ProductionReference]
+    /// Palette snapshot used for this request; nil in older packages means Glass Lung.
+    public var palette: TwoDPalette?
 
     public init(
         id: UUID = UUID(),
@@ -174,7 +176,8 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         referenceFiles: [String] = [],
         status: CopilotRequestStatus = .pending,
         resultFiles: [String] = [],
-        productionReferences: [ProductionReference] = []
+        productionReferences: [ProductionReference] = [],
+        palette: TwoDPalette? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -193,13 +196,14 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         self.status = status
         self.resultFiles = resultFiles
         self.productionReferences = productionReferences
+        self.palette = palette
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, createdAt, sceneName, documentPath, description, action
         case character, customLock, style, celCount, holdFrames
         case targetLayerName, targetFrame, referenceFiles, status
-        case resultFiles, productionReferences
+        case resultFiles, productionReferences, palette
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +226,7 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         resultFiles = try c.decodeIfPresent([String].self, forKey: .resultFiles) ?? []
         productionReferences = try c.decodeIfPresent(
             [ProductionReference].self, forKey: .productionReferences) ?? []
+        palette = try c.decodeIfPresent(TwoDPalette.self, forKey: .palette)
     }
 
     public static func timestamp(_ date: Date = Date()) -> String {
@@ -239,6 +244,7 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var lockText: String? { character.lockText(custom: customLock) }
+    public var resolvedPalette: TwoDPalette { palette ?? .glassLung }
 
     /// The generation brief (brief.md in the package). Written so any
     /// image AI — or a human artist — produces cels that drop straight
@@ -266,8 +272,8 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         lines.append("## Style")
         lines.append(style.briefText)
         lines.append("")
-        lines.append("## Palette (Glass Lung)")
-        lines.append(GlassLungPalette.colors
+        lines.append("## Palette (\(resolvedPalette.name))")
+        lines.append(resolvedPalette.colors
             .map { "- \($0.name) \($0.hex)" }.joined(separator: "\n"))
         lines.append("")
         lines.append("## Format rules")
@@ -575,13 +581,17 @@ public enum DirectorCheck {
         var suggestions: [Suggestion] = []
         let duration = Double(max(0, document.endFrame - document.startFrame + 1))
             / max(1, document.fps)
-        let drawingLayers = document.layers.filter { $0.kind != .switchGroup }
+        let drawingLayers = document.layers.filter { layer in
+            layer.kind != .switchGroup && layer.kind != .fx && layer.follow == nil
+        }
+        let celHasArtwork: (TwoDCel) -> Bool = { cel in
+            !cel.images.isEmpty || !cel.strokes.isEmpty || !cel.fills.isEmpty
+                || !cel.maskFills.isEmpty || !cel.patches.isEmpty
+        }
         let allCels = drawingLayers.flatMap { layer in
             layer.cels.map { (layer: layer, cel: $0) }
         }
-        let artworkCels = allCels.filter {
-            !$0.cel.images.isEmpty || !$0.cel.strokes.isEmpty || !$0.cel.fills.isEmpty
-        }
+        let artworkCels = allCels.filter { celHasArtwork($0.cel) }
 
         if artworkCels.isEmpty {
             suggestions.append(.init(
@@ -597,7 +607,7 @@ public enum DirectorCheck {
         var longHolds: [(layer: String, frame: Int, hold: Int)] = []
         var oneFrameHolds = 0
         for layer in drawingLayers {
-            for cel in layer.cels {
+            for cel in layer.cels where celHasArtwork(cel) {
                 guard let hold = document.exposureLength(
                     forLayer: layer.id, atFrame: cel.frame) else { continue }
                 if hold > 48 {
@@ -645,9 +655,7 @@ public enum DirectorCheck {
         }
 
         let emptyLayers = drawingLayers.filter { layer in
-            layer.cels.allSatisfy {
-                $0.images.isEmpty && $0.strokes.isEmpty && $0.fills.isEmpty
-            }
+            layer.cels.allSatisfy { !celHasArtwork($0) }
         }
         if !emptyLayers.isEmpty {
             suggestions.append(.init(

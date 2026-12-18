@@ -46,6 +46,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         stopPlayback()
         document = newDocument
         documentURL = url
+        invalidateCachedFrames()
         isDirty = dirty
         clampSelectionAndFrame()
         updateViews()
@@ -59,6 +60,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let exposureSheet = TwoDExposureSheetView()
     private let playButton = ThemedButton(title: "", target: nil, action: nil)
     private var paletteButtons: [NSButton] = []
+    private let palettePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var paletteContainer: NSStackView?
     private var lookButton: NSButton?
     private let frameField = NSTextField(string: "0")
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
@@ -255,6 +258,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         stopPlayback()
         document = TwoDAnimationDocument.celAnimationTemplate()
         documentURL = nil
+        invalidateCachedFrames()
         selectedLayerID = Self.defaultLayerID(in: document)
         currentFrame = document.startFrame
         isDirty = false
@@ -316,6 +320,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         do {
             document = try TwoDAnimationDocument.load(from: url)
             documentURL = url
+            invalidateCachedFrames()
             selectedLayerID = Self.defaultLayerID(in: document)
             currentFrame = document.startFrame
             isDirty = false
@@ -392,6 +397,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         redoStack.append(document)
         document = previous
+        invalidateCachedFrames()
         clampSelectionAndFrame()
         isDirty = true
         updateViews()
@@ -404,6 +410,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         undoStack.append(document)
         document = next
+        invalidateCachedFrames()
         clampSelectionAndFrame()
         isDirty = true
         updateViews()
@@ -1496,10 +1503,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    private func markChanged() {
+    private func invalidateCachedFrames() {
         documentRevision += 1
         frameCache.invalidateAll()
         canvasView.documentRevision = documentRevision
+    }
+
+    private func markChanged() {
+        invalidateCachedFrames()
         isDirty = true
         clampSelectionAndFrame()
         updateViews()
@@ -1526,6 +1537,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         exposureSheet.selectedLayerID = selectedLayerID
         exposureSheet.currentFrame = currentFrame
         exposureSheet.showTimingChart = timingChartCheckbox.state == .on
+        refreshPaletteControls()
         updateAudioControls()
         updateFrameControls()
         updateTimingFields()
@@ -2998,7 +3010,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolsStack.alignment = .leading
         toolsStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Drawing Tools", content: toolsStack))
-        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Glass Lung Palette", content: makePaletteGrid()))
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Project Palette", content: makePaletteCard()))
         StudioTheme.stylePopup(fxKindPopup)
         fxKindPopup.removeAllItems()
         fxKindPopup.addItems(withTitles: TwoDFXKind.allCases.map(\.displayName))
@@ -3850,20 +3862,42 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         return makeToolbarRow([label, slider, value])
     }
 
+    private func makePaletteCard() -> NSStackView {
+        StudioTheme.stylePopup(palettePopup)
+        palettePopup.target = self
+        palettePopup.action = #selector(paletteTemplateChanged)
+        palettePopup.toolTip = "Choose a built-in template or edit the project palette"
+        palettePopup.widthAnchor.constraint(equalToConstant: 176).isActive = true
+        let editButton = makeButton(
+            "Edit…", symbol: "pencil", #selector(editPaletteAction), iconOnly: false)
+        let controls = NSStackView(views: [palettePopup, editButton])
+        controls.orientation = .horizontal
+        controls.alignment = .centerY
+        controls.spacing = StudioTheme.spacingS
+        let content = NSStackView(views: [controls, makePaletteGrid()])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = StudioTheme.spacingS
+        paletteContainer = content
+        return content
+    }
+
     private func makePaletteGrid() -> NSGridView {
+        paletteButtons.removeAll()
+        let colors = document.palette.colors
         var rows: [[NSView]] = []
-        for chunkStart in stride(from: 0, to: GlassLungPalette.colors.count, by: 6) {
+        for chunkStart in stride(from: 0, to: colors.count, by: 6) {
             var row: [NSView] = []
-            for index in chunkStart..<min(chunkStart + 6, GlassLungPalette.colors.count) {
-                let palette = GlassLungPalette.colors[index]
+            for index in chunkStart..<min(chunkStart + 6, colors.count) {
+                let swatch = colors[index]
                 let button = ThemedButton(title: "", target: self, action: #selector(paletteSwatchPressed(_:)))
                 button.isBordered = false
                 button.tag = index
-                button.toolTip = palette.name
-                button.hoverText = palette.name
-                button.setAccessibilityLabel(palette.name)
+                button.toolTip = "\(swatch.name) · \(swatch.hex)"
+                button.hoverText = swatch.name
+                button.setAccessibilityLabel("\(swatch.name), \(swatch.hex)")
                 button.wantsLayer = true
-                let c = palette.vec4
+                let c = swatch.vec4
                 button.layer?.backgroundColor = NSColor(
                     srgbRed: CGFloat(c.x), green: CGFloat(c.y),
                     blue: CGFloat(c.z), alpha: 1).cgColor
@@ -3884,14 +3918,86 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         return grid
     }
 
+    private func refreshPaletteControls() {
+        let templates = TwoDPalette.templates
+        palettePopup.removeAllItems()
+        palettePopup.addItems(withTitles: templates.map(\.name))
+        let templateIndex = templates.firstIndex(of: document.palette)
+        if let templateIndex {
+            palettePopup.selectItem(at: templateIndex)
+        } else {
+            palettePopup.addItem(withTitle: "Project: \(document.palette.name)")
+            palettePopup.selectItem(at: templates.count)
+        }
+        guard let paletteContainer,
+              let oldGrid = paletteContainer.arrangedSubviews.last else { return }
+        paletteContainer.removeArrangedSubview(oldGrid)
+        oldGrid.removeFromSuperview()
+        paletteContainer.addArrangedSubview(makePaletteGrid())
+    }
+
+    @objc private func paletteTemplateChanged() {
+        let index = palettePopup.indexOfSelectedItem
+        guard TwoDPalette.templates.indices.contains(index) else { return }
+        let palette = TwoDPalette.templates[index]
+        guard palette != document.palette else { return }
+        let previous = document
+        document.palette = palette
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func editPaletteAction() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(document.palette.colors),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Edit Project Palette"
+        alert.informativeText = "Edit the name and swatches as JSON [{name, hex}, …]. Palette changes affect new artwork only; existing art is not recolored."
+        let nameField = NSTextField(string: document.palette.name)
+        nameField.frame = NSRect(x: 0, y: 218, width: 400, height: 24)
+        StudioTheme.styleField(nameField)
+        let colorsView = NSTextView(frame: NSRect(x: 0, y: 0, width: 390, height: 210))
+        colorsView.font = StudioTheme.monoFont
+        colorsView.string = json
+        colorsView.isRichText = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 210))
+        scroll.documentView = colorsView
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 246))
+        accessory.addSubview(nameField)
+        accessory.addSubview(scroll)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "Apply Palette")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let colors = try JSONDecoder().decode(
+                [TwoDPaletteColor].self, from: Data(colorsView.string.utf8))
+            let palette = TwoDPalette(name: nameField.stringValue, colors: colors)
+            guard palette.isValid else {
+                throw TwoDSceneBuilderError.invalid(
+                    "palette needs a name and 1...128 colors with unique names and #RRGGBB/#RRGGBBAA hex values")
+            }
+            let previous = document
+            document.palette = palette
+            recordUndo(previous)
+            markChanged()
+        } catch {
+            showError("Invalid Palette", error.localizedDescription)
+        }
+    }
+
     @objc private func paletteSwatchPressed(_ sender: NSButton) {
-        guard GlassLungPalette.colors.indices.contains(sender.tag) else { return }
+        guard document.palette.colors.indices.contains(sender.tag) else { return }
         for button in paletteButtons {
             let selected = button === sender
             button.layer?.borderColor = (selected ? StudioTheme.accent : StudioTheme.hairline).cgColor
             button.layer?.borderWidth = selected ? 2 : 1
         }
-        let c = GlassLungPalette.colors[sender.tag].vec4
+        let c = document.palette.colors[sender.tag].vec4
         colorWell.color = NSColor(
             srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
         brushSettingsChanged()

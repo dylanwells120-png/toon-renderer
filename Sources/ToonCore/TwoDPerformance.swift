@@ -192,6 +192,7 @@ public struct TwoDDabCacheKey: Hashable, Sendable {
     public var red: UInt8
     public var green: UInt8
     public var blue: UInt8
+    public var colorAlpha: UInt8
     public var seed: UInt32
 
     public init(
@@ -205,6 +206,7 @@ public struct TwoDDabCacheKey: Hashable, Sendable {
         red = UInt8(min(max(color.x * 255, 0), 255))
         green = UInt8(min(max(color.y * 255, 0), 255))
         blue = UInt8(min(max(color.z * 255, 0), 255))
+        colorAlpha = UInt8(min(max(color.w * 255, 0), 255))
         self.seed = seed
     }
 }

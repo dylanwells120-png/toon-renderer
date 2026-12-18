@@ -246,8 +246,8 @@ extension CopilotRequest {
         lines.append(style.briefText)
         lines.append("")
         if style != .monochromeStoryboard {
-            lines.append("GLASS LUNG PALETTE (reference colors)")
-            lines.append(GlassLungPalette.colors
+            lines.append("\(resolvedPalette.name.uppercased()) PALETTE (reference colors)")
+            lines.append(resolvedPalette.colors
                 .map { "- \($0.name) \($0.hex)" }.joined(separator: "\n"))
             lines.append("")
         }

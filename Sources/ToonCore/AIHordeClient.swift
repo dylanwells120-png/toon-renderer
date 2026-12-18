@@ -243,7 +243,7 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
     public static func load(
         from defaults: UserDefaults = .standard,
         key: String = AIHordeSettings.userDefaultsKey,
-        localURL: URL
+        localURL: URL = AIHordeSettings.defaultLocalSettingsURL
     ) -> AIHordeSettings {
         if let local = loadLocal(from: localURL) { return local }
         return load(from: defaults, key: key)

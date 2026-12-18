@@ -546,6 +546,33 @@ public enum TwoDLookMedia {
         return applyLook(scene, look: look, frame: frame, width: width, height: height)
     }
 
+    /// Affine transform from stage coordinates to output pixels, derived
+    /// from the point mapping (camera/layer transforms are affine).
+    private static func affineTransform(
+        for map: (TwoDPoint) -> CGPoint
+    ) -> CGAffineTransform {
+        let origin = map(.zero)
+        let xAxis = map(TwoDPoint(1, 0))
+        let yAxis = map(TwoDPoint(0, 1))
+        return CGAffineTransform(
+            a: xAxis.x - origin.x, b: xAxis.y - origin.y,
+            c: yAxis.x - origin.x, d: yAxis.y - origin.y,
+            tx: origin.x, ty: origin.y)
+    }
+
+    private static func fillQuad(
+        _ p0: TwoDPoint, _ p1: TwoDPoint, _ p2: TwoDPoint, _ p3: TwoDPoint,
+        map: (TwoDPoint) -> CGPoint, context: CGContext
+    ) {
+        context.beginPath()
+        context.move(to: map(p0))
+        context.addLine(to: map(p1))
+        context.addLine(to: map(p2))
+        context.addLine(to: map(p3))
+        context.closePath()
+        context.fillPath()
+    }
+
     private static func drawMaskFill(
         _ fill: TwoDMaskFill, offset: TwoDPoint, color: Vec4,
         opacity: CGFloat, map: (TwoDPoint) -> CGPoint, context: CGContext
@@ -554,11 +581,14 @@ public enum TwoDLookMedia {
             red: CGFloat(color.x), green: CGFloat(color.y),
             blue: CGFloat(color.z), alpha: CGFloat(color.w) * opacity)
         for rect in fill.rects(offset: offset) {
-            let a = map(TwoDPoint(rect.x, rect.y))
-            let b = map(TwoDPoint(rect.x + rect.width, rect.y + rect.height))
-            context.fill(CGRect(
-                x: min(a.x, b.x), y: min(a.y, b.y),
-                width: abs(b.x - a.x), height: abs(b.y - a.y)))
+            // Map all four corners so rotated/scaled layers keep the
+            // rect's true shape, not an axis-aligned bounding box.
+            fillQuad(
+                TwoDPoint(rect.x, rect.y),
+                TwoDPoint(rect.x + rect.width, rect.y),
+                TwoDPoint(rect.x + rect.width, rect.y + rect.height),
+                TwoDPoint(rect.x, rect.y + rect.height),
+                map: map, context: context)
         }
     }
 
@@ -567,13 +597,7 @@ public enum TwoDLookMedia {
         map: (TwoDPoint) -> CGPoint, context: CGContext
     ) {
         guard let image = cgImage(from: patch.buffer) else { return }
-        let origin = map(.zero)
-        let xAxis = map(TwoDPoint(1, 0))
-        let yAxis = map(TwoDPoint(0, 1))
-        let affine = CGAffineTransform(
-            a: xAxis.x - origin.x, b: xAxis.y - origin.y,
-            c: yAxis.x - origin.x, d: yAxis.y - origin.y,
-            tx: origin.x, ty: origin.y)
+        let affine = affineTransform(for: map)
         context.saveGState()
         context.concatenate(affine)
         context.setAlpha(opacity)
@@ -667,45 +691,60 @@ public enum TwoDLookMedia {
         for primitive in TwoDFXGenerator.primitives(
             settings: fx, frame: frame,
             stageWidth: document.width, stageHeight: document.height) {
-            context.saveGState()
-            if primitive.screenBlend { context.setBlendMode(.screen) }
-            let color = document.look.graded(primitive.color)
-            let alpha = CGFloat(primitive.alpha * color.w) * opacity
-            context.setFillColor(
-                red: CGFloat(color.x), green: CGFloat(color.y),
-                blue: CGFloat(color.z), alpha: alpha)
-            context.setStrokeColor(
-                red: CGFloat(color.x), green: CGFloat(color.y),
-                blue: CGFloat(color.z), alpha: alpha)
-            switch primitive.shape {
-            case .line(let from, let to, let width):
-                context.setLineWidth(max(CGFloat(width) * unit, 0.5))
-                context.beginPath()
-                context.move(to: map(from))
-                context.addLine(to: map(to))
-                context.strokePath()
-            case .ellipse(let center, let radiusX, let radiusY):
-                let a = map(TwoDPoint(center.x - radiusX, center.y - radiusY))
-                let b = map(TwoDPoint(center.x + radiusX, center.y + radiusY))
-                context.fillEllipse(in: CGRect(
-                    x: min(a.x, b.x), y: min(a.y, b.y),
-                    width: abs(b.x - a.x), height: abs(b.y - a.y)))
-            case .rect(let x, let y, let width, let height):
-                let a = map(TwoDPoint(x, y))
-                let b = map(TwoDPoint(x + width, y + height))
-                context.fill(CGRect(
-                    x: min(a.x, b.x), y: min(a.y, b.y),
-                    width: abs(b.x - a.x), height: abs(b.y - a.y)))
-            case .polygon(let points):
-                guard points.count >= 3 else { break }
-                context.beginPath()
-                context.move(to: map(points[0]))
-                for point in points.dropFirst() { context.addLine(to: map(point)) }
-                context.closePath()
-                context.fillPath()
-            }
-            context.restoreGState()
+            drawFXPrimitive(
+                primitive, map: map, unit: unit, opacity: opacity,
+                color: document.look.graded(primitive.color), context: context)
         }
+    }
+
+    /// Draws one FX primitive under a stage-to-pixel point map. Rect and
+    /// ellipse shapes keep their rotation/scale because the map is affine.
+    static func drawFXPrimitive(
+        _ primitive: TwoDFXPrimitive,
+        map: (TwoDPoint) -> CGPoint,
+        unit: CGFloat,
+        opacity: CGFloat,
+        color: Vec4,
+        context: CGContext
+    ) {
+        context.saveGState()
+        if primitive.screenBlend { context.setBlendMode(.screen) }
+        let alpha = CGFloat(primitive.alpha * color.w) * opacity
+        context.setFillColor(
+            red: CGFloat(color.x), green: CGFloat(color.y),
+            blue: CGFloat(color.z), alpha: alpha)
+        context.setStrokeColor(
+            red: CGFloat(color.x), green: CGFloat(color.y),
+            blue: CGFloat(color.z), alpha: alpha)
+        switch primitive.shape {
+        case .line(let from, let to, let width):
+            context.setLineWidth(max(CGFloat(width) * unit, 0.5))
+            context.beginPath()
+            context.move(to: map(from))
+            context.addLine(to: map(to))
+            context.strokePath()
+        case .ellipse(let center, let radiusX, let radiusY):
+            guard radiusX > 0, radiusY > 0 else { break }
+            context.saveGState()
+            context.concatenate(affineTransform(for: map))
+            context.translateBy(x: CGFloat(center.x), y: CGFloat(center.y))
+            context.scaleBy(x: CGFloat(radiusX), y: CGFloat(radiusY))
+            context.fillEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2))
+            context.restoreGState()
+        case .rect(let x, let y, let width, let height):
+            fillQuad(
+                TwoDPoint(x, y), TwoDPoint(x + width, y),
+                TwoDPoint(x + width, y + height), TwoDPoint(x, y + height),
+                map: map, context: context)
+        case .polygon(let points):
+            guard points.count >= 3 else { break }
+            context.beginPath()
+            context.move(to: map(points[0]))
+            for point in points.dropFirst() { context.addLine(to: map(point)) }
+            context.closePath()
+            context.fillPath()
+        }
+        context.restoreGState()
     }
 
     private static func addPolygonPath(

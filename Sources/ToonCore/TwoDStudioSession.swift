@@ -32,6 +32,7 @@ public struct TwoDStudioSession: Sendable {
 
     public static let toolNames: Set<String> = [
         "studio_2d_create", "studio_2d_get_state", "studio_2d_get_document",
+        "studio_2d_get_palette", "studio_2d_set_palette", "studio_2d_audit_palette",
         "studio_2d_open", "studio_2d_save", "studio_2d_add_layer",
         "studio_2d_draw", "studio_2d_import_raster", "studio_2d_add_mirror_lag",
         "studio_2d_set_switch", "studio_2d_set_timing", "studio_2d_export_celpack", "studio_2d_build_scene",
@@ -68,6 +69,12 @@ public struct TwoDStudioSession: Sendable {
         case "studio_2d_get_document":
             let document = try documentRequired()
             return try Self.jsonObject(document)
+        case "studio_2d_get_palette":
+            return Self.paletteDictionary(try documentRequired().palette)
+        case "studio_2d_set_palette":
+            return try setPalette(arguments)
+        case "studio_2d_audit_palette":
+            return try auditPalette(documentRequired())
         case "studio_2d_create":
             try create(arguments)
             return state()
@@ -255,6 +262,7 @@ public struct TwoDStudioSession: Sendable {
                 ] as [String: Any]
             },
             "look": Self.lookDictionary(document.look),
+            "palette": Self.paletteDictionary(document.palette),
             "audio": audioDictionary(document),
             "references": document.references.map { Self.referenceDictionary($0) },
             "layers": layers,
@@ -272,10 +280,22 @@ public struct TwoDStudioSession: Sendable {
         } else {
             document = TwoDAnimationDocument(name: name)
         }
+        if let paletteValue = arguments["palette"] {
+            if let templateName = paletteValue as? String {
+                guard let palette = TwoDPalette.template(named: templateName) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "unknown palette template \"\(templateName)\"; use Glass Lung, Classic Anime or Monochrome")
+                }
+                document.palette = palette
+            } else {
+                document.palette = try Self.decode(
+                    TwoDPalette.self, fromJSONObject: paletteValue, field: "palette")
+            }
+        }
         if let width = Self.int(arguments, "width") { document.width = width }
         if let height = Self.int(arguments, "height") { document.height = height }
         if let background = arguments["background_color"] {
-            document.backgroundColor = try Self.decodeColor(background)
+            document.backgroundColor = try Self.decodeColor(background, palette: document.palette)
         }
         let fps = Self.double(arguments, "fps") ?? document.fps
         let start = Self.int(arguments, "start_frame") ?? document.startFrame
@@ -591,6 +611,13 @@ public struct TwoDStudioSession: Sendable {
 
         if urls.count == 1 {
             var copy = document
+            guard frame >= copy.startFrame,
+                  frame <= TwoDAnimationDocument.maximumFrame,
+                  hold - 1 <= TwoDAnimationDocument.maximumFrame - frame else {
+                throw TwoDSceneBuilderError.invalid(
+                    "frame and hold must stay inside the maximum timeline"
+                )
+            }
             copy.endFrame = max(copy.endFrame, frame + hold - 1)
             let image = TwoDRasterImage(
                 filePath: storedPaths[0], position: position, size: size, opacity: opacity
@@ -720,18 +747,10 @@ public struct TwoDStudioSession: Sendable {
                 )
             }
             let delta = hold - current
-            let isLastCel = document.layers
-                .first(where: { $0.id == layerID })?
-                .cels.map(\.frame).max() == frame
-            if isLastCel {
-                // The last cel holds through the document end; a longer
-                // hold grows the timeline, a shorter one cannot shrink it
-                // past other layers' content.
-                document.endFrame = max(document.endFrame, frame + hold - 1)
-            } else if delta != 0 {
+            if delta != 0 {
                 guard document.adjustExposure(ofLayer: layerID, atFrame: frame, delta: delta) else {
                     throw TwoDSceneBuilderError.invalid(
-                        "could not set hold to \(hold) frames (later cels would leave the timeline)"
+                        "could not set hold to \(hold) frames (later cels or keys would leave the timeline)"
                     )
                 }
             }
@@ -1275,7 +1294,7 @@ public struct TwoDStudioSession: Sendable {
             throw TwoDSceneBuilderError.invalid(
                 "pass color (hex, palette name, or [r,g,b,a])")
         }
-        let color = try Self.decodeColor(colorValue)
+        let color = try Self.decodeColor(colorValue, palette: document.palette)
         let frame = Self.int(arguments, "frame") ?? document.startFrame
         guard let layer = document.layers.first(where: { $0.id == layerID }),
               let cel = layer.exposedCel(atFrame: frame) else {
@@ -1326,7 +1345,7 @@ public struct TwoDStudioSession: Sendable {
         }
         var color: Vec4?
         if let colorValue = arguments["color"] {
-            color = try Self.decodeColor(colorValue)
+            color = try Self.decodeColor(colorValue, palette: document.palette)
         }
         var settings = TwoDFXSettings(
             kind: kind,
@@ -1343,24 +1362,6 @@ public struct TwoDStudioSession: Sendable {
                 }
                 settings.amountKeyframes.append(TwoDFXAmountKeyframe(
                     frame: frame, amount: Float(amount),
-                    interpolation: Self.string(dict, "interpolation")
-                        .flatMap(KeyInterpolation.named) ?? .easeInOut))
-            }
-        }
-        if let cycle = Self.int(arguments, "cycle_frames") {
-            settings.cycleFrames = cycle
-        }
-        if let keysValue = arguments["position_keys"] as? [Any] {
-            for entry in keysValue {
-                guard let dict = entry as? [String: Any],
-                      let frame = Self.int(dict, "frame"),
-                      let position = Self.double(dict, "position")
-                        ?? Self.double(dict, "amount") else {
-                    throw TwoDSceneBuilderError.invalid(
-                        "position_keys entries need frame and position")
-                }
-                settings.positionKeyframes.append(TwoDFXAmountKeyframe(
-                    frame: frame, amount: Float(position),
                     interpolation: Self.string(dict, "interpolation")
                         .flatMap(KeyInterpolation.named) ?? .easeInOut))
             }
@@ -1554,11 +1555,18 @@ public struct TwoDStudioSession: Sendable {
         let stored = rawPath.hasPrefix("/")
             ? storedPath(for: URL(fileURLWithPath: rawPath))
             : rawPath
-        let trackName = Self.string(arguments, "track") ?? "Music"
-        var track = document.audioTimeline.track(named: trackName)
-        if track == nil, let rawID = Self.string(arguments, "track_id"),
-           let id = UUID(uuidString: rawID) {
-            track = document.audioTimeline.track(id: id)
+        let rawTrack = Self.string(arguments, "track")
+        let rawTrackID = Self.string(arguments, "track_id").flatMap(UUID.init(uuidString:))
+        let trackName = rawTrack ?? "Music"
+        var track: TwoDAudioTrack?
+        if let rawTrackID, let byID = document.audioTimeline.track(id: rawTrackID) {
+            track = byID
+        } else if let rawTrack {
+            track = document.audioTimeline.track(named: rawTrack)
+        } else if Self.string(arguments, "track_id") != nil {
+            throw TwoDSceneBuilderError.invalid("no audio track with that track_id")
+        } else {
+            track = document.audioTimeline.track(named: trackName)
         }
         if track == nil {
             guard Self.bool(arguments, "create_track") != false,
@@ -2028,6 +2036,113 @@ public struct TwoDStudioSession: Sendable {
                 "count": document.references.count]
     }
 
+    // MARK: Project palette
+
+    private mutating func setPalette(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        var palette = document.palette
+        var changed = false
+        if let templateName = Self.string(arguments, "template") {
+            guard let template = TwoDPalette.template(named: templateName) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "unknown palette template \"\(templateName)\"; use Glass Lung, Classic Anime or Monochrome")
+            }
+            palette = template
+            changed = true
+        }
+        if let name = Self.string(arguments, "name") {
+            palette.name = name
+            changed = true
+        }
+        if let colorsValue = arguments["colors"] {
+            palette.colors = try Self.decode(
+                [TwoDPaletteColor].self, fromJSONObject: colorsValue, field: "colors")
+            changed = true
+        }
+        if let colorValue = arguments["color"] {
+            let color = try Self.decode(
+                TwoDPaletteColor.self, fromJSONObject: colorValue, field: "color")
+            if let index = palette.colors.firstIndex(where: {
+                TwoDPalette.normalizedName($0.name) == TwoDPalette.normalizedName(color.name)
+            }) {
+                palette.colors[index] = color
+            } else {
+                palette.colors.append(color)
+            }
+            changed = true
+        }
+        if let removeName = Self.string(arguments, "remove_color") {
+            let count = palette.colors.count
+            palette.colors.removeAll {
+                TwoDPalette.normalizedName($0.name) == TwoDPalette.normalizedName(removeName)
+            }
+            guard palette.colors.count != count else {
+                throw TwoDSceneBuilderError.invalid("no palette color named \"\(removeName)\"")
+            }
+            changed = true
+        }
+        guard changed else {
+            throw TwoDSceneBuilderError.invalid(
+                "pass template, name, colors, color {name, hex}, or remove_color")
+        }
+        guard palette.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "palette needs a name and 1...128 colors with unique names and #RRGGBB/#RRGGBBAA hex values")
+        }
+        document.palette = palette
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return Self.paletteDictionary(palette)
+    }
+
+    private func auditPalette(_ document: TwoDAnimationDocument) throws -> [String: Any] {
+        var counts: [String: Int] = [:]
+        func include(_ color: Vec4) {
+            counts[Self.rgbaHex(color), default: 0] += 1
+        }
+        for layer in document.layers {
+            if let color = layer.fx?.color { include(color) }
+            for cel in layer.cels {
+                cel.strokes.forEach { include($0.color) }
+                for fill in cel.fills {
+                    include(fill.color)
+                    if let shade = fill.shadeColor { include(shade) }
+                    fill.gradient?.stops.forEach { include($0.color) }
+                }
+                for fill in cel.maskFills {
+                    include(fill.color)
+                    if let shade = fill.shadeColor { include(shade) }
+                }
+            }
+        }
+        let paletteColors = Set(document.palette.colors.map { Self.rgbaHex($0.vec4) })
+        let unmatched = counts.keys.filter { !paletteColors.contains($0) }.sorted().map {
+            ["hex": $0, "uses": counts[$0] ?? 0] as [String: Any]
+        }
+        return [
+            "palette": Self.paletteDictionary(document.palette),
+            "artwork_color_uses": counts.values.reduce(0, +),
+            "unique_artwork_colors": counts.count,
+            "unmatched_colors": unmatched,
+            "unmatched_color_count": unmatched.count,
+            "note": "Audit compares stored vector colors to exact palette swatches; raster image pixels are not scanned.",
+        ]
+    }
+
+    private static func paletteDictionary(_ palette: TwoDPalette) -> [String: Any] {
+        ["name": palette.name,
+         "colors": palette.colors.map { ["name": $0.name, "hex": $0.hex] }]
+    }
+
+    private static func rgbaHex(_ color: Vec4) -> String {
+        let components = [color.x, color.y, color.z, color.w].map {
+            UInt8(min(max(($0 * 255).rounded(), 0), 255))
+        }
+        return String(format: "#%02X%02X%02X%02X",
+                       components[0], components[1], components[2], components[3])
+    }
+
     // MARK: Helpers
 
     private func documentRequired() throws -> TwoDAnimationDocument {
@@ -2128,9 +2243,11 @@ public struct TwoDStudioSession: Sendable {
         }
     }
 
-    static func decodeColor(_ object: Any) throws -> Vec4 {
-        try decode(TwoDColorValue.self, fromJSONObject: object, field: "background_color")
-            .vec4()
+    static func decodeColor(
+        _ object: Any, palette: TwoDPalette = .glassLung
+    ) throws -> Vec4 {
+        try decode(TwoDColorValue.self, fromJSONObject: object, field: "color")
+            .vec4(palette: palette)
     }
 
     static func jsonObject<T: Encodable>(_ value: T) throws -> Any {

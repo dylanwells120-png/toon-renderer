@@ -396,7 +396,8 @@ extension TwoDCel {
                 TwoDGeometry.distanceToPath($0, eraser.points) <= reach
             } || eraser.points.contains {
                 TwoDGeometry.pointInPolygon($0, fill.points)
-            }
+            } || (!fill.points.isEmpty && TwoDGeometry.distanceBetweenPaths(
+                fill.points + [fill.points[0]], eraser.points) <= reach)
         }
         return before - (strokes.count + fills.count)
     }

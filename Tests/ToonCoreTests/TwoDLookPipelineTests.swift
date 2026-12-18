@@ -17,6 +17,29 @@ final class TwoDLookPipelineTests: XCTestCase {
         XCTAssertThrowsError(try TwoDColorValue.hex("not-a-palette-color").vec4())
     }
 
+    func testPaletteTemplatesAndProjectColorRoles() throws {
+        XCTAssertEqual(TwoDPalette.templates.map(\.name), [
+            "Glass Lung", "Classic Anime", "Monochrome",
+        ])
+        XCTAssertTrue(TwoDPalette.templates.allSatisfy(\.isValid))
+        let custom = TwoDPalette(name: "Night Market", colors: [
+            TwoDPaletteColor(name: "line", hex: "#160D24"),
+            TwoDPaletteColor(name: "coat", hex: "#C73366"),
+        ])
+        XCTAssertTrue(custom.isValid)
+        XCTAssertEqual(TwoDPalette.template(named: "classic-anime"), .classicAnime)
+        let artwork = try TwoDShapeSpec(
+            type: "rectangle", x: 0, y: 0, width: 20, height: 20,
+            color: .hex("line"), fill: .hex("coat")
+        ).artwork(palette: custom)
+        XCTAssertEqual(artwork.strokes.first?.color, try TwoDColorValue.hex("#160D24").vec4())
+        XCTAssertEqual(artwork.fills.first?.color, try TwoDColorValue.hex("#C73366").vec4())
+        XCTAssertFalse(TwoDPalette(name: "Bad", colors: [
+            .init(name: "same role", hex: "#000000"),
+            .init(name: "same_role", hex: "#FFFFFF"),
+        ]).isValid)
+    }
+
     func testShapeArtworkIsTrueFillWithShade() throws {
         let artwork = try TwoDShapeSpec(
             type: "rectangle", x: 100, y: 100, width: 400, height: 200,
@@ -207,10 +230,49 @@ final class TwoDLookPipelineTests: XCTestCase {
         let document = try JSONDecoder().decode(
             TwoDAnimationDocument.self, from: Data(json.utf8))
         XCTAssertEqual(document.look, .none)
+        XCTAssertEqual(document.palette, .glassLung)
         XCTAssertTrue(document.cameraKeyframes.isEmpty)
         XCTAssertEqual(document.layers[0].parallaxFactor, 1)
         XCTAssertTrue(document.layers[0].cels[0].fills.isEmpty)
         try document.validate()
+    }
+
+    func testSessionPaletteSelectionEditingDrawingAndAudit() throws {
+        var session = TwoDStudioSession()
+        _ = try session.execute(tool: "studio_2d_create", arguments: ["name": "Palette Test"])
+        _ = try session.execute(tool: "studio_2d_set_palette", arguments: [
+            "template": "Classic Anime",
+        ])
+        let shape: [String: Any] = [
+            "type": "rectangle", "x": 10, "y": 10,
+            "width": 40, "height": 40, "fill": "skin",
+        ]
+        _ = try session.execute(tool: "studio_2d_draw", arguments: [
+            "layer": "Character", "shapes": [shape], "frame": 0,
+        ])
+        let originalFill = try XCTUnwrap(session.document?.layers
+            .first { $0.name == "Character" }?.cels.first?.fills.first?.color)
+        XCTAssertEqual(originalFill, try TwoDColorValue.hex("#F2C8A8").vec4())
+
+        _ = try session.execute(tool: "studio_2d_set_palette", arguments: [
+            "color": ["name": "skin", "hex": "#00FF00"],
+        ])
+        _ = try session.execute(tool: "studio_2d_draw", arguments: [
+            "layer": "Character", "shapes": [shape], "frame": 2,
+        ])
+        let document = try XCTUnwrap(session.document)
+        let fills = document.layers.first { $0.name == "Character" }?.cels
+            .flatMap(\.fills) ?? []
+        XCTAssertEqual(fills.map(\.color), [originalFill, Vec4(0, 1, 0, 1)])
+
+        let audit = try XCTUnwrap(session.execute(
+            tool: "studio_2d_audit_palette", arguments: [:]) as? [String: Any])
+        let unmatched = try XCTUnwrap(audit["unmatched_colors"] as? [[String: Any]])
+        XCTAssertTrue(unmatched.contains { $0["hex"] as? String == "#F2C8A8FF" })
+        XCTAssertEqual(audit["unmatched_color_count"] as? Int, 1)
+        let palette = try XCTUnwrap(session.execute(
+            tool: "studio_2d_get_palette", arguments: [:]) as? [String: Any])
+        XCTAssertEqual(palette["name"] as? String, "Classic Anime")
     }
 
     func testSessionCameraLookAndPlans() throws {

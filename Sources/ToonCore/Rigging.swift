@@ -456,6 +456,8 @@ public struct SceneAsset: Codable, Equatable, Sendable, Identifiable {
     public var materialOffset: Int
     public var skeletonOffset: Int
     public var isCharacter: Bool
+    /// Where the asset was placed when added (used to restore bounds).
+    public var placement: Vec3?
 
     public init(
         id: UUID = UUID(),
@@ -464,7 +466,8 @@ public struct SceneAsset: Codable, Equatable, Sendable, Identifiable {
         meshOffset: Int,
         materialOffset: Int,
         skeletonOffset: Int,
-        isCharacter: Bool
+        isCharacter: Bool,
+        placement: Vec3? = nil
     ) {
         self.id = id
         self.name = name
@@ -473,6 +476,7 @@ public struct SceneAsset: Codable, Equatable, Sendable, Identifiable {
         self.materialOffset = materialOffset
         self.skeletonOffset = skeletonOffset
         self.isCharacter = isCharacter
+        self.placement = placement
     }
 }
 
@@ -617,7 +621,7 @@ public extension SceneDocument {
             }
             base.meshes.append(contentsOf: remapped)
             base.skeletons.append(contentsOf: extra.skeletons)
-            expandBounds(&base.bounds, with: extra.bounds, offset: .zero)
+            expandBounds(&base.bounds, with: extra.bounds, offset: asset.placement ?? .zero)
         }
         return base
     }
@@ -668,7 +672,8 @@ public extension SceneDocument {
             meshOffset: meshOffset,
             materialOffset: materialOffset,
             skeletonOffset: skeletonOffset,
-            isCharacter: isCharacter
+            isCharacter: isCharacter,
+            placement: placement
         )
         sceneAssets.append(asset)
 

@@ -508,6 +508,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var startFrame: Int
     public var endFrame: Int
     public var backgroundColor: Vec4
+    /// Project-scoped swatches and named color roles for new artwork.
+    /// Existing strokes/fills store resolved RGBA values and are unchanged.
+    public var palette: TwoDPalette
     public var layers: [TwoDLayer]
     /// Camera move (push-ins/pans). Empty = full stage.
     public var cameraKeyframes: [TwoDCameraKeyframe]
@@ -549,6 +552,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         look: TwoDFilmLook = .none,
         audioFilePath: String? = nil,
         audioTimeline: TwoDAudioTimeline? = nil,
+        palette: TwoDPalette = .glassLung,
         references: [ProductionReference] = []
     ) {
         self.version = version
@@ -559,6 +563,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.startFrame = startFrame
         self.endFrame = endFrame
         self.backgroundColor = backgroundColor
+        self.palette = palette
         self.layers = layers
         self.cameraKeyframes = cameraKeyframes
         self.look = look
@@ -577,7 +582,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
-        case backgroundColor, layers, cameraKeyframes, look, audioFilePath
+        case backgroundColor, palette, layers, cameraKeyframes, look, audioFilePath
         case audioTimeline, references
     }
 
@@ -593,6 +598,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         startFrame = try container.decode(Int.self, forKey: .startFrame)
         endFrame = try container.decode(Int.self, forKey: .endFrame)
         backgroundColor = try container.decode(Vec4.self, forKey: .backgroundColor)
+        palette = try container.decodeIfPresent(TwoDPalette.self, forKey: .palette) ?? .glassLung
         layers = try container.decodeIfPresent([TwoDLayer].self, forKey: .layers) ?? []
         cameraKeyframes = try container.decodeIfPresent(
             [TwoDCameraKeyframe].self, forKey: .cameraKeyframes
@@ -624,6 +630,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(startFrame, forKey: .startFrame)
         try container.encode(endFrame, forKey: .endFrame)
         try container.encode(backgroundColor, forKey: .backgroundColor)
+        try container.encode(palette, forKey: .palette)
         try container.encode(layers, forKey: .layers)
         try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
         try container.encode(look, forKey: .look)
@@ -671,6 +678,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             layer.cels.allSatisfy { range.contains($0.frame) }
                 && layer.transformKeyframes.allSatisfy { range.contains($0.frame) }
                 && layer.switchKeyframes.allSatisfy { range.contains($0.frame) }
+                && (layer.fx?.amountKeyframes.allSatisfy { range.contains($0.frame) } ?? true)
+                && (layer.fx?.positionKeyframes.allSatisfy { range.contains($0.frame) } ?? true)
         }) else {
             return false
         }
@@ -838,6 +847,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
               layers[layerIndex].kind != .switchGroup,
               layers[layerIndex].kind != .fx,
+              layers[layerIndex].follow == nil,
               cel.strokes.allSatisfy(\.isValid),
               cel.images.allSatisfy(\.isValid),
               cel.fills.allSatisfy(\.isValid),
@@ -861,7 +871,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     ) -> Bool {
         guard stroke.isValid, (startFrame...endFrame).contains(frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
-              layers[layerIndex].kind != .switchGroup else {
+              layers[layerIndex].kind != .switchGroup,
+              layers[layerIndex].kind != .fx,
+              layers[layerIndex].follow == nil else {
             return false
         }
         if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
@@ -883,7 +895,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     ) -> TwoDCel.BucketResult? {
         guard (startFrame...endFrame).contains(frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
-              layers[layerIndex].kind != .switchGroup
+              layers[layerIndex].kind != .switchGroup,
+              layers[layerIndex].kind != .fx,
+              layers[layerIndex].follow == nil
         else { return nil }
         if !layers[layerIndex].cels.contains(where: { $0.frame == frame }) {
             // Start from the exposed drawing so bucketing a held cel
@@ -1003,11 +1017,14 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                     let celMax = layer.cels.map(\.frame).max() ?? current
                     let keyMax = layer.transformKeyframes.map(\.frame).max() ?? current
                     let switchMax = layer.switchKeyframes.map(\.frame).max() ?? current
-                    return max(current, celMax, keyMax, switchMax)
+                    let amountMax = layer.fx?.amountKeyframes.map(\.frame).max() ?? startFrame
+                    let positionMax = layer.fx?.positionKeyframes.map(\.frame).max() ?? startFrame
+                    return max(current, celMax, keyMax, switchMax, amountMax, positionMax)
                 }
                 let maxFrame = max(
                     maxContentFrame,
-                    cameraKeyframes.map(\.frame).max() ?? startFrame
+                    cameraKeyframes.map(\.frame).max() ?? startFrame,
+                    audioTimeline.markers.map(\.frame).max() ?? startFrame
                 )
                 guard delta > -(endFrame - frame + 1),
                       endFrame + delta >= maxFrame else { return false }
@@ -1120,6 +1137,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
               (0...1).contains(backgroundColor.z), (0...1).contains(backgroundColor.w) else {
             throw TwoDAnimationDocumentError.invalidDocument("background color components must be between 0 and 1")
         }
+        guard palette.isValid else {
+            throw TwoDAnimationDocumentError.invalidDocument("project palette is invalid")
+        }
         guard look.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument("film look settings are invalid")
         }
@@ -1168,10 +1188,14 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                         "switch layer must not have cels or a follow source")
                 }
             }
+            // FX layers carry no cels; only .fx layers may keep effect settings.
             if layer.kind == .fx {
                 guard layer.cels.isEmpty, layer.follow == nil,
                       layer.fx?.isValid == true,
                       layer.fx?.amountKeyframes.allSatisfy({
+                          (startFrame...endFrame).contains($0.frame)
+                      }) == true,
+                      layer.fx?.positionKeyframes.allSatisfy({
                           (startFrame...endFrame).contains($0.frame)
                       }) == true else {
                     throw TwoDAnimationDocumentError.invalidDocument(

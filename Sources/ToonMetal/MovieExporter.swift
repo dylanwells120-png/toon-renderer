@@ -244,6 +244,7 @@ public enum MovieExporter {
             }
             let presentationTime = CMTime(seconds: Double(index) / frameRate, preferredTimescale: 60_000)
             guard adaptor.append(pixelBuffer, withPresentationTime: presentationTime) else {
+                writer.cancelWriting()
                 throw MovieExporterError.writerFailed(writer.error?.localizedDescription ?? "frame append failed")
             }
             progress(index + 1, frames.count)

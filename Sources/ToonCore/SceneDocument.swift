@@ -787,6 +787,9 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         var all = animationTracks
         all.removeAll { $0.targetID == targetID }
         animationTracks = all
+        if let index = characters?.firstIndex(where: { $0.id == targetID }) {
+            characters?[index].poseKeyframes = nil
+        }
         if let index = objects.firstIndex(where: { $0.id == targetID }),
            var rigging = objects[index].rigging {
             rigging.poseKeyframes = nil

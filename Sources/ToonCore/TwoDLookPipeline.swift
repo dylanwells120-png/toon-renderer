@@ -11,7 +11,7 @@ import Foundation
 // MARK: Palette
 
 /// A named production color. AI callers may write palette names
-/// ("glasslung:teal", "kai-hair", ...) anywhere a color is accepted.
+/// ("glasslung:teal-grey", "kai-hair", ...) anywhere a color is accepted.
 public struct TwoDPaletteColor: Codable, Equatable, Sendable {
     public var name: String
     public var hex: String
@@ -22,8 +22,84 @@ public struct TwoDPaletteColor: Codable, Equatable, Sendable {
     }
 
     public var vec4: Vec4 {
-        // Palette hexes are constants below; force-try is safe and tested.
+        // Palette colors are validated before they are stored on a document.
         try! TwoDColorValue.hex(hex).vec4()
+    }
+
+    public var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (hex.trimmingCharacters(in: .whitespaces).dropFirstIfHash().count == 6
+                || hex.trimmingCharacters(in: .whitespaces).dropFirstIfHash().count == 8)
+            && UInt64(hex.trimmingCharacters(in: .whitespaces).dropFirstIfHash(), radix: 16) != nil
+    }
+}
+
+private extension String {
+    func dropFirstIfHash() -> String {
+        hasPrefix("#") ? String(dropFirst()) : self
+    }
+}
+
+/// A project palette. Built-in templates are copied into a document, so
+/// editing one project never changes the built-in or any other project.
+public struct TwoDPalette: Codable, Equatable, Sendable {
+    public var name: String
+    public var colors: [TwoDPaletteColor]
+
+    public init(name: String, colors: [TwoDPaletteColor]) {
+        self.name = name
+        self.colors = colors
+    }
+
+    public static let glassLung = TwoDPalette(
+        name: "Glass Lung", colors: GlassLungPalette.colors)
+    public static let classicAnime = TwoDPalette(name: "Classic Anime", colors: [
+        .init(name: "ink", hex: "#17131A"),
+        .init(name: "skin", hex: "#F2C8A8"),
+        .init(name: "hair", hex: "#332337"),
+        .init(name: "shadow", hex: "#70465B"),
+        .init(name: "blue", hex: "#4D82B8"),
+        .init(name: "red", hex: "#D9515B"),
+        .init(name: "gold", hex: "#F2C45E"),
+        .init(name: "highlight", hex: "#FFF0D7"),
+    ])
+    public static let monochrome = TwoDPalette(name: "Monochrome", colors: [
+        .init(name: "ink", hex: "#111111"),
+        .init(name: "shadow", hex: "#444444"),
+        .init(name: "mid-grey", hex: "#888888"),
+        .init(name: "light-grey", hex: "#CCCCCC"),
+        .init(name: "paper", hex: "#F5F2EA"),
+    ])
+
+    public static let templates: [TwoDPalette] = [
+        .glassLung, .classicAnime, .monochrome,
+    ]
+
+    public static func template(named raw: String) -> TwoDPalette? {
+        let key = normalizedName(raw)
+        return templates.first { normalizedName($0.name) == key }
+            ?? templates.first { normalizedName($0.name.replacingOccurrences(of: " ", with: "-")) == key }
+    }
+
+    public static func normalizedName(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "glasslung:", with: "")
+            .replacingOccurrences(of: "glass-lung:", with: "")
+            .replacingOccurrences(of: "glass lung ", with: "")
+            .replacingOccurrences(of: " ", with: "-")
+            .replacingOccurrences(of: "_", with: "-")
+    }
+
+    public func color(named raw: String) -> TwoDPaletteColor? {
+        let key = Self.normalizedName(raw)
+        return colors.first { Self.normalizedName($0.name) == key }
+    }
+
+    public var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !colors.isEmpty && colors.count <= 128
+            && colors.allSatisfy(\.isValid)
+            && Set(colors.map { Self.normalizedName($0.name) }).count == colors.count
     }
 }
 
@@ -50,13 +126,7 @@ public enum GlassLungPalette {
 
     /// Resolves "teal-grey", "glasslung:teal-grey" or "Glass Lung Teal Grey".
     public static func color(named raw: String) -> TwoDPaletteColor? {
-        var key = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        for prefix in ["glasslung:", "glass-lung:", "glass lung "] where key.hasPrefix(prefix) {
-            key = String(key.dropFirst(prefix.count))
-        }
-        key = key.replacingOccurrences(of: " ", with: "-")
-            .replacingOccurrences(of: "_", with: "-")
-        return colors.first { $0.name == key }
+        TwoDPalette.glassLung.color(named: raw)
     }
 }
 

@@ -316,10 +316,18 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             }
         case "duplicate":
             let id = arguments["shot_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? activeShotID
+            if let id, id == activeShotID,
+               let index = project.shots.firstIndex(where: { $0.id == id }) {
+                project.shots[index].sceneDocument = document
+            }
             guard let id, let copy = project.duplicateShot(id) else {
                 throw StudioMCPError("The shot could not be duplicated.")
             }
             activeShotID = copy.id
+            document = copy.sceneDocument
+            if let projectURL = documentURL {
+                baseScene = try project.loadBaseScene(forShot: copy.id, relativeTo: projectURL)
+            }
         case "delete":
             guard arguments["confirm"]?.boolValue == true else {
                 throw StudioMCPError("Deleting a shot requires confirm=true.")
@@ -510,6 +518,9 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                                 to: outputURL,
                                 settings: evaluated.renderSettings,
                                 updateMeshes: !evaluated.sceneCharacters.isEmpty
+                                    || evaluated.objects.contains {
+                                        !($0.rigging?.poseKeyframes ?? []).isEmpty
+                                    }
                             )
                         }
                         completed += 1

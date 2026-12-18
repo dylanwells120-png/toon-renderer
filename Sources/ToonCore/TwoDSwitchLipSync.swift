@@ -305,7 +305,10 @@ extension TwoDSwitchLipSync {
             for index in offset..<min(offset + holdFrames, frameCount) {
                 slotCounts[analysis[index].viseme, default: 0] += 1
             }
-            let viseme = slotCounts.max { $0.value < $1.value }?.key ?? .closed
+            // Fixed viseme order makes ties deterministic across runs.
+            let viseme = TwoDViseme.allCases.max { a, b in
+                (slotCounts[a] ?? 0) < (slotCounts[b] ?? 0)
+            } ?? .closed
             counts[viseme, default: 0] += 1
             let childIndex = viseme.childIndex(childCount: childLayerIDs.count)
             if childIndex != lastIndex {

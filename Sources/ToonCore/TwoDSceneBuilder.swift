@@ -51,7 +51,7 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
         }
     }
 
-    public func vec4() throws -> Vec4 {
+    public func vec4(palette: TwoDPalette = .glassLung) throws -> Vec4 {
         switch self {
         case .components(let components):
             guard components.count == 3 || components.count == 4,
@@ -65,8 +65,8 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
                 components.count == 4 ? components[3] : 1
             )
         case .hex(let string):
-            if let palette = GlassLungPalette.color(named: string) {
-                return palette.vec4
+            if let color = palette.color(named: string) {
+                return color.vec4
             }
             var text = string.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("#") { text.removeFirst() }
@@ -167,7 +167,7 @@ public struct TwoDGradientSpec: Codable, Equatable, Sendable {
         self.stops = stops
     }
 
-    public func gradient() throws -> TwoDFillGradient {
+    public func gradient(palette: TwoDPalette = .glassLung) throws -> TwoDFillGradient {
         let kindName = (type ?? "linear").lowercased()
         let kind: TwoDGradientKind
         switch kindName {
@@ -188,7 +188,7 @@ public struct TwoDGradientSpec: Codable, Equatable, Sendable {
                     "fill_gradient stop offsets must be 0...1")
             }
             resolvedStops.append(TwoDGradientStop(
-                offset: stop.offset, color: try stop.color.vec4()))
+                offset: stop.offset, color: try stop.color.vec4(palette: palette)))
         }
         let result: TwoDFillGradient
         switch kind {
@@ -530,15 +530,15 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
 
     /// Converts the shape to cel strokes: fill scanlines first (if any),
     /// then the outline (unless fill-only).
-    public func strokes() throws -> [TwoDStroke] {
-        if type.lowercased() == "stroke" { return try artwork().strokes }
+    public func strokes(palette: TwoDPalette = .glassLung) throws -> [TwoDStroke] {
+        if type.lowercased() == "stroke" { return try artwork(palette: palette).strokes }
         let outline = try outlinePoints()
         let width = lineWidth ?? 4
         guard width.isFinite, width > 0, width <= 1000 else {
             throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
         }
         var result: [TwoDStroke] = []
-        let gradient = try fillGradient?.gradient()
+        let gradient = try fillGradient?.gradient(palette: palette)
         if fill != nil || gradient != nil {
             guard isAreaShape else {
                 throw TwoDSceneBuilderError.invalid(
@@ -547,7 +547,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             let fillColor: Vec4
             if let fill {
-                fillColor = try fill.vec4()
+                fillColor = try fill.vec4(palette: palette)
             } else {
                 fillColor = gradient?.stops.first?.color ?? Vec4(0, 0, 0, 1)
             }
@@ -564,7 +564,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             result.append(TwoDStroke(
                 points: points,
-                color: try (color ?? .hex("#000000")).vec4(),
+                color: try (color ?? .hex("#000000")).vec4(palette: palette),
                 width: width,
                 clipPoints: try resolvedClip()
             ))
@@ -578,7 +578,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     /// True paint artwork: fill becomes a filled polygon region (with
     /// optional two-tone shade), outline stays a stroke. This is what
     /// the scene builder and MCP draw store in the document.
-    public func artwork() throws -> (fills: [TwoDFill], strokes: [TwoDStroke]) {
+    public func artwork(
+        palette: TwoDPalette = .glassLung
+    ) throws -> (fills: [TwoDFill], strokes: [TwoDStroke]) {
         if type.lowercased() == "stroke" {
             guard fill == nil, shade == nil, fillGradient == nil else {
                 throw TwoDSceneBuilderError.invalid("stroke shapes take brush, not fill/shade")
@@ -619,7 +621,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             let stroke = TwoDStroke(
                 points: path,
-                color: try (color ?? .hex("#000000")).vec4(),
+                color: try (color ?? .hex("#000000")).vec4(palette: palette),
                 pressures: pointPressures,
                 brush: settings,
                 clipPoints: try resolvedClip())
@@ -635,7 +637,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
         }
         let clip = try resolvedClip()
-        let gradient = try fillGradient?.gradient()
+        let gradient = try fillGradient?.gradient(palette: palette)
         var fills: [TwoDFill] = []
         if fill != nil || gradient != nil {
             guard isAreaShape else {
@@ -645,7 +647,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             let fillColor: Vec4
             if let fill {
-                fillColor = try fill.vec4()
+                fillColor = try fill.vec4(palette: palette)
             } else {
                 fillColor = gradient?.stops.first?.color ?? Vec4(0, 0, 0, 1)
             }
@@ -656,7 +658,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             let region = TwoDFill(
                 points: outline,
                 color: fillColor,
-                shadeColor: try shade?.vec4(),
+                shadeColor: try shade?.vec4(palette: palette),
                 shadeOffset: offset,
                 gradient: gradient,
                 clipPoints: clip
@@ -695,7 +697,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             strokes.append(TwoDStroke(
                 points: points,
-                color: try (color ?? .hex("#000000")).vec4(),
+                color: try (color ?? .hex("#000000")).vec4(palette: palette),
                 width: width,
                 pressures: strokePressures,
                 brush: try brush?.settings(defaultSize: width),
@@ -941,7 +943,7 @@ public struct TwoDFXSpec: Codable, Equatable, Sendable {
         case positionKeys = "position_keys"
     }
 
-    public func settings() throws -> TwoDFXSettings {
+    public func settings(palette: TwoDPalette = .glassLung) throws -> TwoDFXSettings {
         guard let fxKind = TwoDFXKind.named(kind) else {
             throw TwoDSceneBuilderError.invalid(
                 "fx kind \"\(kind)\" is not rain, steam, flicker, glow or shadow_wipe")
@@ -970,7 +972,7 @@ public struct TwoDFXSpec: Codable, Equatable, Sendable {
         }
         let settings = TwoDFXSettings(
             kind: fxKind, amount: amount ?? 0.6, speed: speed ?? 1,
-            color: try color?.vec4(), amountKeyframes: keys,
+            color: try color?.vec4(palette: palette), amountKeyframes: keys,
             cycleFrames: cycleFrames ?? 192,
             positionKeyframes: positionKeysResolved)
         guard settings.isValid else {
@@ -1108,6 +1110,7 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
     public var startFrame: Int?
     public var endFrame: Int?
     public var backgroundColor: TwoDColorValue?
+    public var palette: TwoDPalette?
     public var camera: [TwoDCameraKeySpec]?
     public var look: TwoDLookSpec?
     public var layers: [TwoDLayerSpec]
@@ -1120,6 +1123,7 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
         startFrame: Int? = nil,
         endFrame: Int? = nil,
         backgroundColor: TwoDColorValue? = nil,
+        palette: TwoDPalette? = nil,
         camera: [TwoDCameraKeySpec]? = nil,
         look: TwoDLookSpec? = nil,
         layers: [TwoDLayerSpec]
@@ -1131,13 +1135,14 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
         self.startFrame = startFrame
         self.endFrame = endFrame
         self.backgroundColor = backgroundColor
+        self.palette = palette
         self.camera = camera
         self.look = look
         self.layers = layers
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, width, height, fps, layers, camera, look
+        case name, width, height, fps, layers, camera, look, palette
         case startFrame = "start_frame"
         case endFrame = "end_frame"
         case backgroundColor = "background_color"
@@ -1225,6 +1230,10 @@ public enum TwoDSceneBuilder {
             }
             endFrame = max(endFrame, key.frame)
         }
+        let palette = spec.palette ?? .glassLung
+        guard palette.isValid else {
+            throw TwoDSceneBuilderError.invalid("scene palette must have a name and 1...128 unique valid colors")
+        }
         var document = TwoDAnimationDocument(
             name: spec.name,
             width: spec.width ?? 1920,
@@ -1232,8 +1241,9 @@ public enum TwoDSceneBuilder {
             fps: spec.fps ?? 24,
             startFrame: startFrame,
             endFrame: endFrame,
-            backgroundColor: try spec.backgroundColor?.vec4() ?? Vec4(1, 1, 1, 1),
-            look: try spec.look?.look() ?? .none
+            backgroundColor: try spec.backgroundColor?.vec4(palette: palette) ?? Vec4(1, 1, 1, 1),
+            look: try spec.look?.look() ?? .none,
+            palette: palette
         )
         if let camera = spec.camera {
             let keys = try camera.map {
@@ -1252,7 +1262,7 @@ public enum TwoDSceneBuilder {
             var fxSettings: TwoDFXSettings?
             if layerSpec.kind == .fx {
                 fxSettings = try (layerSpec.fx
-                    ?? TwoDFXSpec(kind: "rain")).settings()
+                    ?? TwoDFXSpec(kind: "rain")).settings(palette: palette)
             } else if layerSpec.fx != nil {
                 throw TwoDSceneBuilderError.invalid(
                     "layer \"\(layerSpec.name)\" has fx settings but kind is not \"fx\"")
@@ -1298,7 +1308,7 @@ public enum TwoDSceneBuilder {
                 var fills: [TwoDFill] = []
                 for shape in celSpec.shapes {
                     do {
-                        let artwork = try shape.artwork()
+                        let artwork = try shape.artwork(palette: palette)
                         fills += artwork.fills
                         strokes += artwork.strokes
                     } catch let error as TwoDSceneBuilderError {
@@ -1400,7 +1410,8 @@ extension TwoDAnimationDocument {
         onLayer id: UUID,
         atFrame frame: Int,
         hold: Int = 2,
-        mode: DrawMode = .append
+        mode: DrawMode = .append,
+        palette: TwoDPalette? = nil
     ) throws -> Int {
         guard !shapes.isEmpty else {
             throw TwoDSceneBuilderError.invalid("draw needs at least one shape")
@@ -1426,10 +1437,19 @@ extension TwoDAnimationDocument {
                 "layer \"\(layers[layerIndex].name)\" is a switch layer and cannot be drawn on; draw on one of its child layers"
             )
         }
+        guard layers[layerIndex].kind != .fx else {
+            throw TwoDSceneBuilderError.invalid(
+                "layer \"\(layers[layerIndex].name)\" is an FX layer and cannot be drawn on"
+            )
+        }
+        guard frame <= TwoDAnimationDocument.maximumFrame,
+              hold - 1 <= TwoDAnimationDocument.maximumFrame - frame else {
+            throw TwoDSceneBuilderError.invalid("frame + hold runs past the maximum timeline")
+        }
         var strokes: [TwoDStroke] = []
         var fills: [TwoDFill] = []
         for shape in shapes {
-            let artwork = try shape.artwork()
+            let artwork = try shape.artwork(palette: palette ?? self.palette)
             fills += artwork.fills
             strokes += artwork.strokes
         }
@@ -1449,7 +1469,9 @@ extension TwoDAnimationDocument {
                 frame: frame,
                 strokes: (existing?.strokes ?? []) + strokes,
                 images: existing?.images ?? [],
-                fills: (existing?.fills ?? []) + fills
+                fills: (existing?.fills ?? []) + fills,
+                maskFills: existing?.maskFills ?? [],
+                patches: existing?.patches ?? []
             )
         case .replaceStrokes:
             cel = TwoDCel(
@@ -1457,7 +1479,9 @@ extension TwoDAnimationDocument {
                 frame: frame,
                 strokes: strokes,
                 images: existing?.images ?? [],
-                fills: fills
+                fills: fills,
+                maskFills: existing?.maskFills ?? [],
+                patches: existing?.patches ?? []
             )
         case .replaceCel:
             cel = TwoDCel(frame: frame, strokes: strokes, fills: fills)

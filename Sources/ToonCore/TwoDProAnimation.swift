@@ -937,6 +937,9 @@ extension TwoDAnimationDocument {
               settings.amountKeyframes.allSatisfy({
                   (startFrame...endFrame).contains($0.frame)
               }),
+              settings.positionKeyframes.allSatisfy({
+                  (startFrame...endFrame).contains($0.frame)
+              }),
               let index = layers.firstIndex(where: { $0.id == id }),
               layers[index].kind == .fx else { return false }
         layers[index].fx = settings

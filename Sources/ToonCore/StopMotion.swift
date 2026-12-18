@@ -63,7 +63,9 @@ public struct StopMotionAnimator: Equatable, Sendable {
             let sway = motion.swayY * Float(sin(angle))
             let nod = motion.nodX * Float(sin(angle * 2.0))
             let delta = Mat4.translation(Vec3(0, bob, 0)) * Mat4.rotationY(sway) * Mat4.rotationX(nod)
-            copy.instances[index].worldMatrix = delta * copy.instances[index].worldMatrix
+            // Apply the motion in the node's local space so it rotates
+            // around its own origin and keeps its placed translation.
+            copy.instances[index].worldMatrix = copy.instances[index].worldMatrix * delta
         }
         return copy
     }

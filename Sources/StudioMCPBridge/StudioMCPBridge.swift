@@ -229,7 +229,9 @@ public enum StudioBridgeClient {
             &noSignal,
             socklen_t(MemoryLayout<Int32>.size)
         )
-        var timeout = timeval(tv_sec: 60, tv_usec: 0)
+        // Long live tools (movie export, sequence renders) can run for
+        // minutes before the app replies; allow a long idle wait.
+        var timeout = timeval(tv_sec: 3600, tv_usec: 0)
         _ = setsockopt(
             descriptor,
             SOL_SOCKET,

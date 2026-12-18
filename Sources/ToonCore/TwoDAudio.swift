@@ -1016,9 +1016,17 @@ public enum TwoDAudioPeaks {
                 atTimelineFrame: clip.startFrame + offset) else {
                 return TwoDAudioPeak()
             }
-            let index = min(
-                sourcePeaks.count - 1,
-                max(0, sourceFrame * sourcePeaks.count / sourceFrames))
+            let index: Int
+            if clip.sourceDurationFrames > 0 {
+                index = min(
+                    sourcePeaks.count - 1,
+                    max(0, sourceFrame * sourcePeaks.count / sourceFrames))
+            } else {
+                // Source length not probed yet: spread the peaks across the clip.
+                index = min(
+                    sourcePeaks.count - 1,
+                    max(0, offset * sourcePeaks.count / max(clip.durationFrames, 1)))
+            }
             return sourcePeaks[index]
         }
     }
