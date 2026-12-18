@@ -62,6 +62,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private var lookButton: NSButton?
     private let frameField = NSTextField(string: "0")
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
+    private let timingChartCheckbox = NSButton(checkboxWithTitle: "Timing Chart", target: nil, action: nil)
+    private let guidesCheckbox = NSButton(checkboxWithTitle: "Guides", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
     private let switchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -1519,9 +1521,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         canvasView.selectedLayerID = selectedLayerID
         canvasView.currentFrame = currentFrame
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
+        canvasView.stagingGuides = guidesCheckbox.state == .on ? .all : []
         exposureSheet.document = document
         exposureSheet.selectedLayerID = selectedLayerID
         exposureSheet.currentFrame = currentFrame
+        exposureSheet.showTimingChart = timingChartCheckbox.state == .on
         updateAudioControls()
         updateFrameControls()
         updateTimingFields()
@@ -1603,7 +1607,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         return document.audioTimeline.clip(id: selectedAudioClipID)?.clip
     }
 
-    /// Apply an audio edit with one undo entry.
+    /// Apply an audio edit with one undo entry. Returns true when the
+    /// edit changed the document.
     @discardableResult
     private func applyAudioEdit(_ edit: (inout TwoDAnimationDocument) -> Bool) -> Bool {
         let previous = document
@@ -2784,6 +2789,16 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         onionCheckbox.target = self
         onionCheckbox.action = #selector(onionSkinChanged)
 
+        StudioTheme.styleCheckbox(timingChartCheckbox)
+        timingChartCheckbox.toolTip = "Show timing-chart spacing numbers between key cels on the selected layer"
+        timingChartCheckbox.target = self
+        timingChartCheckbox.action = #selector(timingChartChanged)
+
+        StudioTheme.styleCheckbox(guidesCheckbox)
+        guidesCheckbox.toolTip = "Show staging guides: rule of thirds, centre cross, action-safe (90%) and title-safe (80%) areas"
+        guidesCheckbox.target = self
+        guidesCheckbox.action = #selector(stagingGuidesChanged)
+
         StudioTheme.stylePopup(switchPopup)
         switchPopup.target = self
         switchPopup.action = #selector(switchPopupChanged)
@@ -3394,6 +3409,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             labeledControl("Frame", frameField),
             makeSeparator(),
             onionCheckbox,
+            timingChartCheckbox,
+            guidesCheckbox,
             labeledControl("Brush", brushWidthField),
             colorWell,
             makeSeparator(),
@@ -3431,6 +3448,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         exposureSheet.onRemoveSwitchKey = { [weak self] layerID, frame in
             self?.removeSwitchKey(switchLayerID: layerID, atFrame: frame)
+        }
+        exposureSheet.onSetCelRole = { [weak self] layerID, celFrame, role in
+            self?.setCelRole(role, forLayer: layerID, atFrame: celFrame)
         }
         let exposureContainer = NSView()
         exposureContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -3761,6 +3781,27 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
     }
 
+    @objc private func timingChartChanged() {
+        exposureSheet.showTimingChart = timingChartCheckbox.state == .on
+    }
+
+    @objc private func stagingGuidesChanged() {
+        canvasView.stagingGuides = guidesCheckbox.state == .on ? .all : []
+    }
+
+    /// Sets or clears a dope-sheet pose mark (Key X / Breakdown B /
+    /// Inbetween () on the cel at `frame`, with undo.
+    private func setCelRole(_ role: TwoDCelRole?, forLayer layerID: UUID, atFrame frame: Int) {
+        guard document.layers.contains(where: {
+            $0.id == layerID && $0.cels.contains(where: { $0.frame == frame })
+        }) else { return }
+        guard document.celRole(forLayer: layerID, atFrame: frame) != role else { return }
+        let previous = document
+        guard document.setCelRole(role, forLayer: layerID, atFrame: frame) else { return }
+        recordUndo(previous)
+        markChanged()
+    }
+
     @objc private func brushSettingsChanged() {
         canvasView.brushColor = vec4(from: colorWell.color)
         guard let width = Float(brushWidthField.stringValue), width.isFinite, width > 0 else {
@@ -4065,6 +4106,7 @@ private final class TwoDCanvasView: NSView {
     var selectedLayerID: UUID? { didSet { needsDisplay = true } }
     var currentFrame = 0 { didSet { needsDisplay = true } }
     var onionSkinEnabled = true { didSet { needsDisplay = true } }
+    var stagingGuides: StagingGuideOptions = [] { didSet { needsDisplay = true } }
     var brushColor = Vec4(0, 0, 0, 1)
     var tool: TwoDDrawingTool = .greasePencil
     var brushSettings = TwoDBrushKind.greasePencil.defaultSettings
@@ -4196,8 +4238,47 @@ private final class TwoDCanvasView: NSView {
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
         }
         drawFilmLook(in: rect)
+        drawStagingGuides(in: rect)
         drawBrushCursor()
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Rule-of-thirds, centre cross and action/title-safe guides drawn
+    /// in stage space over the finished frame (not part of the export).
+    private func drawStagingGuides(in rect: NSRect) {
+        let lines = StagingGuides.lines(
+            width: document.width, height: document.height, options: stagingGuides)
+        guard !lines.isEmpty else { return }
+        let sx = rect.width / CGFloat(max(document.width, 1))
+        let sy = rect.height / CGFloat(max(document.height, 1))
+        func point(_ p: TwoDPoint) -> NSPoint {
+            NSPoint(x: rect.minX + CGFloat(p.x) * sx, y: rect.minY + CGFloat(p.y) * sy)
+        }
+        for line in lines {
+            let color: NSColor
+            let width: CGFloat
+            switch line.kind {
+            case .third:
+                color = NSColor.systemOrange.withAlphaComponent(0.45); width = 1
+            case .center:
+                color = NSColor.white.withAlphaComponent(0.28); width = 1
+            case .actionSafe:
+                color = NSColor.systemTeal.withAlphaComponent(0.55); width = 1
+            case .titleSafe:
+                color = NSColor.systemTeal.withAlphaComponent(0.30); width = 1
+            case .horizon:
+                color = NSColor.white.withAlphaComponent(0.2); width = 1
+            }
+            let path = NSBezierPath()
+            path.move(to: point(line.start))
+            path.line(to: point(line.end))
+            path.lineWidth = width
+            if line.isDashed {
+                path.setLineDash([4, 4], count: 2, phase: 0)
+            }
+            color.setStroke()
+            path.stroke()
+        }
     }
 
     /// Canvas approximation of the film finish: grade wash, vignette,
@@ -4969,6 +5050,7 @@ private final class TwoDExposureSheetView: NSView {
     var onAdjustHold: ((UUID, Int, Int) -> Void)?
     var onSetSwitchChild: ((UUID, Int, UUID) -> Void)?
     var onRemoveSwitchKey: ((UUID, Int) -> Void)?
+    var onSetCelRole: ((UUID, Int, TwoDCelRole?) -> Void)?
 
     var document = TwoDAnimationDocument() {
         didSet {
@@ -4976,6 +5058,12 @@ private final class TwoDExposureSheetView: NSView {
             rowsView.document = document
             needsDisplay = true
             needsLayout = true
+        }
+    }
+    var showTimingChart = false {
+        didSet {
+            guard oldValue != showTimingChart else { return }
+            rowsView.showTimingChart = showTimingChart
         }
     }
     var selectedLayerID: UUID? {
@@ -5033,6 +5121,9 @@ private final class TwoDExposureSheetView: NSView {
         }
         rowsView.onRemoveSwitchKey = { [weak self] layerID, frame in
             self?.onRemoveSwitchKey?(layerID, frame)
+        }
+        rowsView.onSetCelRole = { [weak self] layerID, celFrame, role in
+            self?.onSetCelRole?(layerID, celFrame, role)
         }
         scrollView.documentView = rowsView
         addSubview(scrollView)
@@ -5150,6 +5241,8 @@ private final class TwoDExposureRowsView: NSView {
     var onAdjustHold: ((UUID, Int, Int) -> Void)?
     var onSetSwitchChild: ((UUID, Int, UUID) -> Void)?
     var onRemoveSwitchKey: ((UUID, Int) -> Void)?
+    var onSetCelRole: ((UUID, Int, TwoDCelRole?) -> Void)?
+    var showTimingChart = false { didSet { needsDisplay = true } }
 
     let labelWidth: CGFloat = 124
     let rowHeight: CGFloat = 22
@@ -5266,6 +5359,40 @@ private final class TwoDExposureRowsView: NSView {
                         height: dotSize
                     )
                 ).fill()
+                if let role = cel.role {
+                    let attributes: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.monospacedSystemFont(ofSize: 9, weight: .bold),
+                        .foregroundColor: role == .key ? NSColor.labelColor
+                            : (role == .breakdown ? NSColor.systemTeal : NSColor.secondaryLabelColor),
+                    ]
+                    (role.symbol as NSString).draw(
+                        at: NSPoint(x: startX + 3, y: y + 2),
+                        withAttributes: attributes)
+                }
+            }
+
+            // Timing chart overlay: spacing numbers between key cels
+            // (or all cels when no keys are marked) on this layer.
+            if showTimingChart, sortedCels.count >= 2 {
+                let keyFrames = sortedCels.filter { $0.role == .key }.map(\.frame)
+                let frames = keyFrames.count >= 2 ? keyFrames : sortedCels.map(\.frame)
+                for pair in zip(frames, frames.dropFirst()) {
+                    let start = pair.0, end = pair.1
+                    guard end - start >= 2 else { continue }
+                    let group = sortedCels.map(\.frame).filter { $0 >= start && $0 <= end }
+                    guard let spacing = TwoDTimingChart.spacingText(frames: group),
+                          slot * CGFloat(end - start) > 26 else { continue }
+                    let midX = (slotCenterX(for: start, in: width) + slotCenterX(for: end, in: width)) / 2
+                    let attributes: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular),
+                        .foregroundColor: StudioTheme.textSecondary,
+                    ]
+                    let text = spacing as NSString
+                    let size = text.size(withAttributes: attributes)
+                    text.draw(
+                        at: NSPoint(x: midX - size.width / 2, y: y + rowHeight - 11),
+                        withAttributes: attributes)
+                }
             }
 
             if let drag = dragState, drag.layerID == layer.id, drag.delta != 0,
@@ -5444,7 +5571,30 @@ private final class TwoDExposureRowsView: NSView {
         menu.addItem(.separator())
         add("Hold +1 Frame", #selector(contextIncreaseHold), enabled: exposed != nil)
         add("Hold −1 Frame", #selector(contextDecreaseHold), enabled: exposed != nil)
+        menu.addItem(.separator())
+        func addMark(_ title: String, _ action: Selector, _ role: TwoDCelRole?) {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.isEnabled = exposed != nil
+            entry.state = exposed?.role == role ? .on : .off
+            menu.addItem(entry)
+        }
+        addMark(TwoDCelRole.key.menuTitle, #selector(contextMarkKey), .key)
+        addMark(TwoDCelRole.breakdown.menuTitle, #selector(contextMarkBreakdown), .breakdown)
+        addMark(TwoDCelRole.inbetween.menuTitle, #selector(contextMarkInbetween), .inbetween)
+        addMark("Clear Pose Mark", #selector(contextClearPoseMark), nil)
         return menu
+    }
+
+    @objc private func contextMarkKey() { contextSetRole(.key) }
+    @objc private func contextMarkBreakdown() { contextSetRole(.breakdown) }
+    @objc private func contextMarkInbetween() { contextSetRole(.inbetween) }
+    @objc private func contextClearPoseMark() { contextSetRole(nil) }
+
+    private func contextSetRole(_ role: TwoDCelRole?) {
+        guard let layerID = contextLayerID, let celFrame = contextExposedFrame else { return }
+        onSelect?(contextFrame, layerID)
+        onSetCelRole?(layerID, celFrame, role)
     }
 
     @objc private func contextNewCel() {

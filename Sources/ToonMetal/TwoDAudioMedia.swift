@@ -312,8 +312,10 @@ public enum TwoDAudioMedia {
                 let pan = TwoDAudioMix.panGains(
                     pan: track.automatedPan(atTimelineFrame: timelineFrame))
                 let center = Float(0.70710678)
-                trackBuffer[index * 2] *= volume * pan.left / center
-                trackBuffer[index * 2 + 1] *= volume * pan.right / center
+                let leftGain = Float(volume) * Float(pan.left) / center
+                let rightGain = Float(volume) * Float(pan.right) / center
+                trackBuffer[index * 2] *= leftGain
+                trackBuffer[index * 2 + 1] *= rightGain
             }
             if track.effects.hasActiveEffects {
                 trackBuffer = TwoDAudioDSP.processChain(

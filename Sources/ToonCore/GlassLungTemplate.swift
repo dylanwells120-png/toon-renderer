@@ -244,13 +244,16 @@ public enum GlassLungTemplate {
                 + "(8–12). The exposure sheet at the bottom shows every "
                 + "cel as a bar — drag bars, or use Hold −/+, then press "
                 + "the amber Play button and watch. If a beat feels rushed, "
-                + "hold the key longer.",
+                + "hold the key longer. Right-click a cel to mark it Key (X), "
+                + "Breakdown (B) or Inbetween ((); switch on Timing Chart to "
+                + "read the spacing numbers between keys (even, slow in, slow out).",
             actions: [
                 "Drag cel bars on the exposure sheet to change holds.",
                 "Use Hold −/+ for exact frame counts.",
+                "Right-click cels and mark Key (X), Breakdown (B) and Inbetween ((); turn on Timing Chart to check spacing.",
                 "Press Play, then step frame by frame with the ‹ › buttons.",
             ],
-            feature: "Exposure sheet (bottom) + Hold −/+ + amber Play transport",
+            feature: "Exposure sheet (bottom) + Hold −/+ + amber Play transport + pose marks (X/B/() + Timing Chart spacing overlay",
             exampleSceneID: "approaching-shadow",
             tryIt: ["Drag one cel hold longer and Play", "Step frame by frame through a beat"]
         ),
@@ -647,10 +650,16 @@ public enum GlassLungTemplate {
                 + "Reference\u{2026} adds turnarounds, expression/pose/"
                 + "costume/environment sheets with tags and lock notes; "
                 + "matching references travel with generation requests "
-                + "so Kai never drifts.",
+                + "so Kai never drifts. The Guides checkbox overlays rule of "
+                + "thirds, centre cross and action/title-safe areas on the stage. "
+                + "Director Check also prints the shot checklist from The "
+                + "Fundamentals of Animation: automatic marks/holds/look checks "
+                + "plus manual prompts on staging, anticipation, arcs, "
+                + "follow-through, stop-motion timing, sound and editing.",
             actions: [
                 "Export a contact sheet of Sheet 10; check poses read in order.",
-                "Run Director Check; fix any continuity warning it names.",
+                "Turn on Guides and reframe a shot on a thirds line inside the action-safe area.",
+                "Run Director Check; fix any continuity warning it names and read the shot checklist.",
                 "Export layer passes at a discovery frame; open the character pass and confirm transparency.",
                 "Import a Kai reference sheet tagged kai; prepare a request and see the lock in the brief.",
             ],

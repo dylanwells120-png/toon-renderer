@@ -67,6 +67,17 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "Dope sheet marks, timing charts, staging guides and shot checklist",
+            body: """
+            These working methods follow The Fundamentals of Animation (dope sheet, walk cycles, staging and the director's pass).
+
+            - Pose marks: right-click a cel on the exposure sheet and choose Mark as Key (X), Breakdown (B) or Inbetween ((). The mark is stored in the .toon2d file and shows on the cel. A breakdown is the drawing that decides how the character moves between two keys.
+            - Timing Chart checkbox: shows spacing numbers between key cels (or all cels when no keys are marked) on the selected layer, like a timing chart on a dope sheet (even spacing, slow in, slow out).
+            - Guides checkbox: overlays the rule of thirds, centre cross, action-safe (90%) and title-safe (80%) areas on the stage. Guides show only in the studio, never in the export.
+            - Director Check (Copilot panel) reads the pose marks: it warns when keys far apart have no breakdown and when inbetweens have no key pose. It also prints the shot checklist: automatic checks for marks, hold lengths and film look, plus the book's manual questions on staging, anticipation, arcs, follow-through, stop-motion timing, sound and editing.
+            """
+        ),
+        Section(
             title: "Drawing tools",
             body: """
             Pick a tool in the Drawing Tools card (left sidebar of the 2D window; the active tool is highlighted amber) or press its key. Drawing happens on the selected layer's cel at the current frame — in the cel scenes, draw on the "Paint / fixes" layer so the artwork underneath stays clean. Undo is Cmd+Z, redo Cmd+Shift+Z.
@@ -169,7 +180,7 @@ public enum StudioGuide {
             On-device assists (no AI, work offline):
             - Blend Inbetween crossfades the two raster cels around the playhead and inserts the blend between them, splitting the hold. It is a dissolve, not a drawn inbetween — great for soft moves; paint over it to make it real.
             - Palette Cleanup pulls the current cel toward the Glass Lung palette with contrast and ink-line deepening, on a new Cleanup layer. Your original cel is never touched.
-            - Director Check reads the scene and lists plain-language notes: holds that freeze or strobe, no camera move, look off, empty layers, missing soundtrack, too few drawings for the duration — plus image-aware continuity warnings (palette drift, brightness flicker, silhouette/framing jumps, background changes) with frame numbers.
+            - Director Check reads the scene and lists plain-language notes: holds that freeze or strobe, missing breakdowns between marked keys, no camera move, look off, empty layers, missing soundtrack, too few drawings for the duration — plus image-aware continuity warnings (palette drift, brightness flicker, silhouette/framing jumps, background changes) with frame numbers. Below the notes it prints the shot checklist from The Fundamentals of Animation.
             - Export ▾ Contact Sheet Preview… renders every drawing on twos into one labelled sheet. Export ▾ Layer Passes… writes a transparent PNG per layer (alpha preserved) so one element can be revised alone. A layer can be masked by another layer's alpha (mask-from-alpha, invertible; the mask layer is not drawn) in canvas, preview and export.
             - Import ▾ Production Reference… adds turnaround/expression/pose/costume/environment sheets with tags + lock notes. Matching references auto-include in Copilot request packages; Glass Lung scenes start with Kai/Mara/environment locks.
             - API keys live in the environment or the macOS Keychain (Copilot panel). Passing api_key in an MCP tool call is deprecated and warned — clients may keep it in history.

@@ -717,6 +717,40 @@ public enum DirectorCheck {
                     + "Inbetween for a soft dissolve) or shorten the scene."))
         }
 
+        // Dope-sheet pose marks (The Fundamentals of Animation): when a
+        // scene uses marks, check that far-apart keys have a breakdown
+        // and that linking drawings sit between marked keys.
+        if document.hasPoseMarks {
+            for layer in drawingLayers {
+                let cels = layer.cels.sorted { $0.frame < $1.frame }
+                let marked = cels.compactMap { cel in cel.role.map { (frame: cel.frame, role: $0) } }
+                let keys = marked.filter { $0.role == .key }
+                let links = marked.filter { $0.role == .breakdown || $0.role == .inbetween }
+                if !links.isEmpty, keys.isEmpty {
+                    suggestions.append(.init(
+                        id: "no-key-marks-\(layer.id.uuidString.prefix(8))",
+                        severity: .tip,
+                        title: "\"\(layer.name)\" has inbetweens but no key poses",
+                        detail: "Mark the main storytelling drawings as Key (X) so the "
+                            + "Director Check can time them against the inbetweens."))
+                }
+                for pair in zip(keys, keys.dropFirst()) {
+                    let start = pair.0.frame, end = pair.1.frame
+                    guard end - start >= 4 else { continue }
+                    let hasBreakdown = links.contains { $0.frame > start && $0.frame < end }
+                    if !hasBreakdown {
+                        suggestions.append(.init(
+                            id: "key-gap-no-breakdown-\(layer.id.uuidString.prefix(8))-\(start)",
+                            severity: .tip,
+                            title: "Keys at frames \(start) and \(end) have no breakdown on \"\(layer.name)\"",
+                            detail: "Breakdowns show how the character moves between keys. "
+                                + "Draw or mark a Breakdown (B) or Inbetween (() between these "
+                                + "keys, or hold the key if the pause is intentional."))
+                    }
+                }
+            }
+        }
+
         if suggestions.isEmpty {
             suggestions.append(.init(
                 id: "all-good", severity: .tip,

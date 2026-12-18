@@ -169,6 +169,8 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
     public var maskFills: [TwoDMaskFill]
     /// Baked RGBA patches (smudge results), over mask fills, under strokes.
     public var patches: [TwoDRasterPatch]
+    /// Dope-sheet pose mark (key / breakdown / inbetween). Nil = unmarked.
+    public var role: TwoDCelRole?
 
     public init(
         id: UUID = UUID(),
@@ -177,7 +179,8 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         images: [TwoDRasterImage] = [],
         fills: [TwoDFill] = [],
         maskFills: [TwoDMaskFill] = [],
-        patches: [TwoDRasterPatch] = []
+        patches: [TwoDRasterPatch] = [],
+        role: TwoDCelRole? = nil
     ) {
         self.id = id
         self.frame = frame
@@ -186,12 +189,13 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         self.fills = fills
         self.maskFills = maskFills
         self.patches = patches
+        self.role = role
     }
 
-    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images, fills, maskFills, patches }
+    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images, fills, maskFills, patches, role }
 
     // Custom decoding so `.toon2d` files written before raster import
-    // (no `images` key) still load.
+    // (no `images` key) or pose marks (no `role` key) still load.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -201,6 +205,7 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         fills = try container.decodeIfPresent([TwoDFill].self, forKey: .fills) ?? []
         maskFills = try container.decodeIfPresent([TwoDMaskFill].self, forKey: .maskFills) ?? []
         patches = try container.decodeIfPresent([TwoDRasterPatch].self, forKey: .patches) ?? []
+        role = try container.decodeIfPresent(TwoDCelRole.self, forKey: .role)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -212,6 +217,7 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         try container.encode(fills, forKey: .fills)
         if !maskFills.isEmpty { try container.encode(maskFills, forKey: .maskFills) }
         if !patches.isEmpty { try container.encode(patches, forKey: .patches) }
+        if let role { try container.encode(role, forKey: .role) }
     }
 }
 
@@ -965,7 +971,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         layers[layerIndex].cels.append(
-            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images, fills: source.fills, maskFills: source.maskFills, patches: source.patches)
+            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images, fills: source.fills, maskFills: source.maskFills, patches: source.patches, role: source.role)
         )
         layers[layerIndex].cels.sort { $0.frame < $1.frame }
         return true

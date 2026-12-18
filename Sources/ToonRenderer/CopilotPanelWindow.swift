@@ -1208,6 +1208,34 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
                     .foregroundColor: StudioTheme.textSecondary,
                 ]))
         }
+        // Shot checklist from The Fundamentals of Animation: automatic
+        // checks read the scene, manual questions stay as prompts.
+        let checklist = ShotChecklist.review(context.document)
+        text.append(NSAttributedString(
+            string: "\nSHOT CHECKLIST — The Fundamentals of Animation\n",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: StudioTheme.textSecondary,
+            ]))
+        for item in checklist {
+            let marker = item.status.marker + " "
+            text.append(NSAttributedString(
+                string: marker + item.title + "\n",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 12,
+                                         weight: item.status == .todo ? .semibold : .regular),
+                    .foregroundColor: item.status == .todo
+                        ? StudioTheme.accent : StudioTheme.textPrimary,
+                ]))
+            if !item.detail.isEmpty {
+                text.append(NSAttributedString(
+                    string: "   " + item.detail + "\n",
+                    attributes: [
+                        .font: StudioTheme.bodyFont,
+                        .foregroundColor: StudioTheme.textSecondary,
+                    ]))
+            }
+        }
         directorView.textStorage?.setAttributedString(text)
         directorView.scrollToBeginningOfDocument(nil)
         setStatus("Director check: \(suggestions.count) note(s) for "

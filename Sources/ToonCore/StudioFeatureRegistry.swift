@@ -59,6 +59,10 @@ public enum StudioFeatureRegistry {
         f("holds", "Hold −/+ timing on twos", "2D stage", [6]),
         f("scene-timing", "FPS / Start / End + Apply Timing", "2D stage", [6]),
         f("onion-skin", "Onion skin (2 previous + next)", "2D stage", [4]),
+        f("pose-marks", "Dope-sheet pose marks: Key (X), Breakdown (B), Inbetween (() on cels", "2D stage", [6]),
+        f("timing-chart", "Timing Chart overlay: spacing numbers between key cels", "2D stage", [6]),
+        f("staging-guides", "Staging guides: rule of thirds, centre cross, action-safe and title-safe areas", "Import, camera & look", [8, 23]),
+        f("shot-checklist", "Shot checklist from The Fundamentals of Animation in Director Check", "Review", [23]),
         f("layer-manage", "Add/Delete/Show-Hide layers, opacity, back-to-front order", "2D stage", [7, 14]),
         // Drawing
         f("brush-ink", "Brush (B) ink with pressure taper", "Drawing", [3, 13]),
