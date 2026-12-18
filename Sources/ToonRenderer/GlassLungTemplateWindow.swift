@@ -1,6 +1,8 @@
 #if os(macOS)
 import AppKit
 import ToonCore
+import ToonMetal
+import UniformTypeIdentifiers
 
 /// The Glass Lung episode template/guide, opened when starting a new 2D
 /// anime project (New Project picker, File ▸ New 2D Anime Project…, the
@@ -21,6 +23,25 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var sceneButtons: [NSButton] = []
+    private var progressLabel: NSTextField?
+    private var assembleButton: NSButton?
+
+    /// Course progress, persisted between launches.
+    private static let progressKey = "GlassLungTemplateCourseProgress"
+    private var progress: GlassLungTemplate.CourseProgress {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: Self.progressKey),
+                  let decoded = try? JSONDecoder().decode(
+                    GlassLungTemplate.CourseProgress.self, from: data)
+            else { return .init() }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: Self.progressKey)
+            }
+        }
+    }
 
     func show() {
         if let window {
@@ -78,6 +99,88 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
 
     @objc private func startFromTemplateAction() {
         onStartFromTemplate?()
+    }
+
+    @objc private func lessonCheckboxAction(_ sender: NSButton) {
+        guard GlassLungTemplate.lessons.indices.contains(sender.tag) else { return }
+        var updated = progress
+        updated.setComplete(
+            sender.state == .on,
+            lesson: GlassLungTemplate.lessons[sender.tag])
+        progress = updated
+        progressLabel?.stringValue =
+            "Beginner course: \(updated.summary) — tick lessons off below as you do them."
+    }
+
+    @objc private func openExampleAction(_ sender: NSButton) {
+        guard GlassLungTemplate.lessons.indices.contains(sender.tag),
+              let sceneID = GlassLungTemplate.lessons[sender.tag].exampleSceneID,
+              let scene = GlassLungTemplate.scenes.first(where: { $0.id == sceneID })
+        else { return }
+        onOpenScene?(scene)
+    }
+
+    /// Assemble Episode: render every openable scene in story order to
+    /// one MP4 (1280x720), off the main actor, with a completion alert.
+    @objc private func assembleEpisodeAction() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.nameFieldStringValue = "glass-lung-ep01-assembly.mp4"
+        panel.message = "Assemble \(GlassLungTemplate.assemblyScenes.count) scenes in story order into one episode movie (silent; per-scene audio is not mixed in assembly yet)."
+        guard panel.runModal() == .OK, let outputURL = panel.url else { return }
+
+        var renders: [TwoDLookMedia.EpisodeSceneRender] = []
+        var missing: [String] = []
+        for scene in GlassLungTemplate.assemblyScenes {
+            guard let url = Self.sampleURL(for: scene),
+                  let document = try? TwoDAnimationDocument.load(from: url)
+            else {
+                missing.append(scene.title)
+                continue
+            }
+            renders.append(.init(
+                document: document,
+                documentDirectory: url.deletingLastPathComponent()))
+        }
+        guard !renders.isEmpty else {
+            showAlert(
+                title: "No scenes found",
+                message: "Could not find the template scenes in samples/. "
+                    + "Update Toon Studio to reinstall them.")
+            return
+        }
+        assembleButton?.isEnabled = false
+        assembleButton?.title = "Assembling…"
+        let sceneCount = renders.count
+        Task { @MainActor in
+            do {
+                try await Task.detached {
+                    try TwoDLookMedia.exportEpisode(
+                        scenes: renders, movieURL: outputURL, overwrite: true)
+                }.value
+                assembleButton?.isEnabled = true
+                assembleButton?.title = "Assemble Episode…"
+                showAlert(
+                    title: "Episode Assembled",
+                    message: "\(outputURL.path)\n\(sceneCount) scenes in story order."
+                        + (missing.isEmpty ? "" : "\nSkipped (not found): \(missing.joined(separator: ", "))"))
+            } catch {
+                assembleButton?.isEnabled = true
+                assembleButton?.title = "Assemble Episode…"
+                showAlert(title: "Assembly Failed", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func showAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
+        }
     }
 
     @objc private func openSceneAction(_ sender: NSButton) {
@@ -138,12 +241,31 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
             "New 1920×1080 / 24 fps scene: Background, Cels and Paint / fixes "
             + "layers, Glass Lung Look on"
 
+        let assemble = ThemedButton(
+            title: "Assemble Episode…",
+            target: self, action: #selector(assembleEpisodeAction))
+        assemble.image = NSImage(
+            systemSymbolName: "film.stack",
+            accessibilityDescription: "Render every scene in story order to one episode movie")
+        assemble.imagePosition = .imageLeading
+        StudioTheme.style(assemble, as: .secondary)
+        assemble.toolTip =
+            "Render all \(GlassLungTemplate.assemblyScenes.count) openable scenes "
+            + "in story order (~\(Int(GlassLungTemplate.assemblyDurationSeconds))s) "
+            + "to one MP4. Silent unless you attach per-scene audio first."
+        assembleButton = assemble
+
+        let progress = captionLabel(
+            "Beginner course: \(self.progress.summary) — tick lessons off below as you do them.")
+        progressLabel = progress
+
         let header = NSStackView(views: [
             title,
             bodyLabel(GlassLungTemplate.logline),
             captionLabel(GlassLungTemplate.formatSummary),
             captionLabel(GlassLungTemplate.progressSummary),
-            startButton,
+            progress,
+            StudioTheme.row([startButton, assemble], spacing: StudioTheme.spacingS),
         ])
         header.orientation = .vertical
         header.alignment = .leading
@@ -154,7 +276,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
             title: "Episode scenes",
             content: sceneList()))
         stack.addArrangedSubview(section(
-            title: "Workflow: sheet to screen",
+            title: "Beginner course: make an anime start to finish",
             content: workflowList()))
         stack.addArrangedSubview(section(
             title: "Character locks",
@@ -253,21 +375,54 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         stack.spacing = StudioTheme.spacingM
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        for step in GlassLungTemplate.workflowSteps {
+        for (index, lesson) in GlassLungTemplate.lessons.enumerated() {
+            let checkbox = NSButton(
+                checkboxWithTitle: "", target: self,
+                action: #selector(lessonCheckboxAction(_:)))
+            checkbox.tag = index
+            checkbox.state = progress.isComplete(lesson) ? .on : .off
+            checkbox.toolTip = "Mark lesson \(lesson.id) done"
+            StudioTheme.styleCheckbox(checkbox)
+
             let heading = NSTextField(
-                labelWithString: "\(step.id). \(step.title)")
+                labelWithString: "Lesson \(lesson.id). \(lesson.title)")
             heading.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
             heading.textColor = StudioTheme.textPrimary
-            let feature = captionLabel("In the studio: \(step.feature)")
+            let goal = captionLabel(lesson.goal)
+            goal.textColor = StudioTheme.accent
+
+            var views: [NSView] = [
+                StudioTheme.row([checkbox, heading], spacing: StudioTheme.spacingS),
+                goal,
+                bodyLabel(lesson.detail),
+            ]
+            for action in lesson.actions {
+                views.append(bodyLabel("•  \(action)"))
+            }
+            let feature = captionLabel("In the studio: \(lesson.feature)")
             feature.textColor = StudioTheme.accent
-            let stepStack = NSStackView(views: [
-                heading, bodyLabel(step.detail), feature,
-            ])
-            stepStack.orientation = .vertical
-            stepStack.alignment = .leading
-            stepStack.spacing = StudioTheme.spacingXS
-            stack.addArrangedSubview(stepStack)
-            stepStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            views.append(feature)
+            if let sceneID = lesson.exampleSceneID,
+               let scene = GlassLungTemplate.scenes.first(where: { $0.id == sceneID }),
+               scene.sampleFile != nil {
+                let open = ThemedButton(
+                    title: "Open example: \(scene.title)",
+                    target: self, action: #selector(openExampleAction(_:)))
+                open.tag = index
+                open.image = NSImage(
+                    systemSymbolName: "play.rectangle",
+                    accessibilityDescription: "Open the \(scene.title) example scene")
+                open.imagePosition = .imageLeading
+                StudioTheme.style(open, as: .secondary)
+                open.toolTip = "Open \(scene.sampleFile ?? "") in the 2D window"
+                views.append(open)
+            }
+            let lessonStack = NSStackView(views: views)
+            lessonStack.orientation = .vertical
+            lessonStack.alignment = .leading
+            lessonStack.spacing = StudioTheme.spacingXS
+            stack.addArrangedSubview(lessonStack)
+            lessonStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         return stack
     }

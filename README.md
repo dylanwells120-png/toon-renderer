@@ -44,8 +44,8 @@ Delete to remove the cel at the selected frame, and right-click a cell for
 The 2D window keeps the top toolbar to two grouped rows in a panel bar:
 file, layer and **Import ▾** / **Export ▾** commands with **Help** pinned
 right, then cel, hold, mirror-lag and look commands. Toolbar buttons are
-icon-only — hover any icon and a tooltip names the action (with its
-shortcut where it has one); sidebar cards keep their text labels. The left
+icon-only — hover any icon and an instant label names the action
+(0.35s, custom themed tooltip; native tooltips were too slow/suppressed); sidebar cards keep their text labels. The left
 sidebar is a scrolling stack of titled cards — Layers, Switch Layer, Layer
 Transform, Drawing Tools, Glass Lung Palette. Dragging the dividers resizes
 the sidebar, canvas and timeline panels. Playback and timing controls sit in
@@ -76,7 +76,8 @@ warm-amber accent reserved for primary actions (New Project, Play),
 selection (active drawing tool, Glass Lung Look, camera view), palette
 selection rings, and timeline/exposure-sheet playheads. Toolbars are
 icon-only square buttons grouped with separators; hovering an icon shows
-a tooltip naming the action, and every control has a tooltip,
+an instant themed label naming the action (custom HoverTooltip, 0.35s —
+native AppKit tooltips wait ~2s and can be suppressed),
 side panels are titled section cards on an 8pt spacing grid, and the
 canvas surround is darker than the panels so artwork pops. Both windows,
 the inspector, movie assembly/preview, and the Help guide share the theme;
@@ -125,13 +126,18 @@ look, export, MCP, and updating. Guide content lives in
 project — **New Project → 2D Anime Project…**, **File ▸ New 2D Anime
 Project…** (Cmd+Option+N), the **Template** button at the top of the 2D
 window, or **Help ▸ Glass Lung Template** any time — opens the Glass Lung
-episode as a template/guide window: episode overview and format, every
-scene with an honest status chip (finished clip / cel artwork complete /
-key cels, inbetweens pending / timing reference / not started), the
-9-step sheet-to-screen workflow, character locks, and the palette.
-**Open Scene** loads a shipped cel scene (or Sheets 13–15 timing
-reference) straight into the 2D window, resolving `samples/` from the app
-bundle, `~/Developer/toon-renderer/samples`, or the working directory.
+episode as a template/guide window, set up as if made from scratch:
+episode overview and format, every scene with an honest status chip, a
+12-lesson beginner course (story/boards → character locks → key cels →
+inbetweens → import → exposure timing → layers/paint → camera/parallax →
+look → sound/lip sync → export → assemble episode; plain-language
+what/why, exact clicks, Open example per lesson, tick-off checkboxes with
+progress saved between launches), character locks, and the palette.
+**Open Scene** loads any shipped scene straight into the 2D window,
+resolving `samples/` from the app bundle, `~/Developer/toon-renderer/samples`,
+or the working directory. **Assemble Episode…** renders every openable
+scene in story order into one 1280×720 MP4 (silent; per-scene audio is
+mixed on scene export, assembly audio is a later pass).
 **Start from Template** creates a fresh scene preconfigured like Glass
 Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers,
 wall-dark stage, Glass Lung Look on. Template content/model:
@@ -140,12 +146,16 @@ wall-dark stage, Glass Lung Look on. Template content/model:
 `Sources/ToonRenderer/GlassLungTemplateWindow.swift`. Plain 2D/3D
 production starts are unchanged.
 
-**Cel scenes (the real art):** generated cel-by-cel artwork ships as
-openable scenes — `samples/glass-lung-catwalk-cels.toon2d` (8 cels,
-keys + inbetweens, 128 frames), `samples/glass-lung-sheet10-cels.toon2d`
-(8 cels, 116 frames), `samples/glass-lung-sheet11-cels.toon2d` and
-`samples/glass-lung-sheet12-cels.toon2d` (4 key cels each, inbetweens
-pending). Cel JPEGs (1920×1080) live in `samples/glass-lung-cels/<scene>/`
+**Cel scenes (the real art):** every scene that exists ships as an
+openable cel scene. The 7 finished clips are also set up from scratch as
+cel animations — `samples/glass-lung-{cold-open,mirror-anomaly,transit,
+plant-7,glass-slide,archive,tearing-wall}-cels.toon2d`, frames extracted
+at 4 drawings/sec (1280×720 JPEGs, 6-frame holds, timing matches the
+clip; labelled "cels from finished clip" so nobody mistakes extraction
+for hand keys). Generated cel-by-cel artwork: catwalk (8 cels, 128f),
+Sheet 10 (8 cels, 116f), Sheets 11/12 (4 key cels each, inbetweens
+pending), Sheet 13 Stairwell Flight (8 cels, 108f). Cel JPEGs live in
+`samples/glass-lung-cels/<scene>/` (~40MB total)
 and are referenced relative to the `.toon2d`, so keep them together.
 Each scene has a full-frame **Cels** layer with timing-chart holds, an
 empty **Paint / fixes** layer on top for brush work, the Glass Lung look
@@ -182,7 +192,7 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   The canvas previews grain/weave/vignette/grade (halation is a wash in
   preview, a real blurred glow in export).
 - **Export ▾ → Movie…** renders every frame to a PNG sequence
-  (`<movie>-frames/` beside the MP4) and encodes a silent H.264 MP4 with
+  (`<movie>-frames/` beside the MP4) and encodes a H.264 MP4 (soundtrack mixed in when attached via Import ▾ → Audio…) with
   raster cels, paint fills, camera/parallax, and the film look applied.
   Add sound in an editor; 2D audio tracks are not in this batch.
 - Paint is real filled regions now (with an optional two-tone `shade`
@@ -441,7 +451,7 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `layer_parallax` multiplane factors.
 - `studio_2d_set_look` — `look: "glass-lung" | "none" | {grain,
   gate_weave, halation, vignette, grade, saturation, contrast, seed}`.
-- `studio_2d_export_movie` — PNG sequence + silent H.264 MP4 with
+- `studio_2d_export_movie` — PNG sequence + H.264 MP4 (soundtrack mixed in when attached via Import ▾ → Audio…) with
   fills/camera/look (live and headless). Without `path`, returns the
   render plan only.
 - `studio_2d_build_scene` scenes may also carry `camera`, `look`, and
@@ -952,16 +962,27 @@ and builds do not verify runtime shader compilation or sustained performance):
     Paint-fixes layers and the Glass Lung Look on (amber toggle).
     Unsaved work prompts before either replaces the open document.
 18. Icon-only toolbars (0.8.2): both windows' toolbars and transport bars
-    show icons only (no text labels); hovering any icon shows a tooltip
+    show icons only (no text labels); hovering any icon shows a label
     naming the action. 2D: New Project is the amber square, Import/Export
     are tray icons with a chevron, Template (sparkles) and Help (?) sit
     top-right, Glass Lung Look is solid amber while on, Hold readout and
     Lag field remain. Main window: transform-mode segments are icons with
     per-segment tooltips. Sidebar cards still show text labels.
+19. Template course + cel clips + hover labels (0.10.0): hover any
+    toolbar icon — a themed label appears after ~0.35s naming the button
+    (also drawing tools and palette swatches); it hides on exit/click and
+    never blocks clicking. **New Project → 2D Anime Project…** opens the
+    template: all 7 finished clips show "cel version in studio" with
+    **Open Scene** (e.g. Cold Open plays 60 extracted cels over 15s),
+    Sheet 13 is cel-complete, and the 12-lesson beginner course has
+    checkboxes (tick one, close/reopen — progress persists) and
+    **Open example** buttons. **Assemble Episode…** renders 14 scenes in
+    story order to one MP4 (~2:15, silent). In a scene, **Import ▾ →
+    Audio…** attaches a soundtrack and **Export ▾ → Movie…** mixes it in.
 
 ## What was verified, and what was not
 
-The 233 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
+The 234 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
 tests, 6 Metal tests and 2 bridge tests (244 total). They cover the 2D
 scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
 look-pipeline core math — palette, flood fill, camera/parallax,

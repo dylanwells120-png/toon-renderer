@@ -120,6 +120,9 @@ enum StudioTheme {
         button.imagePosition = .imageOnly
         button.toolTip = toolTip
         button.setAccessibilityLabel(toolTip)
+        if let themed = button as? ThemedButton {
+            themed.hoverText = toolTip
+        }
         style(button, as: kind)
     }
 
@@ -335,11 +338,116 @@ enum StudioTheme {
     }
 }
 
+/// Instant hover label for icon-only buttons. Native AppKit tooltips
+/// wait ~2 seconds (and can be suppressed entirely), which made the
+/// icon toolbar unreadable — Dylan hovered and saw nothing. This shows
+/// a themed floating label after a short 0.35s hover, next to the
+/// button, and hides on exit/click. It never takes mouse events, so it
+/// cannot interfere with clicking. Native `toolTip` stays set as the
+/// accessibility/fallback text.
+@MainActor
+final class HoverTooltip {
+    static let shared = HoverTooltip()
+    private var panel: NSPanel?
+    private var label: NSTextField?
+    private var timer: Timer?
+    private weak var pendingButton: NSButton?
+
+    func schedule(for button: NSButton, text: String) {
+        cancelPending()
+        guard !text.isEmpty else { return }
+        pendingButton = button
+        timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let button = self.pendingButton,
+                      button.window != nil else { return }
+                self.show(text: text, near: button)
+            }
+        }
+    }
+
+    func hide() {
+        cancelPending()
+        panel?.orderOut(nil)
+    }
+
+    private func cancelPending() {
+        timer?.invalidate()
+        timer = nil
+        pendingButton = nil
+    }
+
+    private func show(text: String, near button: NSButton) {
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        guard let label else { return }
+        label.stringValue = text
+        label.sizeToFit()
+        let padding = NSSize(width: 16, height: 8)
+        let size = NSSize(
+            width: label.frame.width + padding.width,
+            height: label.frame.height + padding.height)
+        label.frame = NSRect(
+            x: padding.width / 2, y: padding.height / 2,
+            width: label.frame.width, height: label.frame.height)
+        panel.setContentSize(size)
+
+        // Below the button, centered, clamped to the screen; above when
+        // there is no room below (bottom transport bars).
+        guard let window = button.window else { return }
+        let buttonRect = window.convertToScreen(
+            button.convert(button.bounds, to: nil))
+        let screen = window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame ?? buttonRect
+        var origin = NSPoint(
+            x: buttonRect.midX - size.width / 2,
+            y: buttonRect.minY - size.height - 6)
+        if origin.y < screen.minY {
+            origin.y = buttonRect.maxY + 6
+        }
+        origin.x = min(max(origin.x, screen.minX + 4),
+                       screen.maxX - size.width - 4)
+        panel.setFrameOrigin(origin)
+        panel.orderFrontRegardless()
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.ignoresMouseEvents = true
+        panel.hasShadow = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = StudioTheme.raised.cgColor
+        content.layer?.borderColor = StudioTheme.hairline.cgColor
+        content.layer?.borderWidth = 1
+        content.layer?.cornerRadius = 6
+        let label = NSTextField(labelWithString: "")
+        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.textColor = StudioTheme.textPrimary
+        content.addSubview(label)
+        panel.contentView = content
+        self.label = label
+        return panel
+    }
+}
+
 /// NSButton with hover feedback and a theme-driven selected state.
 /// Create buttons as `ThemedButton` wherever `StudioTheme.style` is used.
+/// Icon-only buttons (and any button with a toolTip) get the instant
+/// HoverTooltip label on hover.
 @MainActor
 final class ThemedButton: NSButton {
     var kind: StudioTheme.ButtonKind = .secondary
+    /// Text for the instant hover label; defaults to the native toolTip.
+    var hoverText: String?
     private var hovering = false
 
     override func updateTrackingAreas() {
@@ -356,11 +464,23 @@ final class ThemedButton: NSButton {
     override func mouseEntered(with event: NSEvent) {
         hovering = true
         refresh()
+        let text = hoverText ?? toolTip ?? ""
+        // Only label buttons whose meaning isn't already readable:
+        // icon-only buttons, plus any button given explicit hover text.
+        if !text.isEmpty, title.isEmpty || hoverText != nil {
+            HoverTooltip.shared.schedule(for: self, text: text)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         hovering = false
         refresh()
+        HoverTooltip.shared.hide()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        HoverTooltip.shared.hide()
+        super.mouseDown(with: event)
     }
 
     func refresh() {

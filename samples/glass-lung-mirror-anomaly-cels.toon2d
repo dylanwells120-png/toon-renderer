@@ -1,0 +1,1269 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 287,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_001.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 6,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_002.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 12,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_003.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 18,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_004.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_005.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 30,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_006.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 36,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_007.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 42,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_008.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 48,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006C",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_009.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D0",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 54,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006D",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_010.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D1",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 60,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006E",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_011.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D2",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 66,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E006F",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_012.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D3",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 72,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0070",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_013.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D4",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 78,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0071",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_014.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D5",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 84,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0072",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_015.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D6",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 90,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0073",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_016.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D7",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 96,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0074",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_017.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 102,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0075",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_018.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00D9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 108,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0076",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_019.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 114,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0077",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_020.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 120,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0078",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_021.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 126,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0079",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_022.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 132,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_023.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 138,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_024.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00DF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 144,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007C",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_025.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E0",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 150,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007D",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_026.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E1",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 156,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007E",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_027.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E2",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 162,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E007F",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_028.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E3",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 168,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0080",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_029.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E4",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 174,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0081",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_030.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E5",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 180,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0082",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_031.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E6",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 186,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0083",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_032.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E7",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 192,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0084",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_033.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 198,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0085",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_034.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00E9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 204,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0086",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_035.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00EA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 210,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0087",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_036.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00EB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 216,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0088",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_037.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00EC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 222,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0089",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_038.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00ED",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 228,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_039.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00EE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 234,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_040.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00EF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 240,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008C",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_041.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F0",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 246,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008D",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_042.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F1",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 252,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008E",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_043.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F2",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 258,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E008F",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_044.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F3",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 264,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0090",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_045.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F4",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 270,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0091",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_046.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F5",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 276,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0092",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_047.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F6",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 282,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E0093",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/mirror-anomaly/cel_048.jpg",
+              "id" : "404B0000-0000-4000-8000-5F71EB3E00F7",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-5F71EB3E0001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-5F71EB3E012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-5F71EB3E0002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Mirror Anomaly (cels from finished clip)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

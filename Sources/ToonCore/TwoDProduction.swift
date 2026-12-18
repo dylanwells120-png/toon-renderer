@@ -311,12 +311,13 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
         }
     }
 
-    /// The Glass Lung Ep01 library as of 2026-12-18: 7 finished clips (the
-    /// 1:42 cut-so-far), cel artwork for the catwalk and Sheets 10-12
-    /// (keys + inbetweens for catwalk/Sheet 10, keys only for 11/12; the
-    /// catwalk rendered video still blocked on the video limit), Sheets
-    /// 13-15 shape-drawn in the studio as timing reference, and Sheets
-    /// 16-27 not yet started. Sheet filenames
+    /// The Glass Lung Ep01 library: 7 finished clips (the 1:42
+    /// cut-so-far), each ALSO set up as an editable cel scene extracted
+    /// from the clip; cel artwork generated cel by cel for the catwalk
+    /// and Sheets 10-13 (keys + inbetweens for catwalk/Sheet 10/13, keys
+    /// only for 11/12; the catwalk rendered video still blocked on the
+    /// video limit), Sheets 14-15 shape-drawn as timing reference, and
+    /// Sheets 16-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
@@ -332,7 +333,9 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
         var scenes = done.map {
             EpisodeScene(
                 id: $0.0, title: $0.1, sheetFile: $0.2, clipFile: $0.3,
-                status: .done, durationSeconds: $0.4
+                sampleFile: "glass-lung-\($0.0)-cels.toon2d",
+                status: .done, durationSeconds: $0.4,
+                notes: "Finished clip, also set up from scratch as an editable cel scene: frames extracted at 4 drawings/sec with 6-frame holds in samples/glass-lung-\($0.0)-cels.toon2d (images in samples/glass-lung-cels/\($0.0)/), Paint / fixes layer on top, Glass Lung Look on. Open it to study or retime how the finished scene is built."
             )
         }
         scenes.append(EpisodeScene(
@@ -351,15 +354,15 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
             ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png",
              "glass-lung-sheet12-cels.toon2d",
              "Key cels only (4 keys, inbetweens pending) in samples/glass-lung-sheet12-cels.toon2d (images in samples/glass-lung-cels/sheet12-escape-attempt/): Kai crawls to the ACCESS 404-SUB door, latch close-up, door opens, slips into warm light. Shape sample glass-lung-escape-attempt.toon2d is timing reference only. No rendered clip yet."),
+            ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
+             "glass-lung-sheet13-cels.toon2d",
+             "Cel artwork complete: 4 keys + 3 inbetweens + creep-step breakdown in samples/glass-lung-sheet13-cels.toon2d (images in samples/glass-lung-cels/sheet13-stairwell-flight/): Kai runs the stairs gripping the railing, pivots on the wet grate, stops at a whirring sound. Shape sample glass-lung-stairwell-flight.toon2d is timing reference only. No rendered clip yet."),
         ]
         scenes += celScenes.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .cels, notes: $0.4)
         }
         let drawn: [(String, String, String, String, String)] = [
-            ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
-             "glass-lung-stairwell-flight.toon2d",
-             "Drawn in the studio: Kai runs down two flights gripping the rust railing, pivots on the wet landing grate, stops at a whirring sound from the corridor below. No rendered clip yet."),
             ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png",
              "glass-lung-lower-hatch.toon2d",
              "Drawn in the studio: Kai strains on the oval hatch wheel (rust flakes, iron grinding), steam hisses as it opens onto the warm pipe tunnel, climbs through and sits inside. No rendered clip yet."),

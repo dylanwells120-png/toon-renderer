@@ -1,0 +1,269 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 107,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-E80B1A870064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_001_stair_run.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-E80B1A870065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_001b_swing_corner.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-E80B1A870066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_002_pivot_corner.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 36,
+          "id" : "404B0000-0000-4000-8000-E80B1A870067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_002b_push_off.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 44,
+          "id" : "404B0000-0000-4000-8000-E80B1A870068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_003_uneven_breaths.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 60,
+          "id" : "404B0000-0000-4000-8000-E80B1A870069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_003b_skid_halt.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 68,
+          "id" : "404B0000-0000-4000-8000-E80B1A87006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_004_whirring_stop.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-E80B1A87006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet13-stairwell-flight/cel_004b_creep_step.jpg",
+              "id" : "404B0000-0000-4000-8000-E80B1A8700CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-E80B1A870001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-E80B1A87012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-E80B1A870002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Sheet 13 Stairwell Flight (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

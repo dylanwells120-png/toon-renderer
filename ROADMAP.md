@@ -294,3 +294,25 @@ rows. Also fixed the 0.7.0 Help guide build error
 that made the in-app update fail, and corrected `scripts/app_update.sh
 --check` so unpushed local commits do not trigger a rebuild/relaunch loop.
 Version bumped 0.8.2 → 0.9.0.
+
+## Template from scratch + hover labels + Sheet 13 (0.10.0, 2026-12-18)
+
+Dylan: Sheet 13 inbetweens; hover icon names were not popping up; the
+template must be set up as if made from scratch — every finished video
+clip also as a cel animation — so a beginner can learn anime start to
+finish, adding missing features. Done: Sheet 13 cel scene (8 cels, 108f,
+keys+inbetweens); all 7 finished clips extracted to editable cel scenes
+(4 drawings/sec, 1280x720 JPEGs, 6f holds, ~31MB added, labelled
+extracted); custom instant HoverTooltip (0.35s themed floating label on
+all icon buttons, drawing tools, palette; native toolTip kept as
+fallback); template is now a 12-lesson beginner course (what/why, exact
+clicks, Open example, tick-off progress persisted in UserDefaults);
+missing features added: Assemble Episode (all 14 openable scenes in
+story order to one 1280x720 MP4, streaming render) and scene soundtrack
+(Import ▾ → Audio…, stored relative in the .toon2d, mixed into movie
+export). Honest limits: assembly is silent (per-scene audio not yet
+mixed across scenes), extracted cels are 4/sec samples not hand keys,
+Sheets 11/12 inbetweens still pending. Version 0.9.0 → 0.10.0 build 18.
+234 ToonCore tests pass on Linux; macOS files parse. Needs Mac eyeball:
+hover label position/timing, template course layout, assemble render
+time/output, audio mux.

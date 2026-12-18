@@ -475,8 +475,9 @@ public enum TwoDLookMedia {
     }
 
     /// Renders every planned frame to PNGs in `framesDirectory`, then
-    /// encodes an H.264 MP4 at `movieURL`. No audio track (out of scope
-    /// this batch; add sound in an editor or a later audio pass).
+    /// encodes an H.264 MP4 at `movieURL`. When the document has a
+    /// soundtrack (`audioFilePath`, resolved against
+    /// `documentDirectory`) it is mixed into the MP4; otherwise silent.
     public static func exportMovie(
         document: TwoDAnimationDocument,
         plan: TwoDMovieExportPlan,
@@ -512,14 +513,183 @@ public enum TwoDLookMedia {
             images.append(image)
             frameURLs.append(url)
         }
-        try writeMP4(
-            images: images, fps: plan.fps,
-            width: plan.width, height: plan.height, to: movieURL)
+        let audioURL = document.audioFilePath.flatMap { path -> URL? in
+            let url = path.hasPrefix("/")
+                ? URL(fileURLWithPath: path)
+                : documentDirectory?.appendingPathComponent(path)
+            return url.flatMap {
+                FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
+            }
+        }
+        if let audioURL {
+            let silentURL = movieURL.deletingPathExtension()
+                .appendingPathExtension("silent.mp4")
+            try? FileManager.default.removeItem(at: silentURL)
+            try writeMP4(
+                images: images, fps: plan.fps,
+                width: plan.width, height: plan.height, to: silentURL)
+            defer { try? FileManager.default.removeItem(at: silentURL) }
+            try muxAudio(
+                videoURL: silentURL, audioURL: audioURL,
+                durationSeconds: Double(images.count) / plan.fps,
+                outputURL: movieURL)
+        } else {
+            try writeMP4(
+                images: images, fps: plan.fps,
+                width: plan.width, height: plan.height, to: movieURL)
+        }
         return MovieExport(plan: plan, movieURL: movieURL, frameURLs: frameURLs)
+    }
+
+    /// One scene in an episode assembly render.
+    public struct EpisodeSceneRender {
+        public var document: TwoDAnimationDocument
+        public var documentDirectory: URL?
+        public init(document: TwoDAnimationDocument, documentDirectory: URL?) {
+            self.document = document
+            self.documentDirectory = documentDirectory
+        }
+    }
+
+    /// Assemble Episode: render every scene in order into one MP4
+    /// (1280x720 default for speed), streaming frames so a whole
+    /// episode never sits in memory. Silent unless `audioURL` (a final
+    /// mix) is given, in which case it is muxed over the cut.
+    public static func exportEpisode(
+        scenes: [EpisodeSceneRender],
+        movieURL: URL,
+        width: Int = 1280,
+        height: Int = 720,
+        fps: Double = 24,
+        audioURL: URL? = nil,
+        overwrite: Bool = false,
+        progress: ((Int, Int) -> Void)? = nil
+    ) throws {
+        guard !scenes.isEmpty else {
+            throw TwoDLookMediaError.renderFailed("no scenes to assemble")
+        }
+        if FileManager.default.fileExists(atPath: movieURL.path) {
+            guard overwrite else { throw TwoDLookMediaError.outputExists(movieURL) }
+            try FileManager.default.removeItem(at: movieURL)
+        }
+        try FileManager.default.createDirectory(
+            at: movieURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        // Flatten to (scene, frame) work items.
+        var work: [(Int, Int)] = []
+        for (index, scene) in scenes.enumerated() {
+            for frame in scene.document.startFrame...scene.document.endFrame {
+                work.append((index, frame))
+            }
+        }
+        var caches: [Int: [String: CGImage]] = [:]
+        let silentURL = audioURL == nil ? movieURL
+            : movieURL.deletingPathExtension().appendingPathExtension("silent.mp4")
+        if audioURL != nil {
+            try? FileManager.default.removeItem(at: silentURL)
+        }
+        try writeMP4(frameCount: work.count, fps: fps, width: width, height: height, to: silentURL) { index in
+            let (sceneIndex, frame) = work[index]
+            let scene = scenes[sceneIndex]
+            var cache = caches[sceneIndex] ?? [:]
+            let image = renderFrame(
+                document: scene.document, frame: frame,
+                width: width, height: height,
+                documentDirectory: scene.documentDirectory, imageCache: &cache)
+            caches[sceneIndex] = cache
+            progress?(index + 1, work.count)
+            return image
+        }
+        if let audioURL {
+            defer { try? FileManager.default.removeItem(at: silentURL) }
+            try muxAudio(
+                videoURL: silentURL, audioURL: audioURL,
+                durationSeconds: Double(work.count) / fps,
+                outputURL: movieURL)
+        }
+    }
+
+    /// Mix an audio file over a silent MP4 (trimmed/padded to the movie
+    /// duration by the composition range). Synchronous wrapper around
+    /// AVAssetExportSession, like the rest of this exporter.
+    public static func muxAudio(
+        videoURL: URL, audioURL: URL,
+        durationSeconds: Double, outputURL: URL
+    ) throws {
+        let semaphore = DispatchSemaphore(value: 0)
+        var failure: Error?
+        Task {
+            do {
+                try await muxAudioAsync(
+                    videoURL: videoURL, audioURL: audioURL,
+                    durationSeconds: durationSeconds, outputURL: outputURL)
+            } catch {
+                failure = error
+            }
+            semaphore.signal()
+        }
+        semaphore.wait()
+        if let failure { throw failure }
+    }
+
+    private static func muxAudioAsync(
+        videoURL: URL, audioURL: URL,
+        durationSeconds: Double, outputURL: URL
+    ) async throws {
+        let videoAsset = AVURLAsset(url: videoURL)
+        guard let videoTrack = try await videoAsset
+            .loadTracks(withMediaType: .video).first else {
+            throw TwoDLookMediaError.renderFailed("assembled movie has no video track")
+        }
+        let audioAsset = AVURLAsset(url: audioURL)
+        guard let audioTrack = try await audioAsset
+            .loadTracks(withMediaType: .audio).first else {
+            throw TwoDLookMediaError.renderFailed(
+                "audio file has no readable audio track: \(audioURL.path)")
+        }
+        let composition = AVMutableComposition()
+        guard let compVideo = composition.addMutableTrack(
+                withMediaType: .video,
+                preferredTrackID: kCMPersistentTrackID_Invalid),
+              let compAudio = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw TwoDLookMediaError.renderFailed("could not create composition tracks")
+        }
+        let duration = CMTime(seconds: durationSeconds, preferredTimescale: 60_000)
+        try compVideo.insertTimeRange(
+            CMTimeRange(start: .zero, duration: duration), of: videoTrack, at: .zero)
+        let audioDuration = try await audioAsset.load(.duration)
+        let audioRange = CMTimeRange(
+            start: .zero, duration: CMTimeMinimum(duration, audioDuration))
+        if audioRange.duration > .zero {
+            try compAudio.insertTimeRange(audioRange, of: audioTrack, at: .zero)
+        }
+        guard let exporter = AVAssetExportSession(
+            asset: composition, presetName: AVAssetExportPresetHighestQuality
+        ) else {
+            throw TwoDLookMediaError.renderFailed("could not create export session")
+        }
+        exporter.outputURL = outputURL
+        exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
+        await exporter.export()
+        guard exporter.status == .completed else {
+            throw TwoDLookMediaError.renderFailed(
+                exporter.error?.localizedDescription ?? "audio mux failed")
+        }
     }
 
     private static func writeMP4(
         images: [CGImage], fps: Double, width: Int, height: Int, to url: URL
+    ) throws {
+        try writeMP4(frameCount: images.count, fps: fps, width: width,
+                     height: height, to: url) { images[$0] }
+    }
+
+    private static func writeMP4(
+        frameCount: Int, fps: Double, width: Int, height: Int, to url: URL,
+        frameProvider: (Int) -> CGImage?
     ) throws {
         let writer: AVAssetWriter
         do {
@@ -556,7 +726,10 @@ public enum TwoDLookMedia {
                 writer.error?.localizedDescription ?? "writer start failed")
         }
         writer.startSession(atSourceTime: .zero)
-        for (index, image) in images.enumerated() {
+        for index in 0..<frameCount {
+            guard let image = frameProvider(index) else {
+                throw TwoDLookMediaError.renderFailed("frame \(index) did not render")
+            }
             while !input.isReadyForMoreMediaData {
                 if writer.status == .failed {
                     throw TwoDLookMediaError.renderFailed(

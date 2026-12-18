@@ -160,9 +160,9 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertEqual(manifest.scenes(withStatus: .blocked).count, 0)
         XCTAssertEqual(manifest.scenes(withStatus: .cels).map(\.id),
                        ["catwalk-discovery", "approaching-shadow",
-                        "inspection", "escape-attempt"])
+                        "inspection", "escape-attempt", "stairwell-flight"])
         XCTAssertEqual(manifest.scenes(withStatus: .drawn).map(\.id),
-                       ["stairwell-flight", "lower-hatch", "utility-crawl"])
+                       ["lower-hatch", "utility-crawl"])
         XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 12)
         XCTAssertEqual(manifest.scenes(withStatus: .notStarted).first?.id, "vertical-climb")
         // Catwalk: cel artwork complete, rendered video still blocked.
@@ -177,12 +177,12 @@ final class TwoDProductionTests: XCTestCase {
             let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
             XCTAssertTrue(scene.notes?.contains("inbetweens pending") ?? false, id)
         }
-        // Cel scenes + shape-drawn Sheets 13-15: samples, no clips yet.
+        // Cel scenes + shape-drawn Sheets 14-15: samples, no clips yet.
         for (id, sample) in [
             ("approaching-shadow", "glass-lung-sheet10-cels.toon2d"),
             ("inspection", "glass-lung-sheet11-cels.toon2d"),
             ("escape-attempt", "glass-lung-sheet12-cels.toon2d"),
-            ("stairwell-flight", "glass-lung-stairwell-flight.toon2d"),
+            ("stairwell-flight", "glass-lung-sheet13-cels.toon2d"),
             ("lower-hatch", "glass-lung-lower-hatch.toon2d"),
             ("utility-crawl", "glass-lung-utility-crawl.toon2d"),
         ] {
@@ -190,6 +190,11 @@ final class TwoDProductionTests: XCTestCase {
             XCTAssertEqual(scene.sampleFile, sample, id)
             XCTAssertNil(scene.clipFile, id)
             XCTAssertFalse(scene.notes?.isEmpty ?? true, id)
+        }
+        // Every finished clip also has an editable cel version.
+        for scene in manifest.scenes(withStatus: .done) {
+            XCTAssertEqual(scene.sampleFile, "glass-lung-\(scene.id)-cels.toon2d", scene.id)
+            XCTAssertTrue(scene.notes?.contains("editable cel scene") ?? false, scene.id)
         }
         XCTAssertEqual(manifest.finishedDurationSeconds, 102, accuracy: 0.001)
         XCTAssertTrue(manifest.characterLocks.contains { $0.contains("dark black hair") })
@@ -228,9 +233,16 @@ final class TwoDProductionTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("samples")
-        XCTAssertEqual(GlassLungCelScenes.all.count, 4)
-        XCTAssertEqual(GlassLungCelScenes.all.map(\.cels.count), [8, 8, 4, 4])
-        XCTAssertEqual(GlassLungCelScenes.all.map(\.totalFrames), [128, 116, 64, 64])
+        // 7 finished clips as cel scenes + catwalk + Sheets 10-13.
+        XCTAssertEqual(GlassLungCelScenes.all.count, 12)
+        XCTAssertEqual(GlassLungCelScenes.clipScenes.count, 7)
+        XCTAssertEqual(GlassLungCelScenes.generatedScenes.count, 5)
+        XCTAssertEqual(GlassLungCelScenes.all.map(\.cels.count),
+                       [60, 48, 60, 60, 60, 60, 60, 8, 8, 4, 4, 8])
+        XCTAssertEqual(GlassLungCelScenes.all.map(\.totalFrames),
+                       [360, 288, 360, 360, 360, 360, 360, 128, 116, 64, 64, 108])
+        XCTAssertTrue(GlassLungCelScenes.clipScenes.allSatisfy(\.extractedFromClip))
+        XCTAssertTrue(GlassLungCelScenes.generatedScenes.allSatisfy { !$0.extractedFromClip })
 
         for scene in GlassLungCelScenes.all {
             let document = scene.document()
@@ -261,7 +273,7 @@ final class TwoDProductionTests: XCTestCase {
                               "missing cel image \(image.filePath)")
                 let bytes = try FileManager.default
                     .attributesOfItem(atPath: imageURL.path)[.size] as? Int ?? 0
-                XCTAssertGreaterThan(bytes, 10_000, image.filePath)
+                XCTAssertGreaterThan(bytes, 3_000, image.filePath) // near-black frames compress tiny
                 XCTAssertLessThan(bytes, 700_000, image.filePath)
             }
 
@@ -337,25 +349,31 @@ final class TwoDProductionTests: XCTestCase {
             GlassLungTemplate.statusLabel(
                 for: try XCTUnwrap(GlassLungTemplate.scenes.first { $0.id == id }))
         }
-        XCTAssertEqual(try label("cold-open"), "Finished clip · 15s")
+        XCTAssertEqual(try label("cold-open"), "Finished clip · 15s · cel version in studio")
         XCTAssertEqual(try label("catwalk-discovery"), "Cel artwork complete")
         XCTAssertEqual(try label("approaching-shadow"), "Cel artwork complete")
         XCTAssertEqual(try label("inspection"), "Key cels · inbetweens pending")
         XCTAssertEqual(try label("escape-attempt"), "Key cels · inbetweens pending")
-        XCTAssertEqual(try label("stairwell-flight"), "Timing reference (shape blocking)")
+        XCTAssertEqual(try label("stairwell-flight"), "Cel artwork complete")
+        XCTAssertEqual(try label("lower-hatch"), "Timing reference (shape blocking)")
         XCTAssertEqual(try label("reset"), "Not started")
 
-        // Openable scenes: 4 cel scenes + 3 timing references, all shipped.
+        // Openable scenes: 7 finished-clip cel versions + 5 cel scenes
+        // + 2 timing references, all shipped.
         let samplesDirectory = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("samples")
         XCTAssertEqual(GlassLungTemplate.openableScenes.map(\.id), [
+            "cold-open", "mirror-anomaly", "transit", "plant-7",
+            "glass-slide", "archive", "tearing-wall",
             "catwalk-discovery", "approaching-shadow", "inspection",
             "escape-attempt", "stairwell-flight", "lower-hatch",
             "utility-crawl",
         ])
+        XCTAssertEqual(GlassLungTemplate.assemblyScenes.count, 14)
+        XCTAssertGreaterThan(GlassLungTemplate.assemblyDurationSeconds, 120)
         for scene in GlassLungTemplate.openableScenes {
             let sampleFile = try XCTUnwrap(scene.sampleFile, scene.id)
             let url = samplesDirectory.appendingPathComponent(sampleFile)
@@ -366,30 +384,60 @@ final class TwoDProductionTests: XCTestCase {
         }
     }
 
-    func testGlassLungTemplateWorkflowSteps() {
-        let steps = GlassLungTemplate.workflowSteps
-        XCTAssertEqual(steps.count, 9)
-        XCTAssertEqual(steps.map(\.id), Array(1...9))
-        XCTAssertEqual(steps.map(\.title), [
-            "Storyboard sheet", "Key cels", "Inbetweens",
-            "Import the sequence", "Timing on the exposure sheet",
-            "Paint fixes", "Camera and parallax", "Glass Lung Look",
-            "Export",
+    func testGlassLungTemplateLessons() {
+        let lessons = GlassLungTemplate.lessons
+        XCTAssertEqual(lessons.count, 12)
+        XCTAssertEqual(lessons.map(\.id), Array(1...12))
+        XCTAssertEqual(lessons.map(\.title), [
+            "Story and storyboard sheets", "Character locks", "Key cels",
+            "Inbetweens", "Import your drawings",
+            "Timing on the exposure sheet", "Layers and paint fixes",
+            "Camera and parallax", "The Glass Lung Look",
+            "Sound and lip sync", "Export a scene", "Assemble the episode",
         ])
-        for step in steps {
-            XCTAssertGreaterThan(step.detail.count, 60, step.title)
-            XCTAssertFalse(step.feature.isEmpty, step.title)
+        for lesson in lessons {
+            XCTAssertFalse(lesson.goal.isEmpty, lesson.title)
+            XCTAssertGreaterThan(lesson.detail.count, 80, lesson.title)
+            XCTAssertGreaterThanOrEqual(lesson.actions.count, 2, lesson.title)
+            XCTAssertFalse(lesson.feature.isEmpty, lesson.title)
+            // Every lesson's example scene exists and is openable.
+            let sceneID = try! XCTUnwrap(lesson.exampleSceneID, lesson.title)
+            let scene = GlassLungTemplate.scenes.first { $0.id == sceneID }
+            XCTAssertNotNil(scene?.sampleFile, lesson.title)
         }
-        let text = steps.map { "\($0.title) \($0.detail) \($0.feature)" }
-            .joined(separator: "\n")
+        let text = lessons.map {
+            "\($0.title) \($0.goal) \($0.detail) \($0.actions.joined(separator: " ")) \($0.feature)"
+        }.joined(separator: "\n")
         for needle in [
-            "Import ▾ → Sheet…", "keys-only", "Onion Skin",
-            "Import ▾ → Image…", "exposure sheet", "Hold −/+",
-            "Paint / fixes", "parallax", "Glass Lung Look",
-            "Export ▾ → Movie…", "Celpack",
+            "Import ▾ → Sheet…", "only lags", "Onion Skin",
+            "Import ▾ → Image…", "Import ▾ → Video…", "exposure sheet",
+            "Hold −/+", "Paint / fixes", "Switch", "parallax",
+            "Glass Lung Look", "Import ▾ → Audio…", "lip",
+            "Export ▾ → Movie…", "Celpack", "Assemble Episode",
         ] {
-            XCTAssertTrue(text.contains(needle), "workflow missing: \(needle)")
+            XCTAssertTrue(text.contains(needle), "lessons missing: \(needle)")
         }
+        // Compatibility view stays in sync.
+        XCTAssertEqual(GlassLungTemplate.workflowSteps.count, 12)
+    }
+
+    func testGlassLungTemplateCourseProgress() throws {
+        var progress = GlassLungTemplate.CourseProgress()
+        XCTAssertEqual(progress.completedCount, 0)
+        XCTAssertEqual(progress.summary, "0 of 12 lessons complete")
+        progress.setComplete(true, lesson: GlassLungTemplate.lessons[0])
+        progress.setComplete(true, lesson: GlassLungTemplate.lessons[2])
+        XCTAssertEqual(progress.completedCount, 2)
+        XCTAssertTrue(progress.isComplete(GlassLungTemplate.lessons[0]))
+        XCTAssertEqual(progress.fractionComplete, 2.0 / 12.0, accuracy: 0.001)
+        progress.setComplete(false, lesson: GlassLungTemplate.lessons[0])
+        XCTAssertEqual(progress.completedCount, 1)
+        // Round-trips through Codable (UserDefaults persistence).
+        let data = try JSONEncoder().encode(progress)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                GlassLungTemplate.CourseProgress.self, from: data),
+            progress)
     }
 
     func testGlassLungTemplateNewDocumentConfig() throws {

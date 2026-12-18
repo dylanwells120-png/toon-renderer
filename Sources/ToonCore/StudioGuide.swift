@@ -24,10 +24,11 @@ public enum StudioGuide {
             body: """
             Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template (sparkles) icon at the top of the 2D window, or Help → Glass Lung Template any time.
 
-            The template window shows the episode overview, every scene with its status (finished clip, cel artwork complete, key cels with inbetweens pending, timing reference, not started), the character locks, the palette, and the 9-step workflow: storyboard sheet → key cels → inbetweens → import sequence → exposure-sheet timing → paint fixes → camera/parallax → Glass Lung Look → export.
+            Everything is set up as if made from scratch: all 7 finished clips are ALSO cel animation scenes in the studio (frames extracted with holds matching the clip), alongside the cel-by-cel scenes (catwalk, Sheets 10-13). The template window shows the episode overview, every scene with its status, the character locks, the palette, and a 12-lesson beginner course — story/boards → character locks → key cels → inbetweens → import → exposure timing → layers/paint → camera/parallax → look → sound/lip sync → export → assemble episode. Each lesson explains what and why in plain language, lists the exact clicks, has an Open example button, and a checkbox to tick off (progress is saved).
 
-            - Open Scene beside a scene loads that shipped .toon2d (cel scenes and Sheets 13-15 timing references) straight into the 2D window.
+            - Open Scene beside a scene loads that shipped .toon2d straight into the 2D window.
             - Start from Template creates a fresh scene preconfigured like Glass Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers, wall-dark stage, Glass Lung Look already on, palette card ready.
+            - Assemble Episode… renders every openable scene in story order into one MP4 — the whole cut so far.
             """
         ),
         Section(
@@ -39,6 +40,8 @@ public enum StudioGuide {
             - samples/glass-lung-sheet10-cels.toon2d — Sheet 10 The Approaching Shadow, 8 cels, 116 frames
             - samples/glass-lung-sheet11-cels.toon2d — Sheet 11 The Inspection, 4 key cels (inbetweens pending)
             - samples/glass-lung-sheet12-cels.toon2d — Sheet 12 The Escape Attempt, 4 key cels (inbetweens pending)
+            - samples/glass-lung-sheet13-cels.toon2d — Sheet 13 Stairwell Flight, 8 cels (keys + inbetweens), 108 frames
+            - samples/glass-lung-cold-open-cels.toon2d (and mirror-anomaly / transit / plant-7 / glass-slide / archive / tearing-wall) — the 7 finished clips as editable cel scenes
 
             The cel images live beside them in samples/glass-lung-cels/<scene>/ — keep them together; scenes reference the images by relative path. The older shape-drawn samples (glass-lung-catwalk.toon2d, Sheets 10-15) are timing/blocking reference only.
 
@@ -83,6 +86,7 @@ public enum StudioGuide {
             - Import ▾ Image… — one image fitted to the stage at the current frame; several images become consecutive drawings held on twos.
             - Import ▾ Video… — extracts a clip's frames as PNGs beside the .toon2d and imports them as cels on twos (12 drawings/sec). The fastest way to match the generated Glass Lung clips exactly.
             - Import ▾ Sheet… — slices a 12-panel production sheet (4×3, header/labels skipped) into panel PNGs imported on twos in reading order.
+            - Import ▾ Audio… — attaches a soundtrack (dialogue/music/SFX mix) to the scene; it is mixed into Export ▾ Movie…. Keep the audio file beside the .toon2d.
             """
         ),
         Section(
@@ -103,7 +107,8 @@ public enum StudioGuide {
         Section(
             title: "Exporting",
             body: """
-            - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes a silent H.264 MP4 with raster cels, paint, camera, and film look applied. Add sound in an editor — 2D audio tracks are not in yet.
+            - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes an H.264 MP4 with raster cels, paint, camera, and film look applied. If a soundtrack is attached (Import ▾ Audio…) it is mixed in; otherwise the MP4 is silent.
+            - Assemble Episode… (in the Glass Lung template window) renders every openable scene in story order into one episode MP4 at 1280×720. Assembly is silent for now — attach per-scene audio for scene exports, or add a final mix in an editor.
             - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied.
             - Save keeps the .toon2d scene; image files stay beside it.
             """

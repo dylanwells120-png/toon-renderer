@@ -810,7 +810,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     let alert = NSAlert()
                     alert.messageText = "Movie Exported"
                     alert.informativeText =
-                        "\(path)\nPNG frames are in the matching -frames folder. The MP4 is silent; add sound in an editor."
+                        "\(path)\nPNG frames are in the matching -frames folder." + (document.audioFilePath == nil ? " The MP4 is silent — Import ▾ → Audio… attaches a soundtrack." : " Soundtrack mixed in.")
                     alert.beginSheetModal(for: window, completionHandler: nil)
                 }
             } catch {
@@ -851,6 +851,31 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         runMediaTool("studio_2d_import_sheet", arguments: [
             "path": url.path, "layer": layer.name, "frame": currentFrame,
         ])
+    }
+
+    /// Attach a soundtrack (dialogue/music/SFX mix) to the scene; it is
+    /// stored relative to the .toon2d and mixed into Export ▾ → Movie….
+    @objc private func importAudio() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the scene soundtrack. Keep the file beside the .toon2d — the path is stored relative."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let previous = document
+        if let documentURL {
+            let directory = documentURL.deletingLastPathComponent().path
+            document.audioFilePath = url.path.hasPrefix(directory + "/")
+                ? String(url.path.dropFirst(directory.count + 1))
+                : url.path
+        } else {
+            document.audioFilePath = url.path
+        }
+        recordUndo(previous)
+        markChanged()
+        let alert = NSAlert()
+        alert.messageText = "Soundtrack Attached"
+        alert.informativeText = "\(url.lastPathComponent) will be mixed into Export ▾ → Movie…. Save the scene to keep the link."
+        alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
     @objc private func toggleGlassLungLook() {
@@ -1228,8 +1253,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     ("Image…", #selector(importRasterImages)),
                     ("Video…", #selector(importVideo)),
                     ("Sheet…", #selector(importSheet)),
+                    ("Audio…", #selector(importAudio)),
                 ],
-                toolTip: "Import an image, video clip, or production sheet as cels"
+                toolTip: "Import an image, video clip, or production sheet as cels, or attach a soundtrack"
             ),
             makeMenuButton(
                 "Export", symbol: "tray.and.arrow.up",
@@ -1579,6 +1605,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         button.imagePosition = .imageLeading
         button.tag = tool.rawValue
         button.toolTip = tool.displayName
+        button.hoverText = tool.displayName
         StudioTheme.style(button, as: .tool)
         button.widthAnchor.constraint(equalToConstant: 118).isActive = true
         toolButtons[tool] = button
@@ -1602,10 +1629,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             var row: [NSView] = []
             for index in chunkStart..<min(chunkStart + 6, GlassLungPalette.colors.count) {
                 let palette = GlassLungPalette.colors[index]
-                let button = NSButton(title: "", target: self, action: #selector(paletteSwatchPressed(_:)))
+                let button = ThemedButton(title: "", target: self, action: #selector(paletteSwatchPressed(_:)))
                 button.isBordered = false
                 button.tag = index
                 button.toolTip = palette.name
+                button.hoverText = palette.name
+                button.setAccessibilityLabel(palette.name)
                 button.wantsLayer = true
                 let c = palette.vec4
                 button.layer?.backgroundColor = NSColor(

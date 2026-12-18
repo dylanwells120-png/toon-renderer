@@ -35,18 +35,23 @@ public struct GlassLungCelScene: Equatable, Sendable {
     /// Cel image folder, relative to samples/.
     public var folder: String
     public var cels: [Cel]
+    /// True when cels were extracted from a finished rendered clip
+    /// (video reference -> editable cels), not generated cel by cel.
+    public var extractedFromClip: Bool
     /// Optional gentle push-in: (startFrame, endZoom). Nil = locked off.
     public var pushIn: (startFrame: Int, endZoom: Float)?
 
     public init(
         id: String, title: String, sampleFile: String, folder: String,
-        cels: [Cel], pushIn: (startFrame: Int, endZoom: Float)? = nil
+        cels: [Cel], pushIn: (startFrame: Int, endZoom: Float)? = nil,
+        extractedFromClip: Bool = false
     ) {
         self.id = id
         self.title = title
         self.sampleFile = sampleFile
         self.folder = folder
         self.cels = cels
+        self.extractedFromClip = extractedFromClip
         self.pushIn = pushIn
     }
 
@@ -54,6 +59,7 @@ public struct GlassLungCelScene: Equatable, Sendable {
         lhs.id == rhs.id && lhs.title == rhs.title
             && lhs.sampleFile == rhs.sampleFile && lhs.folder == rhs.folder
             && lhs.cels == rhs.cels
+            && lhs.extractedFromClip == rhs.extractedFromClip
             && lhs.pushIn?.startFrame == rhs.pushIn?.startFrame
             && lhs.pushIn?.endZoom == rhs.pushIn?.endZoom
     }
@@ -134,10 +140,47 @@ public struct GlassLungCelScene: Equatable, Sendable {
 }
 
 public enum GlassLungCelScenes {
-    /// Catwalk + Sheets 10-12. Holds for catwalk/Sheet 10 come from their
-    /// timing charts; Sheets 11/12 are keys only (16f each) until their
-    /// inbetweens are generated.
-    public static let all: [GlassLungCelScene] = [
+    /// Every scene that exists as cel artwork, in story order: the 7
+    /// finished clips converted back into editable cel scenes (frames
+    /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
+    /// so timing matches the clip), then catwalk + Sheets 10-13
+    /// generated cel by cel. Holds for catwalk/Sheet 10/13 come from
+    /// their timing charts; Sheets 11/12 are keys only (16f each) until
+    /// their inbetweens are generated.
+    public static let all: [GlassLungCelScene] =
+        clipScenes + generatedScenes
+
+    /// A finished clip as cels: `count` extracted drawings, 6f holds.
+    private static func extracted(
+        id: String, title: String, folder: String, count: Int
+    ) -> GlassLungCelScene {
+        GlassLungCelScene(
+            id: id,
+            title: "Glass Lung EP01 - \(title) (cels from finished clip)",
+            sampleFile: "glass-lung-\(id)-cels.toon2d",
+            folder: "glass-lung-cels/\(folder)",
+            cels: (1...count).map { index in
+                .init(
+                    file: String(format: "cel_%03d.jpg", index),
+                    holdFrames: 6,
+                    isKey: (index - 1) % 8 == 0
+                )
+            },
+            extractedFromClip: true
+        )
+    }
+
+    public static let clipScenes: [GlassLungCelScene] = [
+        extracted(id: "cold-open", title: "Cold Open", folder: "cold-open", count: 60),
+        extracted(id: "mirror-anomaly", title: "Mirror Anomaly", folder: "mirror-anomaly", count: 48),
+        extracted(id: "transit", title: "Transit", folder: "transit", count: 60),
+        extracted(id: "plant-7", title: "Plant 7", folder: "plant-7", count: 60),
+        extracted(id: "glass-slide", title: "Glass Slide Discovery", folder: "glass-slide", count: 60),
+        extracted(id: "archive", title: "Archive Discovery", folder: "archive", count: 60),
+        extracted(id: "tearing-wall", title: "Tearing Wall", folder: "tearing-wall", count: 60),
+    ]
+
+    public static let generatedScenes: [GlassLungCelScene] = [
         GlassLungCelScene(
             id: "catwalk-discovery",
             title: "Glass Lung EP01 - Catwalk Discovery (cels)",
@@ -196,6 +239,22 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_002_latch_close.jpg", holdFrames: 16, isKey: true),
                 .init(file: "cel_003_door_opens.jpg", holdFrames: 16, isKey: true),
                 .init(file: "cel_004_slip_through.jpg", holdFrames: 16, isKey: true),
+            ]
+        ),
+        GlassLungCelScene(
+            id: "stairwell-flight",
+            title: "Glass Lung EP01 - Sheet 13 Stairwell Flight (cels)",
+            sampleFile: "glass-lung-sheet13-cels.toon2d",
+            folder: "glass-lung-cels/sheet13-stairwell-flight",
+            cels: [
+                .init(file: "cel_001_stair_run.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_001b_swing_corner.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_002_pivot_corner.jpg", holdFrames: 12, isKey: true),
+                .init(file: "cel_002b_push_off.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_uneven_breaths.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_003b_skid_halt.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_004_whirring_stop.jpg", holdFrames: 24, isKey: true),
+                .init(file: "cel_004b_creep_step.jpg", holdFrames: 16, isKey: false),
             ]
         ),
     ]

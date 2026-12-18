@@ -437,6 +437,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var cameraKeyframes: [TwoDCameraKeyframe]
     /// Film finish (grain/weave/halation/vignette/grade).
     public var look: TwoDFilmLook
+    /// Optional soundtrack (dialogue/music/SFX mix) for movie export,
+    /// path relative to the .toon2d like raster cel images. Nil = silent.
+    public var audioFilePath: String?
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -449,7 +452,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         backgroundColor: Vec4 = Vec4(1, 1, 1, 1),
         layers: [TwoDLayer] = [],
         cameraKeyframes: [TwoDCameraKeyframe] = [],
-        look: TwoDFilmLook = .none
+        look: TwoDFilmLook = .none,
+        audioFilePath: String? = nil
     ) {
         self.version = version
         self.name = name
@@ -462,11 +466,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.layers = layers
         self.cameraKeyframes = cameraKeyframes
         self.look = look
+        self.audioFilePath = audioFilePath
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
-        case backgroundColor, layers, cameraKeyframes, look
+        case backgroundColor, layers, cameraKeyframes, look, audioFilePath
     }
 
     // Custom decoding so `.toon2d` files written before camera/look
@@ -486,6 +491,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             [TwoDCameraKeyframe].self, forKey: .cameraKeyframes
         ) ?? []
         look = try container.decodeIfPresent(TwoDFilmLook.self, forKey: .look) ?? .none
+        audioFilePath = try container.decodeIfPresent(String.self, forKey: .audioFilePath)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -501,6 +507,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(layers, forKey: .layers)
         try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
         try container.encode(look, forKey: .look)
+        try container.encodeIfPresent(audioFilePath, forKey: .audioFilePath)
     }
 
     /// A starter document for traditional cel animation: a 1920×1080, 24 fps,
