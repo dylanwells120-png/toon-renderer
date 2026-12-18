@@ -21,7 +21,7 @@ cd "$REPO"
 swift build -c release
 
 echo "Making the app icon..."
-"$REPO/scripts/make_icon.sh" "$BUILD_DIR/ToonStudio.icns" >/dev/null
+"$REPO/scripts/make_icns.sh" "$REPO/scripts/AppIcon-1024.png" "$BUILD_DIR/AppIcon.icns" >/dev/null
 
 echo "Assembling the app bundle..."
 rm -rf "$STAGE"
@@ -35,7 +35,7 @@ chmod +x "$STAGE/Contents/MacOS/ToonRenderer"
 /usr/bin/ditto "$REPO/library" "$STAGE/Contents/Resources/library"
 cp "$REPO/scripts/app_update.sh" "$STAGE/Contents/Resources/update.sh"
 chmod +x "$STAGE/Contents/Resources/update.sh"
-cp "$BUILD_DIR/ToonStudio.icns" "$STAGE/Contents/Resources/ToonStudio.icns"
+cp "$BUILD_DIR/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 
 cat > "$STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,7 +45,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>Toon Studio</string>
     <key>CFBundleExecutable</key><string>ToonRenderer</string>
-    <key>CFBundleIconFile</key><string>ToonStudio.icns</string>
+    <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key><string>com.dylanwells.toonstudio</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Toon Studio</string>

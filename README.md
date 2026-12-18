@@ -31,10 +31,11 @@ scripts/install_app.sh
 open ~/Applications/"Toon Studio".app
 ```
 
-The script runs `swift build -c release`, makes a clay-style icon with
-`scripts/make_icon.sh` (Python + `iconutil`), and puts the app binary,
-`Info.plist`, the sample `.glb` files, the prop library and the update helper
-inside the bundle. No Xcode project is used. The app works from Finder.
+The script runs `swift build -c release`, builds the clay clapperboard app
+icon from `scripts/AppIcon-1024.png` with `scripts/make_icns.sh` (`sips` +
+`iconutil`), and puts the app binary, `Info.plist`, the sample `.glb` files,
+the prop library and the update helper inside the bundle. No Xcode project is
+used. The app works from Finder.
 
 ### Updates
 
