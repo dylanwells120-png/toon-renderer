@@ -141,9 +141,12 @@ create blank or duplicated cels, delete cels, and change each drawing's hold
 with **Hold −** / **Hold +** (the last drawing's hold changes the end frame).
 Edit FPS and the frame range with **Apply Timing**, and undo/redo 2D edits with
 Cmd+Z / Cmd+Shift+Z while the 2D window is frontmost. Onion skin shows the two
-previous drawings and the next drawing. The exposure sheet shows up to six
-layers with cel marks, hold bars, transform keys and a playhead; click a row
-and frame to select and seek. Timeline playback runs at the document frame
+previous drawings and the next drawing. The exposure sheet scrolls for any
+number of layers with cel marks, hold bars, transform keys and a playhead;
+click a row and frame to select and seek, double-click a held cell to add a
+cel, drag a cel bar to change its hold, press Delete to remove the cel at the
+selected frame, and right-click a cell for add, duplicate, delete and hold
+options. Timeline playback runs at the document frame
 rate. A 3D production starts a
 new `.toonproj` project with the default scene as Shot 01. Cutout layers share
 the same drawing data and support parent-child transforms with position,
@@ -179,7 +182,6 @@ without fills/parallax/camera/look keys still decode. Needs Mac
 verification: build, canvas look preview, import/export click-through.
 
 Still to do: paint-bucket UI on raster cels (flood fill is core-only),
-2D audio tracks for movie export, direct X-sheet editing and scrolling
-beyond six layers, reusable rig controls, lip-sync visemes, a
-scene-library panel in the 2D window, and integration with `.toonproj`
+2D audio tracks for movie export, reusable rig controls, lip-sync visemes,
+a scene-library panel in the 2D window, and integration with `.toonproj`
 shot and movie assembly workflows.

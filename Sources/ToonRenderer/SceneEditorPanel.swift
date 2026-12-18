@@ -1519,6 +1519,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         commit(doc, cameraAffected: false)
     }
 
+    /// Deletes the selected object, character, light or camera.
+    func deleteCurrentSelection() {
+        deleteSelectedAction()
+    }
+
     @objc private func deleteSelectedAction() {
         guard var doc = document, let row = selectedRow else {
             NSSound.beep()

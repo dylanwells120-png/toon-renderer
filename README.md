@@ -35,9 +35,13 @@ frame, delete a cel, and use **Hold −** / **Hold +** to change how many frames
 the current drawing stays on screen. Changing the hold of the last drawing
 changes the document end frame. Set the **FPS**, **Start** and **End** fields
 and press **Apply Timing** to change the stage length; every drawing and key
-must stay inside the range. The exposure sheet shows up to six layers, with
-cel marks, hold bars, transform keys and the playhead; click a row and frame
-to select the layer and jump there. Onion skin shows the two previous
+must stay inside the range. The exposure sheet scrolls to show any number of
+layers, with cel marks, hold bars, transform keys and the playhead. Click a
+row and frame to select the layer and jump there. Double-click a held cell to
+add a new cel there, drag a cel bar left or right to change its hold, press
+Delete to remove the cel at the selected frame, and right-click a cell for
+**New Cel**, **Duplicate Exposed Cel**, **Delete Cel** and **Hold +1 / −1**.
+Onion skin shows the two previous
 drawings in blue and the next drawing in pink. Cmd+Z / Cmd+Shift+Z undo and
 redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
@@ -145,7 +149,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.5.1`) and
+The app version is shown in the window title, in the toolbar (`v0.5.2`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -721,9 +725,12 @@ and builds do not verify runtime shader compilation or sustained performance):
     window disappears. Check the **Background** and **Character** layers on the
     exposure sheet, draw a stroke on **Character** at frame 0, move to frame 4,
     draw another stroke, use **Duplicate Cel**, **Delete Cel**, **Hold −** /
-    **Hold +**, Cmd+Z / Cmd+Shift+Z, and the onion-skin colors and playback. Change
-    **FPS**, **End** and press **Apply Timing**. Save the `.toon2d` file, then
-    reopen it. Click **New Project** in the 2D window, choose **3D Production**,
+    **Hold +**, Cmd+Z / Cmd+Shift+Z, and the onion-skin colors and playback. In
+    the sheet, double-click a held cell to add a cel, drag a cel bar to change
+    its hold, right-click for add/duplicate/delete/hold options, press Delete
+    on a selected cel, and add more than six layers to check that the sheet
+    scrolls. Change **FPS**, **End** and press **Apply Timing**. Save the
+    `.toon2d` file, then reopen it. Click **New Project** in the 2D window, choose **3D Production**,
     and check that the 2D window closes, the 3D window returns, the title shows
     **Untitled 3D Production — Shot 01**, and Save asks for a `.toonproj` path.
 11. Optional: run the Blender script and load the exported `.glb`.

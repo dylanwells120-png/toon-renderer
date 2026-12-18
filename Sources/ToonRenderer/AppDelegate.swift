@@ -3832,6 +3832,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                     self.addKeyframeAction()
                 }
                 return nil
+            case 51, 117: // Delete / Forward Delete
+                guard self.editorPanel?.currentSelection != nil else { return event }
+                self.editorPanel?.deleteCurrentSelection()
+                return nil
             default:
                 return event
             }
