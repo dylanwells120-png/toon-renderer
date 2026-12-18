@@ -96,7 +96,9 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
 
 /// Brush settings as written by an AI caller, e.g.
 /// `"brush": {"kind": "grease", "size": 18, "density": 0.8}`.
-/// Kinds: ink, grease (grease pencil), paint, airbrush, eraser.
+/// Kinds: ink, gpen, brush_pen, soft_pencil, medium_pencil, rough_pencil,
+/// grease, flat_marker, paint, airbrush, screentone_dots, screentone_lines,
+/// eraser, eraser_soft, eraser_hard.
 public struct TwoDBrushSpec: Codable, Equatable, Sendable {
     public var kind: String?
     public var size: Float?
@@ -104,11 +106,16 @@ public struct TwoDBrushSpec: Codable, Equatable, Sendable {
     public var hardness: Float?
     public var spacing: Float?
     public var seed: UInt32?
+    public var opacity: Float?
+    public var taper: Float?
+    public var texture: Float?
 
     public init(kind: String? = nil, size: Float? = nil, density: Float? = nil,
-                hardness: Float? = nil, spacing: Float? = nil, seed: UInt32? = nil) {
+                hardness: Float? = nil, spacing: Float? = nil, seed: UInt32? = nil,
+                opacity: Float? = nil, taper: Float? = nil, texture: Float? = nil) {
         self.kind = kind; self.size = size; self.density = density
         self.hardness = hardness; self.spacing = spacing; self.seed = seed
+        self.opacity = opacity; self.taper = taper; self.texture = texture
     }
 
     public func settings(defaultSize: Float) throws -> TwoDBrushSettings {
@@ -116,7 +123,10 @@ public struct TwoDBrushSpec: Codable, Equatable, Sendable {
         if let kind {
             guard let parsed = TwoDBrushKind.named(kind) else {
                 throw TwoDSceneBuilderError.invalid(
-                    "brush kind \"\(kind)\" is not ink, grease, paint, airbrush or eraser")
+                    "brush kind \"\(kind)\" is not a known brush "
+                    + "(gpen, brush_pen, soft_pencil, medium_pencil, rough_pencil, "
+                    + "flat_marker, screentone_dots, screentone_lines, ink, grease, "
+                    + "paint, airbrush, eraser, eraser_soft, eraser_hard)")
             }
             brushKind = parsed
         } else { brushKind = .ink }
@@ -126,9 +136,12 @@ public struct TwoDBrushSpec: Codable, Equatable, Sendable {
         if let hardness { settings.hardness = hardness }
         if let spacing { settings.spacing = spacing }
         if let seed { settings.seed = seed }
+        if let opacity { settings.opacity = opacity }
+        if let taper { settings.taper = taper }
+        if let texture { settings.texture = texture }
         guard settings.isValid else {
             throw TwoDSceneBuilderError.invalid(
-                "brush size must be 0...2000 and density/hardness 0...1, spacing 0...2")
+                "brush size must be 0...2000 and density/hardness/opacity/taper/texture 0...1, spacing 0...2")
         }
         return settings
     }

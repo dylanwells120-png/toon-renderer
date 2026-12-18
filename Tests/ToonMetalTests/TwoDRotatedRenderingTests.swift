@@ -94,6 +94,71 @@ final class TwoDRotatedRenderingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(diagonal.count, 2)
     }
 
+    func testAnimeBrushesEraseAndPaperRenderInLookPipeline() throws {
+        var document = TwoDAnimationDocument(
+            name: "Brushes", width: 100, height: 100, endFrame: 0,
+            backgroundColor: Vec4(1, 1, 1, 1))
+        document.look = .none
+        var gpen = TwoDBrushKind.gPen.defaultSettings
+        gpen.size = 8
+        var marker = TwoDBrushKind.flatMarker.defaultSettings
+        marker.size = 14
+        var eraser = TwoDBrushKind.hardEraser.defaultSettings
+        eraser.size = 10
+        var dots = TwoDBrushKind.screentoneDots.defaultSettings
+        dots.size = 24
+        let strokes = [
+            TwoDStroke(
+                points: [TwoDPoint(5, 20), TwoDPoint(95, 20)],
+                color: Vec4(0, 0, 0, 1), brush: gpen),
+            TwoDStroke(
+                points: [TwoDPoint(5, 65), TwoDPoint(95, 65)],
+                color: Vec4(0, 0, 0, 1), brush: marker),
+            TwoDStroke(
+                points: [TwoDPoint(50, 55), TwoDPoint(50, 75)],
+                color: Vec4(0, 0, 0, 1), brush: eraser),
+            TwoDStroke(
+                points: [TwoDPoint(5, 90), TwoDPoint(95, 90)],
+                color: Vec4(0, 0, 0, 1), brush: dots),
+        ]
+        document.layers = [TwoDLayer(
+            name: "Cels", kind: .drawing,
+            cels: [TwoDCel(frame: 0, strokes: strokes)])]
+        var cache: [String: CGImage] = [:]
+        let image = try XCTUnwrap(TwoDLookMedia.renderFrame(
+            document: document, frame: 0, width: 100, height: 100,
+            documentDirectory: nil, imageCache: &cache))
+        // G-pen line is dark at the middle.
+        XCTAssertLessThan(pixel(image, x: 50, y: 20).r, 80)
+        // Flat marker stays dark away from the hard eraser.
+        XCTAssertLessThan(pixel(image, x: 10, y: 65).r, 80)
+        // Hard eraser cut the marker stroke in the middle.
+        XCTAssertGreaterThan(pixel(image, x: 50, y: 65).r, 220)
+        // Screentone dots leave both ink and paper gaps in the band.
+        let band = (5...95).map { pixel(image, x: $0, y: 90).r }
+        XCTAssertLessThan(band.min() ?? 255, 120)
+        XCTAssertGreaterThan(band.max() ?? 0, 200)
+
+        // Paper grain changes the blank stage deterministically.
+        var blank = document
+        blank.layers = [TwoDLayer(name: "Empty", kind: .drawing,
+                                  cels: [TwoDCel(frame: 0)])]
+        blank.paper = TwoDPaperTexture(amount: 0.8, seed: 12, scale: 1)
+        let a = try XCTUnwrap(TwoDLookMedia.renderFrame(
+            document: blank, frame: 0, width: 100, height: 100,
+            documentDirectory: nil, imageCache: &cache))
+        let b = try XCTUnwrap(TwoDLookMedia.renderFrame(
+            document: blank, frame: 0, width: 100, height: 100,
+            documentDirectory: nil, imageCache: &cache))
+        var changed = 0
+        for y in stride(from: 0, to: 100, by: 3) {
+            for x in stride(from: 0, to: 100, by: 3)
+            where pixel(a, x: x, y: y).r != 255 { changed += 1 }
+        }
+        XCTAssertGreaterThan(changed, 50)
+        XCTAssertEqual(pixel(a, x: 13, y: 17).r, pixel(b, x: 13, y: 17).r)
+    }
+
     func testRotatedFXEllipseKeepsEllipseShape() throws {
         let context = try makeContext(width: 100, height: 100)
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)

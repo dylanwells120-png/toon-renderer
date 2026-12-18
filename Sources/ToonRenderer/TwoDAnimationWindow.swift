@@ -23,6 +23,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Opens the app's MCP Server panel (status, config, start/stop).
     var onShowMCP: (() -> Void)?
     private let copilotPanel = CopilotPanelWindow()
+    private var shadersWindow: ShadersWindow?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -95,10 +96,20 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let densitySlider = NSSlider(value: 85, minValue: 1, maxValue: 100, target: nil, action: nil)
     private let hardnessSlider = NSSlider(value: 55, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let stabilizerSlider = NSSlider(value: 35, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let opacitySlider = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let taperSlider = NSSlider(value: 65, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let textureSlider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let paperCheckbox = NSButton(checkboxWithTitle: "Paper Grain", target: nil, action: nil)
+    private let paperSlider = NSSlider(value: 35, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let paperValueLabel = NSTextField(labelWithString: "35%")
     private let sizeValueLabel = NSTextField(labelWithString: "14")
     private let densityValueLabel = NSTextField(labelWithString: "85%")
     private let hardnessValueLabel = NSTextField(labelWithString: "55%")
     private let stabilizerValueLabel = NSTextField(labelWithString: "35%")
+    private let opacityValueLabel = NSTextField(labelWithString: "100%")
+    private let taperValueLabel = NSTextField(labelWithString: "65%")
+    private let textureValueLabel = NSTextField(labelWithString: "0%")
+    private var brushSwatchButtons: [TwoDBrushKind: NSButton] = [:]
     private let holdLabel = NSTextField(labelWithString: "Hold: –")
     private let lagField = NSTextField(string: "3")
     private let fpsField = NSTextField(string: "24")
@@ -106,6 +117,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let endFrameField = NSTextField(string: "47")
     // Audio panel (0.23.0)
     private let audioStrip = TwoDAudioStripView()
+    private var audioPanelContainer: NSView?
+    private var audioPanelToggleButton: NSButton?
+    private var timelineHeightConstraint: NSLayoutConstraint?
+    private var timelineHeightWhenAudioShown: CGFloat?
+    private var isAudioPanelVisible = TwoDAudioPanelPreferences.isVisible()
     private let audioPlayback = TwoDAudioPlaybackEngine()
     private let audioRecorder = TwoDAudioRecorder()
     private var selectedAudioTrackID: UUID?
@@ -1385,6 +1401,55 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         seek(to: currentFrame + 1)
     }
 
+    @objc private func stopPlaybackAction() {
+        stopPlayback()
+    }
+
+    @objc private func toggleAudioPanelAction() {
+        toggleAudioPanel()
+    }
+
+    /// Show or hide the audio panel. Clips, tracks and settings stay in
+    /// the document; the freed vertical space goes to the timeline/canvas.
+    func toggleAudioPanel() {
+        setAudioPanelVisible(!isAudioPanelVisible)
+    }
+
+    private func setAudioPanelVisible(_ visible: Bool, persist: Bool = true) {
+        guard let audioContainer = audioPanelContainer else { return }
+        if !visible, !audioContainer.isHidden,
+           let constraint = timelineHeightConstraint {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let spacing = (audioContainer.superview as? NSStackView)?.spacing
+                ?? StudioTheme.spacingM
+            let audioHeight = audioContainer.frame.height + spacing
+            if audioHeight > 0 {
+                timelineHeightWhenAudioShown = constraint.constant
+                constraint.constant = max(160, constraint.constant - audioHeight)
+            }
+        } else if visible, audioContainer.isHidden,
+                  let constraint = timelineHeightConstraint,
+                  let saved = timelineHeightWhenAudioShown {
+            constraint.constant = saved
+            timelineHeightWhenAudioShown = nil
+        }
+        audioContainer.isHidden = !visible
+        isAudioPanelVisible = visible
+        updateAudioPanelToggleAppearance()
+        if persist { TwoDAudioPanelPreferences.setVisible(visible) }
+    }
+
+    private func updateAudioPanelToggleAppearance() {
+        guard let button = audioPanelToggleButton else { return }
+        let title = isAudioPanelVisible ? "Hide Audio Panel" : "Show Audio Panel"
+        button.image = StudioTheme.symbolImage(
+            isAudioPanelVisible ? "waveform" : "waveform.slash",
+            accessibilityDescription: title)
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        StudioTheme.setSelected(isAudioPanelVisible, on: button)
+    }
+
     @objc private func togglePlayback() {
         if isPlaying {
             stopPlayback()
@@ -1539,11 +1604,15 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         exposureSheet.currentFrame = currentFrame
         exposureSheet.showTimingChart = timingChartCheckbox.state == .on
         refreshPaletteControls()
+        syncPaperControls()
         updateAudioControls()
         updateFrameControls()
         updateTimingFields()
         updateTransformFields()
         updateTitle()
+        if shadersWindow?.isVisible == true {
+            shadersWindow?.refresh()
+        }
     }
 
     private func updateFrameControls() {
@@ -2836,6 +2905,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         StudioTheme.configureIconOnly(
             playButton, symbol: "play.fill",
             toolTip: "Play (exposure sheet timing)", as: .primary)
+        let audioToggle = makeButton(
+            "Hide Audio Panel", symbol: "waveform",
+            #selector(toggleAudioPanelAction))
+        audioToggle.setButtonType(.toggle)
+        audioPanelToggleButton = audioToggle
+        updateAudioPanelToggleAppearance()
 
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
@@ -2914,6 +2989,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Add Mirror Lag", symbol: "rectangle.on.rectangle", #selector(addMirrorLag)),
             makeSeparator(),
             lookButton,
+            audioToggle,
+            makeButton("Shaders — stack 2D anime shaders on the frame or selected layer", symbol: "camera.filters", #selector(showShaders)),
         ]))
         let toolbarBarHeight = toolbar.fittingSize.height + StudioTheme.spacingM * 2
         let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
@@ -2985,26 +3062,45 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Layer Transform", content: transformStack))
 
         let toolGrid = NSGridView(views: [
-            [makeToolButton(.ink, "Brush B"), makeToolButton(.greasePencil, "Grease G")],
-            [makeToolButton(.paint, "Paint P"), makeToolButton(.airbrush, "Airbrush A")],
-            [makeToolButton(.eraser, "Eraser E"), makeToolButton(.fill, "Fill F")],
-            [makeToolButton(.eyedropper, "Picker I"), makeToolButton(.sculpt, "Sculpt S")],
-            [makeToolButton(.smudge, "Smudge M"), NSView()],
+            [makeToolButton(.fill, "Fill F"), makeToolButton(.eyedropper, "Picker I")],
+            [makeToolButton(.sculpt, "Sculpt S"), makeToolButton(.smudge, "Smudge M")],
         ])
         toolGrid.rowSpacing = StudioTheme.spacingXS
         toolGrid.columnSpacing = StudioTheme.spacingXS
-        for slider in [sizeSlider, densitySlider, hardnessSlider, stabilizerSlider] {
+        StudioTheme.styleCheckbox(paperCheckbox)
+        paperCheckbox.state = .off
+        paperCheckbox.target = self
+        paperCheckbox.action = #selector(paperSettingsChanged)
+        paperCheckbox.toolTip = "Draw a subtle paper grain over the stage (saved in the project and exported)"
+        for slider in [sizeSlider, densitySlider, hardnessSlider, stabilizerSlider,
+                       opacitySlider, taperSlider, textureSlider, paperSlider] {
             slider.target = self
             slider.action = #selector(brushSlidersChanged)
             StudioTheme.styleSlider(slider)
         }
+        paperSlider.target = self
+        paperSlider.action = #selector(paperSettingsChanged)
+        paperSlider.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        for label in [opacityValueLabel, taperValueLabel, textureValueLabel, paperValueLabel] {
+            label.font = StudioTheme.monoFont
+            label.textColor = StudioTheme.textPrimary
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        }
+        let brushSwatches = makeBrushSwatchGrid()
+        let paperRow = makeToolbarRow([paperCheckbox, paperSlider, paperValueLabel])
         let toolHint = StudioTheme.caption("[ ] size · ⌥+Eraser deletes · Shift+S smooth · ⌥+S pinch")
         let toolsStack = NSStackView(views: [
+            brushSwatches,
             toolGrid,
             sliderRow("Size", sizeSlider, sizeValueLabel),
+            sliderRow("Opacity", opacitySlider, opacityValueLabel),
             sliderRow("Density", densitySlider, densityValueLabel),
             sliderRow("Hardness", hardnessSlider, hardnessValueLabel),
+            sliderRow("Taper", taperSlider, taperValueLabel),
+            sliderRow("Texture", textureSlider, textureValueLabel),
             sliderRow("Stabilizer", stabilizerSlider, stabilizerValueLabel),
+            paperRow,
             toolHint,
         ])
         toolsStack.orientation = .vertical
@@ -3421,9 +3517,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let sheetHint = StudioTheme.caption("Sheet: double-click = new cel · drag bar = hold · right-click = options (switch row: show child)")
         let previousButton = makeButton("Previous Frame", symbol: "chevron.left", #selector(previousFrame))
         let nextButton = makeButton("Next Frame", symbol: "chevron.right", #selector(nextFrame))
+        let stopButton = makeButton("Stop", symbol: "stop.fill", #selector(stopPlaybackAction))
         let transport = makeToolbarRow([
             previousButton,
             playButton,
+            stopButton,
             nextButton,
             labeledControl("Frame", frameField),
             makeSeparator(),
@@ -3591,6 +3689,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         audioLevelMeter.heightAnchor.constraint(equalToConstant: 10).isActive = true
         audioLevelMeter.toolTip = "Microphone level while recording"
         let audioHeader = makeToolbarRow([
+            makeButton("Hide Audio Panel", symbol: "chevron.down",
+                       #selector(toggleAudioPanelAction)),
             makeButton("Add Clip to Selected Track at Playhead",
                        symbol: "plus.rectangle.on.rectangle",
                        #selector(addAudioClipAction)),
@@ -3609,6 +3709,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             audioStatusLabel,
         ])
         let audioContainer = NSView()
+        audioPanelContainer = audioContainer
         audioContainer.translatesAutoresizingMaskIntoConstraints = false
         audioContainer.wantsLayer = true
         audioContainer.layer?.backgroundColor = StudioTheme.panel.cgColor
@@ -3644,6 +3745,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         bottomPanel.orientation = .vertical
         bottomPanel.alignment = .leading
         bottomPanel.spacing = StudioTheme.spacingM
+        bottomPanel.detachesHiddenViews = true
         bottomPanel.translatesAutoresizingMaskIntoConstraints = false
         bottomPanel.addArrangedSubview(transportBar)
         bottomPanel.addArrangedSubview(exposureContainer)
@@ -3661,6 +3763,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let sidebarWidth = sidebarScroll.widthAnchor.constraint(equalToConstant: 280)
         let timelineHeight = bottomPanel.heightAnchor.constraint(equalToConstant: 340)
         timelineHeight.priority = .defaultHigh
+        timelineHeightConstraint = timelineHeight
         let minTimelineTopChrome = toolbarBarHeight + panelMargin + StudioTheme.spacingM
             + topAreaMinHeight + timelineDividerHeight + panelMargin
         var sidebarDragStart: CGFloat = sidebarWidth.constant
@@ -3710,6 +3813,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             bottomPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -panelMargin),
             timelineHeight,
         ])
+        window.contentView?.layoutSubtreeIfNeeded()
+        if !isAudioPanelVisible {
+            setAudioPanelVisible(false, persist: false)
+        }
+        updateAudioPanelToggleAppearance()
         updateTitle()
     }
 
@@ -3836,16 +3944,129 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         brushSlidersChanged()
     }
 
+    /// Brush picker swatches: one preview tile per brush kind, with its
+    /// name. Clicking a tile selects that brush and its saved settings.
+    private func makeBrushSwatchGrid() -> NSGridView {
+        let kinds = TwoDBrushKind.allCases
+        var rows: [[NSView]] = []
+        for start in stride(from: 0, to: kinds.count, by: 2) {
+            var row: [NSView] = []
+            for kind in kinds[start..<min(start + 2, kinds.count)] {
+                let button = ThemedButton(
+                    title: kind.displayName, target: self,
+                    action: #selector(brushSwatchPressed(_:)))
+                button.setButtonType(.toggle)
+                button.image = makeBrushPreviewImage(kind: kind)
+                button.imagePosition = .imageAbove
+                button.imageScaling = .scaleNone
+                button.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+                button.tag = kinds.firstIndex(of: kind) ?? 0
+                button.toolTip = kind.displayName
+                button.hoverText = kind.displayName
+                button.widthAnchor.constraint(equalToConstant: 112).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 54).isActive = true
+                StudioTheme.style(button, as: .tool)
+                brushSwatchButtons[kind] = button
+                row.append(button)
+            }
+            if row.count == 1 { row.append(NSView()) }
+            rows.append(row)
+        }
+        let grid = NSGridView(views: rows)
+        grid.rowSpacing = StudioTheme.spacingXS
+        grid.columnSpacing = StudioTheme.spacingXS
+        return grid
+    }
+
+    /// Draws a small sample stroke with the brush's own defaults so the
+    /// picker shows its real taper, grain, bleed, dots or eraser effect.
+    private func makeBrushPreviewImage(kind: TwoDBrushKind) -> NSImage {
+        let size = NSSize(width: 104, height: 24)
+        return NSImage(size: size, flipped: true) { rect in
+            NSColor(calibratedWhite: 0.95, alpha: 1).setFill()
+            rect.fill()
+            let height = Float(size.height)
+            let points = [
+                TwoDPoint(8, height * 0.62), TwoDPoint(30, height * 0.36),
+                TwoDPoint(58, height * 0.68), TwoDPoint(96, height * 0.45),
+            ]
+            var settings = kind.defaultSettings
+            settings.size = min(max(settings.size * 0.45, 3), 13)
+            settings.seed = 17
+            settings.density = max(settings.density, 0.85)
+            settings.opacity = 1
+            let stroke = TwoDStroke(
+                points: points, color: Vec4(0.07, 0.07, 0.1, 1), brush: settings)
+            if kind.isEraser {
+                NSColor(calibratedWhite: 0.45, alpha: 1).setFill()
+                NSRect(x: 6, y: size.height * 0.28,
+                       width: size.width - 12, height: size.height * 0.44).fill()
+            }
+            let ink = kind.isEraser
+                ? NSColor(calibratedWhite: 0.95, alpha: 1)
+                : NSColor(srgbRed: 0.07, green: 0.07, blue: 0.1, alpha: 1)
+            for dab in stroke.brushDabs() {
+                let radius = max(CGFloat(dab.radius), 0.4)
+                let rings: [(CGFloat, CGFloat)] = dab.hardness > 0.85
+                    ? [(1, 1)]
+                    : [(1, (1 - CGFloat(dab.hardness)) * 0.45),
+                       (0.7, 0.75), (0.42, 1)]
+                for (ringScale, ringAlpha) in rings {
+                    let r = radius * ringScale
+                    let alpha = min(CGFloat(dab.alpha) * 2.2, 1) * ringAlpha
+                    ink.withAlphaComponent(alpha).setFill()
+                    NSBezierPath(ovalIn: NSRect(
+                        x: CGFloat(dab.center.x) - r, y: CGFloat(dab.center.y) - r,
+                        width: r * 2, height: r * 2)).fill()
+                }
+            }
+            return true
+        }
+    }
+
+    @objc private func brushSwatchPressed(_ sender: NSButton) {
+        let kinds = TwoDBrushKind.allCases
+        guard kinds.indices.contains(sender.tag) else { return }
+        selectTool(TwoDDrawingTool.tool(for: kinds[sender.tag]))
+    }
+
+    private func syncPaperControls() {
+        let paper = document.paper
+        paperCheckbox.state = paper.isEnabled ? .on : .off
+        let percent = paper.isEnabled ? paper.amount * 100 : 35
+        paperSlider.doubleValue = Double(percent)
+        paperValueLabel.stringValue = "\(Int(percent.rounded()))%"
+    }
+
+    @objc private func paperSettingsChanged() {
+        paperValueLabel.stringValue = "\(Int(paperSlider.doubleValue.rounded()))%"
+        let previous = document
+        let amount = paperCheckbox.state == .on
+            ? Float(paperSlider.doubleValue) / 100 : 0
+        if document.paper.amount != amount {
+            if document.paper.seed == 0 { document.paper.seed = 41 }
+            if document.paper.scale <= 0 { document.paper.scale = 1 }
+            document.paper.amount = amount
+        }
+        if previous != document {
+            recordUndo(previous)
+            markChanged()
+        }
+    }
+
     private func makeToolButton(_ tool: TwoDDrawingTool, _ title: String) -> NSButton {
         let button = ThemedButton(title: title, target: self, action: #selector(toolButtonPressed(_:)))
         button.setButtonType(.toggle)
         let symbol: String
         switch tool {
-        case .ink: symbol = "paintbrush.pointed"
-        case .greasePencil: symbol = "pencil"
+        case .ink, .gPen: symbol = "paintbrush.pointed"
+        case .brushPen: symbol = "paintbrush"
+        case .softPencil, .mediumPencil, .roughPencil, .greasePencil: symbol = "pencil"
+        case .flatMarker: symbol = "highlighter"
         case .paint: symbol = "paintbrush.fill"
         case .airbrush: symbol = "wind"
-        case .eraser: symbol = "eraser"
+        case .screentoneDots, .screentoneLines: symbol = "circle.grid.3x3.fill"
+        case .eraser, .softEraser, .hardEraser: symbol = "eraser"
         case .fill: symbol = "drop.fill"
         case .eyedropper: symbol = "eyedropper"
         case .sculpt: symbol = "hand.draw"
@@ -4033,6 +4254,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             sizeSlider.doubleValue = Double(settings.size)
             densitySlider.doubleValue = Double(settings.density) * 100
             hardnessSlider.doubleValue = Double(settings.hardness) * 100
+            opacitySlider.doubleValue = Double(settings.opacity) * 100
+            taperSlider.doubleValue = Double(settings.taper) * 100
+            textureSlider.doubleValue = Double(settings.texture) * 100
+        }
+        for (kind, button) in brushSwatchButtons {
+            StudioTheme.setSelected(kind == tool.brushKind, on: button)
         }
         brushSlidersChanged()
     }
@@ -4042,6 +4269,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         densityValueLabel.stringValue = "\(Int(densitySlider.doubleValue.rounded()))%"
         hardnessValueLabel.stringValue = "\(Int(hardnessSlider.doubleValue.rounded()))%"
         stabilizerValueLabel.stringValue = "\(Int(stabilizerSlider.doubleValue.rounded()))%"
+        opacityValueLabel.stringValue = "\(Int(opacitySlider.doubleValue.rounded()))%"
+        taperValueLabel.stringValue = "\(Int(taperSlider.doubleValue.rounded()))%"
+        textureValueLabel.stringValue = "\(Int(textureSlider.doubleValue.rounded()))%"
         brushWidthField.stringValue = String(Int(sizeSlider.doubleValue.rounded()))
         canvasView.stabilizer = Float(stabilizerSlider.doubleValue) / 100
         canvasView.brushColor = vec4(from: colorWell.color)
@@ -4050,6 +4280,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             settings.size = Float(sizeSlider.doubleValue)
             settings.density = Float(densitySlider.doubleValue) / 100
             settings.hardness = Float(hardnessSlider.doubleValue) / 100
+            settings.opacity = Float(opacitySlider.doubleValue) / 100
+            settings.taper = Float(taperSlider.doubleValue) / 100
+            settings.texture = Float(textureSlider.doubleValue) / 100
             toolSettings[kind] = settings
             canvasView.brushSettings = settings
         } else {
@@ -4128,6 +4361,33 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    @objc func showShaders() {
+        let panel = shadersWindow ?? ShadersWindow()
+        panel.contextProvider = { [weak self] in
+            guard let self else { return nil }
+            return ShadersWindow.Context(
+                document: document, documentURL: documentURL,
+                selectedLayerID: selectedLayerID, currentFrame: currentFrame)
+        }
+        panel.applyDocument = { [weak self] newDocument, undoBase in
+            self?.applyShaderEdit(newDocument, undoBase: undoBase)
+        }
+        shadersWindow = panel
+        panel.show()
+    }
+
+    /// Applies a Stack edit from the Shaders window with undo. A non-nil
+    /// `undoBase` records one undo step; nil continues the current slider
+    /// gesture (already recorded when the drag began).
+    func applyShaderEdit(
+        _ newDocument: TwoDAnimationDocument, undoBase: TwoDAnimationDocument?
+    ) {
+        guard newDocument != document else { return }
+        if let undoBase { recordUndo(undoBase) }
+        document = newDocument
+        markChanged()
+    }
+
     @objc func showCopilot() {
         copilotPanel.contextProvider = { [weak self] in
             guard let self else { return nil }
@@ -4199,16 +4459,48 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 }
 
 enum TwoDDrawingTool: Int, CaseIterable {
-    case ink, greasePencil, paint, airbrush, eraser, fill, eyedropper, sculpt, smudge
+    case ink, gPen, brushPen, softPencil, mediumPencil, roughPencil, greasePencil
+    case flatMarker, paint, airbrush, screentoneDots, screentoneLines
+    case eraser, softEraser, hardEraser, fill, eyedropper, sculpt, smudge
 
     var brushKind: TwoDBrushKind? {
         switch self {
         case .ink: .ink
+        case .gPen: .gPen
+        case .brushPen: .brushPen
+        case .softPencil: .softPencil
+        case .mediumPencil: .mediumPencil
+        case .roughPencil: .roughPencil
         case .greasePencil: .greasePencil
+        case .flatMarker: .flatMarker
         case .paint: .paint
         case .airbrush: .airbrush
+        case .screentoneDots: .screentoneDots
+        case .screentoneLines: .screentoneLines
         case .eraser: .eraser
+        case .softEraser: .softEraser
+        case .hardEraser: .hardEraser
         case .fill, .eyedropper, .sculpt, .smudge: nil
+        }
+    }
+
+    static func tool(for kind: TwoDBrushKind) -> TwoDDrawingTool {
+        switch kind {
+        case .ink: .ink
+        case .gPen: .gPen
+        case .brushPen: .brushPen
+        case .softPencil: .softPencil
+        case .mediumPencil: .mediumPencil
+        case .roughPencil: .roughPencil
+        case .greasePencil: .greasePencil
+        case .flatMarker: .flatMarker
+        case .paint: .paint
+        case .airbrush: .airbrush
+        case .screentoneDots: .screentoneDots
+        case .screentoneLines: .screentoneLines
+        case .eraser: .eraser
+        case .softEraser: .softEraser
+        case .hardEraser: .hardEraser
         }
     }
 
@@ -4225,7 +4517,7 @@ enum TwoDDrawingTool: Int, CaseIterable {
 
 @MainActor
 private final class TwoDCanvasView: NSView {
-    var document = TwoDAnimationDocument() { didSet { needsDisplay = true } }
+    var document = TwoDAnimationDocument() { didSet { needsDisplay = true; shaderPreviewCache = nil } }
     var selectedLayerID: UUID? { didSet { needsDisplay = true } }
     var currentFrame = 0 { didSet { needsDisplay = true } }
     var onionSkinEnabled = true { didSet { needsDisplay = true } }
@@ -4248,15 +4540,17 @@ private final class TwoDCanvasView: NSView {
     var onToolKey: ((TwoDDrawingTool) -> Void)?
     var onSizeKey: ((Double) -> Void)?
     /// Folder relative raster paths resolve against (the .toon2d folder).
-    var documentBaseURL: URL? { didSet { imageCache.removeAll(); glowCache.removeAll(); needsDisplay = true } }
+    var documentBaseURL: URL? { didSet { imageCache.removeAll(); glowCache.removeAll(); shaderPreviewCache = nil; needsDisplay = true } }
     /// Thread-safe LRU cel cache (warped variants included), ~4GB.
     private let imageCache = TwoDImageCache()
     var performance = TwoDPerformanceStore.settings
-    var documentRevision = 0 { didSet { glowCache.removeAll() } }
+    var documentRevision = 0 { didSet { glowCache.removeAll(); shaderPreviewCache = nil } }
     /// Pre-rendered playback frame; drawn instead of vector layers
     /// while playing when available.
     var playbackImage: NSImage? { didSet { needsDisplay = true } }
     private var glowCache: [String: NSImage] = [:]
+    /// Live preview of the frame with shaders applied (Metal look pipeline).
+    private var shaderPreviewCache: (key: String, image: NSImage)?
     private var activePoints: [TwoDPoint] = []
     private var lastSculptPoint: TwoDPoint?
     private var smudgePoints: [TwoDPoint] = []
@@ -4293,6 +4587,37 @@ private final class TwoDCanvasView: NSView {
             NSGraphicsContext.restoreGraphicsState()
             StudioTheme.textTertiary.setStroke()
             NSBezierPath(rect: rect).stroke()
+            return
+        }
+        // Shader stacks run in Metal in the look pipeline: draw the
+        // rendered preview instead of vector layers so the canvas shows
+        // exactly what export will produce.
+        if document.hasEnabledShaders, let shaderPreview = shaderPreviewImage(in: rect) {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: rect).addClip()
+            NSGraphicsContext.saveGraphicsState()
+            let transform = NSAffineTransform()
+            transform.translateX(by: 0, yBy: rect.maxY)
+            transform.scaleX(by: 1, yBy: -1)
+            transform.concat()
+            shaderPreview.draw(
+                in: NSRect(x: rect.minX, y: 0, width: rect.width, height: rect.height),
+                from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            drawMotionPath()
+            if let selectedLayerID, !activePoints.isEmpty,
+               let layer = document.layers.first(where: { $0.id == selectedLayerID }) {
+                NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                drawStroke(
+                    activeStroke(), layer: layer, frame: currentFrame,
+                    tint: nil, opacity: effectiveOpacity(for: layer.id))
+                NSGraphicsContext.current?.cgContext.endTransparencyLayer()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            StudioTheme.textTertiary.setStroke()
+            NSBezierPath(rect: rect).stroke()
+            drawStagingGuides(in: rect)
+            drawBrushCursor()
             return
         }
         // Camera push-ins clip to the artboard like a real frame.
@@ -4361,9 +4686,53 @@ private final class TwoDCanvasView: NSView {
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
         }
         drawFilmLook(in: rect)
+        drawPaperTexture(in: rect)
         drawStagingGuides(in: rect)
         drawBrushCursor()
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Renders the current frame with the document's shader stacks applied
+    /// (Metal look pipeline) at a capped preview width, cached per revision.
+    private func shaderPreviewImage(in rect: NSRect) -> NSImage? {
+        let width = max(64, min(document.width, 960))
+        let scale = Double(width) / Double(max(document.width, 1))
+        let height = max(36, Int((Double(document.height) * scale).rounded()))
+        let key = "\(documentRevision):\(currentFrame):\(width)x\(height)"
+        if let cache = shaderPreviewCache, cache.key == key { return cache.image }
+        guard let cg = TwoDLookMedia.renderFrame(
+            document: document, frame: currentFrame, width: width, height: height,
+            documentDirectory: documentBaseURL, cache: imageCache,
+            performance: performance)
+        else { return nil }
+        let image = NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+        shaderPreviewCache = (key, image)
+        return image
+    }
+
+    /// Optional paper grain over the artboard: deterministic speckles
+    /// from the shared core grain math, so canvas matches export.
+    private func drawPaperTexture(in rect: NSRect) {
+        let paper = document.paper
+        guard paper.isEnabled, paper.isValid else { return }
+        let columns = 150
+        let rows = max(Int(150 * rect.height / max(rect.width, 1)), 1)
+        let cellW = rect.width / CGFloat(columns)
+        let cellH = rect.height / CGFloat(rows)
+        let step = max(paper.scale, 0.1) * 4
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let grain = TwoDBrushEngine.paperGrain(
+                    x: Float(column) * step, y: Float(row) * step, seed: paper.seed)
+                let delta = (grain - 0.5) * 2
+                let alpha = CGFloat(min(abs(delta) * 1.25, 1)) * CGFloat(paper.amount) * 0.55
+                (delta > 0 ? NSColor.white : NSColor.black)
+                    .withAlphaComponent(alpha).setFill()
+                NSRect(x: rect.minX + CGFloat(column) * cellW,
+                       y: rect.minY + CGFloat(row) * cellH,
+                       width: cellW, height: cellH).fill()
+            }
+        }
     }
 
     /// Rule-of-thirds, centre cross and action/title-safe guides drawn
@@ -4557,8 +4926,8 @@ private final class TwoDCanvasView: NSView {
         }
         let stroke = activeStroke()
         // Option+Eraser deletes whole strokes/fills it scrubs over;
-        // plain eraser lays destination-out dabs in this cel's layer.
-        if tool == .eraser, event.modifierFlags.contains(.option) {
+        // plain eraser variants lay destination-out dabs in this cel's layer.
+        if tool.brushKind?.isEraser == true, event.modifierFlags.contains(.option) {
             onEraseStroke?(stroke)
         } else {
             onStrokeFinished?(stroke)
@@ -4590,9 +4959,17 @@ private final class TwoDCanvasView: NSView {
     override func keyDown(with event: NSEvent) {
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "b": onToolKey?(.ink)
+        case "k": onToolKey?(.gPen)
+        case "l": onToolKey?(.brushPen)
         case "g": onToolKey?(.greasePencil)
         case "p": onToolKey?(.paint)
         case "a": onToolKey?(.airbrush)
+        case "1": onToolKey?(.softPencil)
+        case "2": onToolKey?(.mediumPencil)
+        case "3": onToolKey?(.roughPencil)
+        case "4": onToolKey?(.flatMarker)
+        case "5": onToolKey?(.screentoneDots)
+        case "6": onToolKey?(.screentoneLines)
         case "e": onToolKey?(.eraser)
         case "f": onToolKey?(.fill)
         case "i": onToolKey?(.eyedropper)

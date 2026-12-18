@@ -198,6 +198,7 @@ public enum TwoDLookMedia {
         if options.transparentBackground {
             doc.backgroundColor = Vec4(0, 0, 0, 0)
             if options.applyLook { /* grade wash would dirty alpha */ doc.look = .none }
+            doc.paper = .none
         }
         if let solo = options.soloLayerID {
             let keep = Set(doc.layers.filter {
@@ -543,7 +544,68 @@ public enum TwoDLookMedia {
         }
 
         guard let scene = context.makeImage() else { return nil }
-        return applyLook(scene, look: look, frame: frame, width: width, height: height)
+        let looked = applyLook(scene, look: look, frame: frame, width: width, height: height)
+        return applyPaper(looked, paper: document.paper, width: width, height: height)
+    }
+
+    /// Draws the document's optional paper grain over a rendered frame
+    /// (same deterministic grain math as the canvas preview).
+    private static func applyPaper(
+        _ scene: CGImage, paper: TwoDPaperTexture, width: Int, height: Int
+    ) -> CGImage {
+        guard paper.isValid, paper.isEnabled,
+              let context = CGContext(
+                data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return scene }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.draw(scene, in: rect)
+        if let grain = paperGrainImage(
+            paper: paper, width: min(width, 480), height: min(height, 270)) {
+            context.saveGState()
+            context.setBlendMode(.normal)
+            context.setAlpha(CGFloat(paper.amount) * 0.55)
+            context.interpolationQuality = .none
+            context.draw(grain, in: rect)
+            context.restoreGState()
+        }
+        return context.makeImage() ?? scene
+    }
+
+    /// Premultiplied fiber texture: dark and light specks on transparent
+    /// so paper grain appears on both white and painted areas.
+    private static func paperGrainImage(
+        paper: TwoDPaperTexture, width: Int, height: Int
+    ) -> CGImage? {
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let step = max(paper.scale, 0.1) * 2
+        for y in 0..<height {
+            for x in 0..<width {
+                let grain = TwoDBrushEngine.paperGrain(
+                    x: Float(x) * step, y: Float(y) * step, seed: paper.seed)
+                let delta = (grain - 0.5) * 2
+                let alpha = UInt8(min(abs(delta) * 1.25, 1) * 255)
+                let index = (y * width + x) * 4
+                let light = delta > 0
+                let premultiplied: UInt8 = light ? alpha : 0
+                pixels[index] = premultiplied
+                pixels[index + 1] = premultiplied
+                pixels[index + 2] = premultiplied
+                pixels[index + 3] = alpha
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent)
     }
 
     /// Affine transform from stage coordinates to output pixels, derived
@@ -642,6 +704,7 @@ public enum TwoDLookMedia {
         solo.layers = [soloLayer]
         solo.cameraKeyframes = []
         solo.look = .none
+        solo.paper = .none
         solo.backgroundColor = Vec4(0, 0, 0, 0)
         let width = max(Int(Float(document.width) * scale), 1)
         let height = max(Int(Float(document.height) * scale), 1)

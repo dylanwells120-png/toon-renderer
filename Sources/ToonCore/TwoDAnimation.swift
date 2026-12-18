@@ -516,6 +516,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var cameraKeyframes: [TwoDCameraKeyframe]
     /// Film finish (grain/weave/halation/vignette/grade).
     public var look: TwoDFilmLook
+    /// Optional paper texture drawn over the stage (off by default).
+    public var paper: TwoDPaperTexture
     /// Legacy single soundtrack path (pre-0.22). Kept as a mirror of
     /// the first Music-track clip so older builds still play sound;
     /// setting it migrates the file onto the Music track. New code
@@ -550,6 +552,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         layers: [TwoDLayer] = [],
         cameraKeyframes: [TwoDCameraKeyframe] = [],
         look: TwoDFilmLook = .none,
+        paper: TwoDPaperTexture = .none,
         audioFilePath: String? = nil,
         audioTimeline: TwoDAudioTimeline? = nil,
         palette: TwoDPalette = .glassLung,
@@ -567,6 +570,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.layers = layers
         self.cameraKeyframes = cameraKeyframes
         self.look = look
+        self.paper = paper
         self.audioFilePath = audioFilePath
         if let audioTimeline {
             self.audioTimeline = audioTimeline
@@ -582,7 +586,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
-        case backgroundColor, palette, layers, cameraKeyframes, look, audioFilePath
+        case backgroundColor, palette, layers, cameraKeyframes, look, paper, audioFilePath
         case audioTimeline, references
     }
 
@@ -604,6 +608,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             [TwoDCameraKeyframe].self, forKey: .cameraKeyframes
         ) ?? []
         look = try container.decodeIfPresent(TwoDFilmLook.self, forKey: .look) ?? .none
+        paper = try container.decodeIfPresent(TwoDPaperTexture.self, forKey: .paper) ?? .none
         audioFilePath = try container.decodeIfPresent(String.self, forKey: .audioFilePath)
         if let timeline = try container.decodeIfPresent(
             TwoDAudioTimeline.self, forKey: .audioTimeline) {
@@ -634,6 +639,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(layers, forKey: .layers)
         try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
         try container.encode(look, forKey: .look)
+        if paper.isEnabled {
+            try container.encode(paper, forKey: .paper)
+        }
         // Legacy mirror for older builds: first Music clip (or first
         // clip of any track). Nil when the timeline is empty, so
         // deleting every clip really silences the scene everywhere.
@@ -1142,6 +1150,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         }
         guard look.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument("film look settings are invalid")
+        }
+        guard paper.isValid else {
+            throw TwoDAnimationDocumentError.invalidDocument("paper texture settings are invalid")
         }
         guard audioTimeline.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument(
