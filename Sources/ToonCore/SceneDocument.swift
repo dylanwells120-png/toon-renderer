@@ -203,7 +203,7 @@ public struct SceneObject: Codable, Equatable, Sendable, Identifiable {
 /// comes from the `.glb` file named by `glbPath`; this document holds the
 /// edits on top of it.
 public struct SceneDocument: Codable, Equatable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version: Int
     public var name: String
@@ -232,6 +232,10 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public var height: Int
     /// Keyframe tracks for objects, cameras and lights. nil means no animation.
     public var tracks: [KeyframeTrack]? = nil
+    /// Rigged characters imported from a `.glb` with a skeleton and skin weights.
+    public var characters: [RigCharacter]? = nil
+    /// Extra `.glb` files (props, characters) added on top of the main scene.
+    public var assets: [SceneAsset]? = nil
 
     public init(
         version: Int = SceneDocument.currentVersion,
@@ -256,7 +260,9 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         fstop: Float = 2.8,
         width: Int = 1920,
         height: Int = 1080,
-        tracks: [KeyframeTrack]? = nil
+        tracks: [KeyframeTrack]? = nil,
+        characters: [RigCharacter]? = nil,
+        assets: [SceneAsset]? = nil
     ) {
         self.version = version
         self.name = name
@@ -281,6 +287,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         self.width = width
         self.height = height
         self.tracks = tracks
+        self.characters = characters
+        self.assets = assets
     }
 
     /// Makes an editable document from a scene loaded from a `.glb` file.
@@ -290,15 +298,45 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         glbPath: String,
         settings: RenderSettings = RenderSettings()
     ) {
-        let objects = scene.instances.map { instance -> SceneObject in
+        var objects: [SceneObject] = []
+        var skinnedBySkeleton: [Int: [MeshInstance]] = [:]
+        for instance in scene.instances {
+            if let skinIndex = instance.skinIndex,
+               skinIndex >= 0, skinIndex < scene.skeletons.count {
+                skinnedBySkeleton[skinIndex, default: []].append(instance)
+                continue
+            }
             let trs = Mat4.decomposeTRS(instance.worldMatrix)
-            return SceneObject(
-                name: instance.name,
-                meshIndex: instance.meshIndex,
-                position: trs.position,
-                rotationDegrees: trs.rotationDegrees,
-                scale: trs.scale,
-                isVisible: true
+            objects.append(
+                SceneObject(
+                    name: instance.name,
+                    meshIndex: instance.meshIndex,
+                    position: trs.position,
+                    rotationDegrees: trs.rotationDegrees,
+                    scale: trs.scale,
+                    isVisible: true
+                )
+            )
+        }
+
+        var importedCharacters: [RigCharacter] = []
+        for (skeletonIndex, instances) in skinnedBySkeleton.sorted(by: { $0.key < $1.key }) {
+            let skeleton = scene.skeletons[skeletonIndex]
+            let meshIndices = Array(Set(instances.map(\.meshIndex))).sorted()
+            let characterName = instances.first?.name ?? skeleton.name
+            importedCharacters.append(
+                RigCharacter(
+                    name: characterName,
+                    assetID: nil,
+                    skeletonIndex: skeletonIndex,
+                    meshIndices: meshIndices,
+                    position: .zero,
+                    rotationDegrees: .zero,
+                    scale: .one,
+                    jointRotations: Array(repeating: .zero, count: skeleton.jointCount),
+                    poseKeyframes: nil,
+                    isVisible: true
+                )
             )
         }
 
@@ -334,7 +372,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
             keyLightID: keyLight.id,
             style: settings.mode,
             clay: settings.clay,
-            toon: settings.toon
+            toon: settings.toon,
+            characters: importedCharacters.isEmpty ? nil : importedCharacters
         )
     }
 
@@ -435,7 +474,13 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     }
 
     public func hasAnyKeyframes(targetID: UUID) -> Bool {
-        animationTracks.contains(where: { $0.targetID == targetID && !$0.keyframes.isEmpty })
+        if animationTracks.contains(where: { $0.targetID == targetID && !$0.keyframes.isEmpty }) {
+            return true
+        }
+        if let character = sceneCharacters.first(where: { $0.id == targetID }) {
+            return !(character.poseKeyframes ?? []).isEmpty
+        }
+        return false
     }
 
     /// The channels that apply to a mesh object, camera or light.
@@ -564,6 +609,7 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         }
         all.removeAll { $0.keyframes.isEmpty }
         animationTracks = all
+        removeCharacterPoseKey(characterID: targetID, frame: frame)
     }
 
     public mutating func removeAllKeyframes(targetID: UUID) {
@@ -574,6 +620,11 @@ public struct SceneDocument: Codable, Equatable, Sendable {
 
     public mutating func clearTimeline() {
         tracks = nil
+        if characters != nil {
+            for index in characters!.indices {
+                characters![index].poseKeyframes = nil
+            }
+        }
     }
 
     /// Changes the interpolation of keys at `frame`. Pass nil to change all
@@ -592,6 +643,16 @@ public struct SceneDocument: Codable, Equatable, Sendable {
             }
         }
         animationTracks = all
+        if characters != nil {
+            for characterIndex in characters!.indices {
+                if let targetID = targetID, characters![characterIndex].id != targetID { continue }
+                if let keys = characters![characterIndex].poseKeyframes {
+                    for keyIndex in keys.indices where keys[keyIndex].frame == frame {
+                        characters![characterIndex].poseKeyframes![keyIndex].interpolation = interpolation
+                    }
+                }
+            }
+        }
     }
 
     /// Key frames of one target (all channels), or of every target when nil.
@@ -600,6 +661,12 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         for track in animationTracks {
             if let targetID = targetID, track.targetID != targetID { continue }
             for key in track.keyframes {
+                frames.insert(key.frame)
+            }
+        }
+        for character in sceneCharacters {
+            if let targetID = targetID, character.id != targetID { continue }
+            for key in character.poseKeyframes ?? [] {
                 frames.insert(key.frame)
             }
         }
@@ -614,11 +681,18 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     }
 
     /// Writes the keyframed values at `frame` into the document's objects,
-    /// cameras and lights. Channels without keys are left alone.
+    /// cameras, lights and characters. Channels without keys are left alone.
     public mutating func applyKeyframes(atFrame frame: Int) {
         for track in animationTracks {
             guard let value = track.value(atFrame: frame) else { continue }
             setAnimationValue(value, targetID: track.targetID, channel: track.channel)
+        }
+        if characters != nil {
+            for index in characters!.indices {
+                if let pose = characters![index].interpolatedPose(atFrame: frame) {
+                    characters![index].jointRotations = pose
+                }
+            }
         }
     }
 
@@ -688,6 +762,7 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     }
 
     /// Builds the renderable scene from this document and the GLB geometry.
+    /// Skinned characters are deformed on the CPU and appended as extra meshes.
     public func makeScene(base: Scene) -> Scene {
         var instances: [MeshInstance] = []
         instances.reserveCapacity(objects.count)
@@ -701,13 +776,35 @@ public struct SceneDocument: Codable, Equatable, Sendable {
                 )
             )
         }
+        var renderMeshes = base.meshes
+        for character in sceneCharacters where character.isVisible {
+            guard character.skeletonIndex >= 0, character.skeletonIndex < base.skeletons.count else { continue }
+            let skeleton = base.skeletons[character.skeletonIndex]
+            for meshIndex in character.meshIndices {
+                guard meshIndex >= 0, meshIndex < base.meshes.count else { continue }
+                let deformed = Skinning.deformedMesh(
+                    base.meshes[meshIndex],
+                    skeleton: skeleton,
+                    jointRotations: character.jointRotations
+                )
+                renderMeshes.append(deformed)
+                instances.append(
+                    MeshInstance(
+                        name: character.name,
+                        meshIndex: renderMeshes.count - 1,
+                        worldMatrix: character.worldMatrix
+                    )
+                )
+            }
+        }
         return Scene(
             name: name,
             materials: materials.isEmpty ? base.materials : materials,
-            meshes: base.meshes,
+            meshes: renderMeshes,
             instances: instances,
             camera: activeCamera?.cameraDescription,
-            bounds: base.bounds
+            bounds: base.bounds,
+            skeletons: base.skeletons
         )
     }
 

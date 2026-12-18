@@ -50,6 +50,17 @@ public struct Material: Equatable, Sendable, Codable {
     }
 }
 
+/// One vertex's skin binding: up to four joint indices and their weights.
+public struct SkinInfluence: Equatable, Sendable {
+    public var joints: SIMD4<UInt16>
+    public var weights: Vec4
+
+    public init(joints: SIMD4<UInt16>, weights: Vec4) {
+        self.joints = joints
+        self.weights = weights
+    }
+}
+
 /// One triangle-list primitive of a mesh.
 public struct MeshPrimitive: Equatable, Sendable {
     public var name: String
@@ -57,13 +68,23 @@ public struct MeshPrimitive: Equatable, Sendable {
     public var normals: [Vec3]
     public var indices: [UInt32]
     public var materialIndex: Int
+    /// Per-vertex skin binding, or nil for a static mesh.
+    public var skinInfluences: [SkinInfluence]?
 
-    public init(name: String, positions: [Vec3], normals: [Vec3], indices: [UInt32], materialIndex: Int) {
+    public init(
+        name: String,
+        positions: [Vec3],
+        normals: [Vec3],
+        indices: [UInt32],
+        materialIndex: Int,
+        skinInfluences: [SkinInfluence]? = nil
+    ) {
         self.name = name
         self.positions = positions
         self.normals = normals
         self.indices = indices
         self.materialIndex = materialIndex
+        self.skinInfluences = skinInfluences
     }
 }
 
@@ -82,11 +103,88 @@ public struct MeshInstance: Equatable, Sendable {
     public var name: String
     public var meshIndex: Int
     public var worldMatrix: Mat4
+    /// Index into `Scene.skeletons` when this mesh is skinned.
+    public var skinIndex: Int?
 
-    public init(name: String, meshIndex: Int, worldMatrix: Mat4) {
+    public init(name: String, meshIndex: Int, worldMatrix: Mat4, skinIndex: Int? = nil) {
         self.name = name
         self.meshIndex = meshIndex
         self.worldMatrix = worldMatrix
+        self.skinIndex = skinIndex
+    }
+}
+
+/// A skeleton loaded from a rigged `.glb`: joint hierarchy, rest local
+/// transforms and inverse bind matrices.
+public struct Skeleton: Equatable, Sendable {
+    public var name: String
+    public var jointNames: [String]
+    /// Parent joint index for each joint, or nil for a root joint.
+    public var parentIndices: [Int?]
+    /// Rest local transform of each joint in the skeleton hierarchy.
+    public var restLocalMatrices: [Mat4]
+    /// Inverse bind matrix of each joint (bind pose space -> joint space).
+    public var inverseBindMatrices: [Mat4]
+
+    public init(
+        name: String,
+        jointNames: [String],
+        parentIndices: [Int?],
+        restLocalMatrices: [Mat4],
+        inverseBindMatrices: [Mat4]
+    ) {
+        self.name = name
+        self.jointNames = jointNames
+        self.parentIndices = parentIndices
+        self.restLocalMatrices = restLocalMatrices
+        self.inverseBindMatrices = inverseBindMatrices
+    }
+
+    public var jointCount: Int {
+        jointNames.count
+    }
+
+    private func worldMatrices(jointRotations: [Vec3]?) -> [Mat4] {
+        let count = jointNames.count
+        guard count > 0 else { return [] }
+        var cache = [Mat4?](repeating: nil, count: count)
+
+        func compute(_ index: Int, depth: Int) -> Mat4 {
+            if let cached = cache[index] { return cached }
+            guard depth < 512 else { return .identity }
+            let rest = index < restLocalMatrices.count ? restLocalMatrices[index] : .identity
+            let rotation: Vec3
+            if let rotations = jointRotations, index < rotations.count {
+                rotation = rotations[index]
+            } else {
+                rotation = .zero
+            }
+            var world = rest * Mat4.eulerRotation(degrees: rotation)
+            if index < parentIndices.count,
+               let parent = parentIndices[index],
+               parent >= 0, parent < count, parent != index {
+                world = compute(parent, depth: depth + 1) * world
+            }
+            cache[index] = world
+            return world
+        }
+
+        return (0..<count).map { compute($0, depth: 0) }
+    }
+
+    /// Joint world matrices in the rest pose.
+    public func restWorldMatrices() -> [Mat4] {
+        worldMatrices(jointRotations: nil)
+    }
+
+    /// Skinning matrices for a pose. `jointRotations` are Euler angles in
+    /// degrees applied around each joint's local rest axes.
+    public func skinMatrices(jointRotations: [Vec3]) -> [Mat4] {
+        let worlds = worldMatrices(jointRotations: jointRotations)
+        return worlds.enumerated().map { index, world in
+            let inverseBind = index < inverseBindMatrices.count ? inverseBindMatrices[index] : .identity
+            return world * inverseBind
+        }
     }
 }
 
@@ -141,6 +239,8 @@ public struct Scene: Equatable, Sendable {
     public var instances: [MeshInstance]
     public var camera: CameraDescription?
     public var bounds: AABB
+    /// Skeletons from rigged `.glb` files.
+    public var skeletons: [Skeleton]
 
     public init(
         name: String,
@@ -148,7 +248,8 @@ public struct Scene: Equatable, Sendable {
         meshes: [Mesh],
         instances: [MeshInstance],
         camera: CameraDescription?,
-        bounds: AABB
+        bounds: AABB,
+        skeletons: [Skeleton] = []
     ) {
         self.name = name
         self.materials = materials
@@ -156,6 +257,7 @@ public struct Scene: Equatable, Sendable {
         self.instances = instances
         self.camera = camera
         self.bounds = bounds
+        self.skeletons = skeletons
     }
 
     /// Flattens instances into per-primitive draw items, in scene order.

@@ -64,8 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             if let scenePath = options.scenePath {
                 let url = URL(fileURLWithPath: scenePath)
                 let doc = try SceneDocument.load(from: url)
-                let glbURL = doc.resolveGLBURL(relativeTo: url)
-                let base = try GLBLoader.load(contentsOf: glbURL)
+                let base = try doc.loadBaseScene(relativeTo: url)
                 loadedDocument = doc
                 loadedBase = base
                 loadedURL = url
@@ -181,6 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         addKey.target = self
         animationMenu.addItem(addKey)
 
+        let capturePose = NSMenuItem(title: "Capture Pose", action: #selector(capturePoseAction), keyEquivalent: "p")
+        capturePose.target = self
+        animationMenu.addItem(capturePose)
+
         let removeKey = NSMenuItem(title: "Remove Key", action: #selector(removeKeyframeAction), keyEquivalent: "k")
         removeKey.keyEquivalentModifierMask = [.command, .shift]
         removeKey.target = self
@@ -223,6 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         addKeyButton.bezelStyle = .rounded
         let removeKeyButton = NSButton(title: "Remove Key", target: self, action: #selector(removeKeyframeAction))
         removeKeyButton.bezelStyle = .rounded
+        let capturePoseButton = NSButton(title: "Capture Pose", target: self, action: #selector(capturePoseAction))
+        capturePoseButton.bezelStyle = .rounded
         let clearButton = NSButton(title: "Clear Timeline", target: self, action: #selector(clearTimelineAction))
         clearButton.bezelStyle = .rounded
 
@@ -249,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         toolbar.addArrangedSubview(saveButton)
         toolbar.addArrangedSubview(addKeyButton)
         toolbar.addArrangedSubview(removeKeyButton)
+        toolbar.addArrangedSubview(capturePoseButton)
         toolbar.addArrangedSubview(clearButton)
         toolbar.addArrangedSubview(interpolationLabel)
         toolbar.addArrangedSubview(interpolationPopup)
@@ -256,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         // Sidebar
         let panel = SceneEditorPanel()
+        panel.skeletons = baseScene?.skeletons ?? []
         panel.document = document
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.onChange = { [weak self] newDocument, cameraAffected in
@@ -264,7 +271,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         panel.onSelectionChanged = { [weak self] _ in
             self?.updateTimelineView()
         }
+        panel.onCapturePose = { [weak self] characterID in
+            self?.capturePose(characterID: characterID)
+        }
+        panel.onAddPropLibraryItem = { [weak self] url in
+            self?.addGLB(at: url)
+        }
+        panel.onImportGLBRequested = { [weak self] in
+            self?.importGLB()
+        }
+        panel.onRefreshLibrary = { [weak self] in
+            self?.refreshLibrary()
+        }
         editorPanel = panel
+        refreshLibrary()
+        if let character = document.sceneCharacters.first {
+            panel.select(row: .character(character.id))
+        }
 
         // Render preview
         let view = RenderView(frame: NSRect(x: 0, y: 0, width: 1060, height: 640), device: device)
@@ -509,6 +532,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         )
     }
 
+    /// Rebuilds the render scene, updates GPU buffers for skinned meshes and
+    /// refreshes renderer settings. Returns the render scene.
+    @discardableResult
+    private func installRenderScene(_ doc: SceneDocument) -> Scene? {
+        guard let base = baseScene, let renderer = renderer else { return nil }
+        let renderScene = doc.makeScene(base: base)
+        let meshCountChanged = renderer.scene.meshes.count != renderScene.meshes.count
+        if !doc.sceneCharacters.isEmpty || meshCountChanged {
+            do {
+                try renderer.updateMeshes(renderScene.meshes)
+            } catch {
+                statusMessage("Could not update skinned meshes: \(error.localizedDescription)", isError: true)
+            }
+        }
+        renderer.scene = renderScene
+        renderer.settings = doc.renderSettings
+        renderView?.clearColor = renderer.clearColor
+        return renderScene
+    }
+
     private func applyDocument(_ newDocument: SceneDocument, base: Scene, url: URL?) {
         stopTimer()
         baseScene = base
@@ -517,12 +560,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
         document = evaluated
         camera = makeOrbitCamera(doc: evaluated, base: base)
-        if let renderer = renderer {
-            renderer.scene = evaluated.makeScene(base: base)
-            renderer.settings = evaluated.renderSettings
-            renderView?.clearColor = renderer.clearColor
-        }
+        editorPanel?.skeletons = base.skeletons
         editorPanel?.document = evaluated
+        installRenderScene(evaluated)
+        if let character = evaluated.sceneCharacters.first {
+            editorPanel?.select(row: .character(character.id))
+        }
+        refreshLibrary()
         updateTitle()
         updateLabels()
         updateTimelineView()
@@ -543,13 +587,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             || (cameraFollowsKeys && oldActiveCamera != edited.activeCamera)
 
         document = edited
-        if let renderer = renderer {
-            renderer.scene = edited.makeScene(base: base)
-            renderer.settings = edited.renderSettings
-            renderView?.clearColor = renderer.clearColor
-            if cameraNeedsReset {
-                camera = makeOrbitCamera(doc: edited, base: base)
-            }
+        installRenderScene(edited)
+        if cameraNeedsReset {
+            camera = makeOrbitCamera(doc: edited, base: base)
         }
         if edited != newDocument {
             editorPanel?.document = edited
@@ -562,20 +602,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     /// Pushes a document edit that came from the timeline/key buttons.
     private func applyAnimationDocument(_ newDocument: SceneDocument) {
-        let changed = newDocument != document
-        document = newDocument
-        if let base = baseScene, let renderer = renderer {
-            let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
-            document = evaluated
-            renderer.scene = evaluated.makeScene(base: base)
-            renderer.settings = evaluated.renderSettings
-            renderView?.clearColor = renderer.clearColor
+        let evaluated = newDocument.evaluated(atFrame: timeline.steppedCurrentFrame)
+        let changed = evaluated != document
+        document = evaluated
+        if let base = baseScene {
+            installRenderScene(evaluated)
             if let cameraAsset = evaluated.activeCamera, evaluated.hasAnyKeyframes(targetID: cameraAsset.id) {
                 camera = makeOrbitCamera(doc: evaluated, base: base)
             }
-            if changed || evaluated != newDocument {
-                editorPanel?.document = evaluated
-            }
+        }
+        if changed {
+            editorPanel?.document = evaluated
         }
         updateTitle()
         updateLabels()
@@ -593,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func selectedTargetID() -> UUID? {
         guard let selection = editorPanel?.currentSelection else { return nil }
         switch selection {
+        case .character(let id): return id
         case .object(let id): return id
         case .light(let id): return id
         case .camera(let id): return id
@@ -607,8 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let doc = try SceneDocument.load(from: url)
-            let glbURL = doc.resolveGLBURL(relativeTo: url)
-            let base = try GLBLoader.load(contentsOf: glbURL)
+            let base = try doc.loadBaseScene(relativeTo: url)
             applyDocument(doc, base: base, url: url)
             statusMessage("Opened \(url.lastPathComponent)")
         } catch {
@@ -630,6 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         do {
             try doc.save(to: url)
             currentSceneURL = url
+            refreshLibrary()
             statusMessage("Saved \(url.path)")
         } catch {
             presentError("Could not save scene", error.localizedDescription)
@@ -665,11 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let documentChanged = updated != doc
         if documentChanged {
             document = updated
-            if let renderer = renderer {
-                renderer.scene = updated.makeScene(base: base)
-                renderer.settings = updated.renderSettings
-                renderView?.clearColor = renderer.clearColor
-            }
+            installRenderScene(updated)
             if let cameraAsset = updated.activeCamera, updated.hasAnyKeyframes(targetID: cameraAsset.id) {
                 camera = makeOrbitCamera(doc: updated, base: base)
             }
@@ -795,6 +829,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             statusMessage("Select an object, camera or light first to add a key.", isError: true)
             return
         }
+        if case .character? = editorPanel?.currentSelection {
+            statusMessage("Select a joint rotation and use Capture Pose to store a character pose.", isError: true)
+            return
+        }
         let frame = timeline.steppedCurrentFrame
         var added = 0
         for channel in doc.channels(forTarget: targetID) {
@@ -825,6 +863,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return
         }
         let frame = timeline.steppedCurrentFrame
+        if case .character? = editorPanel?.currentSelection {
+            guard doc.hasAnyKeyframes(targetID: targetID), doc.allKeyframeFrames(targetID: targetID).contains(frame) else {
+                statusMessage("No captured pose at frame \(frame) for the selection.", isError: true)
+                return
+            }
+            doc.removeKeyframes(targetID: targetID, frame: frame)
+            applyAnimationDocument(doc)
+            statusMessage("Removed pose at frame \(frame)")
+            return
+        }
         guard doc.hasAnyKeyframes(targetID: targetID), doc.allKeyframeFrames(targetID: targetID).contains(frame) else {
             statusMessage("No key at frame \(frame) for the selection.", isError: true)
             return
@@ -832,6 +880,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         doc.removeKeyframes(targetID: targetID, frame: frame)
         applyAnimationDocument(doc)
         statusMessage("Removed keys at frame \(frame)")
+    }
+
+    // MARK: - Characters and library
+
+    @objc private func capturePoseAction() {
+        guard case .character(let id)? = editorPanel?.currentSelection else {
+            statusMessage("Select a character first to capture a pose.", isError: true)
+            return
+        }
+        capturePose(characterID: id)
+    }
+
+    private func capturePose(characterID: UUID) {
+        guard var doc = document, let index = doc.characterIndex(characterID) else { return }
+        let frame = timeline.steppedCurrentFrame
+        let existing = doc.characters![index].poseKeyframes?.first(where: { $0.frame == frame })?.interpolation
+        doc.captureCharacterPose(
+            characterID: characterID,
+            frame: frame,
+            interpolation: existing ?? preferredInterpolation
+        )
+        applyAnimationDocument(doc)
+        statusMessage("Captured pose at frame \(frame) (\((existing ?? preferredInterpolation).displayName))")
+    }
+
+    private func refreshLibrary() {
+        let folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL)
+        let items = PropLibrary.scan(folders: folders)
+        editorPanel?.setPropLibraryItems(items)
+    }
+
+    @objc private func importGLB() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "glb") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        addGLB(at: url)
+    }
+
+    /// Imports a `.glb` prop or rigged character and places it at the camera
+    /// target. Rigged files become characters with a joint tree.
+    private func addGLB(at url: URL) {
+        guard var doc = document, var base = baseScene else { return }
+        let extra: Scene
+        do {
+            extra = try GLBLoader.load(contentsOf: url)
+        } catch {
+            presentError("Could not load model", error.localizedDescription)
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        let placement = camera.target
+        let added = doc.addAsset(
+            from: extra,
+            baseScene: &base,
+            name: name,
+            glbPath: url.path,
+            placement: placement
+        )
+        baseScene = base
+        let evaluated = doc.evaluated(atFrame: timeline.steppedCurrentFrame)
+        document = evaluated
+        editorPanel?.skeletons = base.skeletons
+        editorPanel?.document = evaluated
+        if let characterID = added.characterID {
+            editorPanel?.select(row: .character(characterID))
+        } else if let objectID = added.objectIDs.first {
+            editorPanel?.select(row: .object(objectID))
+        }
+        installRenderScene(evaluated)
+        updateTitle()
+        updateLabels()
+        updateTimelineView()
+        renderView?.needsDisplay = true
+        let kind = added.characterID != nil ? "character" : "prop"
+        statusMessage("Added \(kind) '\(name)' at the camera target")
     }
 
     @objc private func clearTimelineAction() {

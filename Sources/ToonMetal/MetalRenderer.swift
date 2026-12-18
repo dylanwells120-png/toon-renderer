@@ -102,7 +102,7 @@ public final class MetalRenderer {
     private let shadowDepthState: MTLDepthStencilState
     private let shadowSampler: MTLSamplerState
     private let linearSampler: MTLSamplerState
-    private let gpuMeshes: [[GPUPrimitive]]
+    private var gpuMeshes: [[GPUPrimitive]]
 
     private let shadowMapSize = 2048
     private let shadowMap: MTLTexture
@@ -238,8 +238,18 @@ public final class MetalRenderer {
         }
         self.shadowMap = shadowMap
 
+        self.gpuMeshes = try MetalRenderer.buildGPUMeshes(device: device, meshes: scene.meshes)
+    }
+
+    /// Rebuilds the GPU vertex and index buffers for a new mesh list. Call
+    /// this when CPU-skinned character meshes change.
+    public func updateMeshes(_ meshes: [Mesh]) throws {
+        gpuMeshes = try MetalRenderer.buildGPUMeshes(device: device, meshes: meshes)
+    }
+
+    private static func buildGPUMeshes(device: MTLDevice, meshes: [Mesh]) throws -> [[GPUPrimitive]] {
         var builtMeshes: [[GPUPrimitive]] = []
-        for mesh in scene.meshes {
+        for mesh in meshes {
             var primitives: [GPUPrimitive] = []
             for primitive in mesh.primitives {
                 let vertexCount = min(primitive.positions.count, primitive.normals.count)
@@ -281,7 +291,7 @@ public final class MetalRenderer {
             }
             builtMeshes.append(primitives)
         }
-        self.gpuMeshes = builtMeshes
+        return builtMeshes
     }
 
     // MARK: - Targets

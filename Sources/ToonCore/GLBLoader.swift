@@ -100,9 +100,10 @@ public enum GLBLoader {
             return (accessor, view, (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0))
         }
 
-        func readFloats(_ index: Int, components: Int, label: String) throws -> [Float] {
+        func readFloats(_ index: Int, components: Int, type: String? = nil, label: String) throws -> [Float] {
             let elementSize = components * 4
-            let (accessor, view, start) = try readAccessor(index, expectedType: components == 3 ? "VEC3" : "SCALAR", label: label)
+            let expectedType = type ?? (components == 3 ? "VEC3" : "SCALAR")
+            let (accessor, view, start) = try readAccessor(index, expectedType: expectedType, label: label)
             guard accessor.componentType == 5126 else {
                 throw GLBError.unsupportedFeature("\(label): component type \(accessor.componentType) (expected FLOAT)")
             }
@@ -160,6 +161,129 @@ public enum GLBLoader {
                 default:
                     result.append(readUInt32LE(binary, base))
                 }
+            }
+            return result
+        }
+
+        func readMat4s(_ index: Int, label: String) throws -> [Mat4] {
+            let (accessor, view, start) = try readAccessor(index, expectedType: "MAT4", label: label)
+            guard accessor.componentType == 5126 else {
+                throw GLBError.unsupportedFeature("\(label): component type \(accessor.componentType) (expected FLOAT)")
+            }
+            let elementSize = 64
+            let stride = view.byteStride ?? elementSize
+            guard stride >= elementSize else {
+                throw GLBError.invalidAccessor("\(label): byteStride \(stride) is smaller than one matrix")
+            }
+            let needed = accessor.count == 0 ? 0 : (accessor.count - 1) * stride + elementSize
+            let viewStart = view.byteOffset ?? 0
+            let viewEnd = viewStart + view.byteLength
+            guard start >= viewStart, start + needed <= viewEnd, viewEnd <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): data lies outside the buffer")
+            }
+            var result: [Mat4] = []
+            result.reserveCapacity(accessor.count)
+            for i in 0..<accessor.count {
+                let base = start + i * stride
+                var columns: [SIMD4<Float>] = []
+                columns.reserveCapacity(4)
+                for column in 0..<4 {
+                    let columnBase = base + column * 16
+                    columns.append(
+                        SIMD4<Float>(
+                            readFloatLE(binary, columnBase),
+                            readFloatLE(binary, columnBase + 4),
+                            readFloatLE(binary, columnBase + 8),
+                            readFloatLE(binary, columnBase + 12)
+                        )
+                    )
+                }
+                result.append(Mat4(columns: columns))
+            }
+            return result
+        }
+
+        func readJointIndices(_ index: Int, label: String) throws -> [SIMD4<UInt32>] {
+            let (accessor, view, start) = try readAccessor(index, expectedType: "VEC4", label: label)
+            let componentSize: Int
+            switch accessor.componentType {
+            case 5121: componentSize = 1
+            case 5123: componentSize = 2
+            case 5125: componentSize = 4
+            default:
+                throw GLBError.unsupportedFeature("\(label): joint component type \(accessor.componentType)")
+            }
+            let elementSize = componentSize * 4
+            let stride = view.byteStride ?? elementSize
+            guard stride >= elementSize else {
+                throw GLBError.invalidAccessor("\(label): byteStride \(stride) is smaller than one element")
+            }
+            let needed = accessor.count == 0 ? 0 : (accessor.count - 1) * stride + elementSize
+            let viewStart = view.byteOffset ?? 0
+            let viewEnd = viewStart + view.byteLength
+            guard start >= viewStart, start + needed <= viewEnd, viewEnd <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): data lies outside the buffer")
+            }
+            var result: [SIMD4<UInt32>] = []
+            result.reserveCapacity(accessor.count)
+            for i in 0..<accessor.count {
+                let base = start + i * stride
+                var values: [UInt32] = []
+                for c in 0..<4 {
+                    let offset = base + c * componentSize
+                    switch componentSize {
+                    case 1: values.append(UInt32(binary[offset]))
+                    case 2: values.append(UInt32(readUInt16LE(binary, offset)))
+                    default: values.append(readUInt32LE(binary, offset))
+                    }
+                }
+                result.append(SIMD4<UInt32>(values[0], values[1], values[2], values[3]))
+            }
+            return result
+        }
+
+        func readWeights(_ index: Int, label: String) throws -> [Vec4] {
+            let (accessor, view, start) = try readAccessor(index, expectedType: "VEC4", label: label)
+            let componentSize: Int
+            let divisor: Float
+            switch accessor.componentType {
+            case 5126:
+                componentSize = 4
+                divisor = 1
+            case 5121:
+                componentSize = 1
+                divisor = 255
+            case 5123:
+                componentSize = 2
+                divisor = 65535
+            default:
+                throw GLBError.unsupportedFeature("\(label): weight component type \(accessor.componentType)")
+            }
+            let elementSize = componentSize * 4
+            let stride = view.byteStride ?? elementSize
+            guard stride >= elementSize else {
+                throw GLBError.invalidAccessor("\(label): byteStride \(stride) is smaller than one element")
+            }
+            let needed = accessor.count == 0 ? 0 : (accessor.count - 1) * stride + elementSize
+            let viewStart = view.byteOffset ?? 0
+            let viewEnd = viewStart + view.byteLength
+            guard start >= viewStart, start + needed <= viewEnd, viewEnd <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): data lies outside the buffer")
+            }
+            var result: [Vec4] = []
+            result.reserveCapacity(accessor.count)
+            for i in 0..<accessor.count {
+                let base = start + i * stride
+                var values: [Float] = []
+                for c in 0..<4 {
+                    let offset = base + c * componentSize
+                    switch componentSize {
+                    case 1: values.append(Float(binary[offset]) / divisor)
+                    case 2: values.append(Float(readUInt16LE(binary, offset)) / divisor)
+                    default: values.append(readFloatLE(binary, offset) / divisor)
+                    }
+                }
+                result.append(Vec4(values[0], values[1], values[2], values[3]))
             }
             return result
         }
@@ -248,13 +372,37 @@ public enum GLBLoader {
                     materialIndex = defaultMaterialIndex
                 }
 
+                var skinInfluences: [SkinInfluence]?
+                if let jointsIndex = gltfPrimitive.attributes["JOINTS_0"],
+                   let weightsIndex = gltfPrimitive.attributes["WEIGHTS_0"] {
+                    let rawJoints = try readJointIndices(jointsIndex, label: "\(label) JOINTS_0")
+                    let weights = try readWeights(weightsIndex, label: "\(label) WEIGHTS_0")
+                    guard rawJoints.count == vertexCount, weights.count == vertexCount else {
+                        throw GLBError.invalidAccessor("\(label): skin attribute count does not match POSITION count")
+                    }
+                    var influences: [SkinInfluence] = []
+                    influences.reserveCapacity(vertexCount)
+                    for i in 0..<vertexCount {
+                        let joints = rawJoints[i]
+                        let clamped = SIMD4<UInt16>(
+                            UInt16(min(joints.x, UInt32(UInt16.max))),
+                            UInt16(min(joints.y, UInt32(UInt16.max))),
+                            UInt16(min(joints.z, UInt32(UInt16.max))),
+                            UInt16(min(joints.w, UInt32(UInt16.max)))
+                        )
+                        influences.append(SkinInfluence(joints: clamped, weights: weights[i]))
+                    }
+                    skinInfluences = influences
+                }
+
                 primitives.append(
                     MeshPrimitive(
                         name: label,
                         positions: positions,
                         normals: normals,
                         indices: indices,
-                        materialIndex: materialIndex
+                        materialIndex: materialIndex,
+                        skinInfluences: skinInfluences
                     )
                 )
             }
@@ -310,6 +458,62 @@ public enum GLBLoader {
             return Mat4.translation(translation) * Mat4.rotation(rotation) * Mat4.scale(scale)
         }
 
+        // MARK: Skeletons
+
+        var skeletons: [Skeleton] = []
+        for (skinIndex, skin) in (document.skins ?? []).enumerated() {
+            let jointNodes = skin.joints
+            guard !jointNodes.isEmpty else {
+                throw GLBError.invalidScene("skin \(skinIndex) has no joints")
+            }
+            var parentNode: [Int: Int] = [:]
+            for (nodeIndex, node) in nodes.enumerated() {
+                for child in node.children ?? [] {
+                    parentNode[child] = nodeIndex
+                }
+            }
+            var jointIndexByNode: [Int: Int] = [:]
+            for (jointIndex, nodeIndex) in jointNodes.enumerated() {
+                jointIndexByNode[nodeIndex] = jointIndex
+            }
+            var names: [String] = []
+            var parents: [Int?] = []
+            var locals: [Mat4] = []
+            for (jointIndex, nodeIndex) in jointNodes.enumerated() {
+                guard nodeIndex >= 0, nodeIndex < nodes.count else {
+                    throw GLBError.invalidScene("skin \(skinIndex) joint \(jointIndex) node \(nodeIndex) is out of range")
+                }
+                let node = nodes[nodeIndex]
+                names.append(node.name ?? "Joint \(jointIndex)")
+                if let parentNodeIndex = parentNode[nodeIndex], let parentJoint = jointIndexByNode[parentNodeIndex] {
+                    parents.append(parentJoint)
+                } else {
+                    parents.append(nil)
+                }
+                locals.append(try localMatrix(of: node))
+            }
+            let inverseBinds: [Mat4]
+            if let ibmIndex = skin.inverseBindMatrices {
+                inverseBinds = try readMat4s(ibmIndex, label: "skin \(skinIndex) inverseBindMatrices")
+                guard inverseBinds.count == jointNodes.count else {
+                    throw GLBError.invalidAccessor(
+                        "skin \(skinIndex): inverseBindMatrices count \(inverseBinds.count) does not match joint count \(jointNodes.count)"
+                    )
+                }
+            } else {
+                inverseBinds = Array(repeating: .identity, count: jointNodes.count)
+            }
+            skeletons.append(
+                Skeleton(
+                    name: skin.name ?? "Skeleton \(skinIndex + 1)",
+                    jointNames: names,
+                    parentIndices: parents,
+                    restLocalMatrices: locals,
+                    inverseBindMatrices: inverseBinds
+                )
+            )
+        }
+
         func visit(_ nodeIndex: Int, parent: Mat4, depth: Int) throws {
             guard nodeIndex >= 0, nodeIndex < nodes.count else {
                 throw GLBError.invalidScene("node index \(nodeIndex) is out of range")
@@ -328,7 +532,16 @@ public enum GLBLoader {
                 guard meshIndex >= 0, meshIndex < meshes.count else {
                     throw GLBError.invalidScene("node '\(nodeName)' uses mesh \(meshIndex), which does not exist")
                 }
-                instances.append(MeshInstance(name: nodeName, meshIndex: meshIndex, worldMatrix: world))
+                var skinIndex: Int?
+                if let nodeSkin = node.skin {
+                    guard nodeSkin >= 0, nodeSkin < skeletons.count else {
+                        throw GLBError.invalidScene("node '\(nodeName)' uses skin \(nodeSkin), which does not exist")
+                    }
+                    skinIndex = nodeSkin
+                }
+                instances.append(
+                    MeshInstance(name: nodeName, meshIndex: meshIndex, worldMatrix: world, skinIndex: skinIndex)
+                )
             }
 
             if let cameraIndex = node.camera, sceneCamera == nil {
@@ -407,7 +620,8 @@ public enum GLBLoader {
             meshes: meshes,
             instances: instances,
             camera: sceneCamera,
-            bounds: bounds
+            bounds: bounds,
+            skeletons: skeletons
         )
     }
 
@@ -501,6 +715,14 @@ private struct GLTFDocument: Decodable {
     var buffers: [GLTFBuffer]?
     var materials: [GLTFMaterial]?
     var cameras: [GLTFCamera]?
+    var skins: [GLTFSkin]?
+}
+
+private struct GLTFSkin: Decodable {
+    var name: String?
+    var joints: [Int]
+    var inverseBindMatrices: Int?
+    var skeleton: Int?
 }
 
 private struct GLTFScene: Decodable {
@@ -512,6 +734,7 @@ private struct GLTFNode: Decodable {
     var name: String?
     var mesh: Int?
     var camera: Int?
+    var skin: Int?
     var children: [Int]?
     var matrix: [Float]?
     var translation: [Float]?

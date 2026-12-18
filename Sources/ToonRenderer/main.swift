@@ -39,8 +39,7 @@ func makeCamera(scene: Scene, options: CLIOptions) -> OrbitCamera {
 /// Renders one frame from a saved scene file.
 func renderSavedScene(sceneURL: URL, outputPath: String) throws {
     let savedDoc = try SceneDocument.load(from: sceneURL)
-    let glbURL = savedDoc.resolveGLBURL(relativeTo: sceneURL)
-    let base = try GLBLoader.load(contentsOf: glbURL)
+    let base = try savedDoc.loadBaseScene(relativeTo: sceneURL)
 
     let timeline = Timeline(
         fps: savedDoc.fps,

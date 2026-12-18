@@ -12,6 +12,7 @@ final class FlippedStackView: NSStackView {
 @MainActor
 final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     enum Row: Equatable {
+        case character(UUID)
         case object(UUID)
         case light(UUID)
         case camera(UUID)
@@ -32,10 +33,39 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// Currently selected row, if any.
     var currentSelection: Row? { selectedRow }
 
+    /// Skeletons of the loaded base scene; used to show the joint tree.
+    var skeletons: [Skeleton] = [] {
+        didSet { reloadAll() }
+    }
+
+    /// Called when the Capture Pose button is pressed for a character.
+    var onCapturePose: ((UUID) -> Void)?
+    /// Library tab callbacks.
+    var onAddPropLibraryItem: ((URL) -> Void)?
+    var onImportGLBRequested: (() -> Void)?
+    var onRefreshLibrary: (() -> Void)?
+
     private var rows: [Row] = []
     private var selectedRow: Row?
     private var selectedMaterialIndex = 0
     private var isUpdatingUI = false
+
+    // Joint tree
+    private var selectedJointIndex: Int?
+    private var jointRows: [(index: Int, depth: Int)] = []
+    private let jointTable = NSTableView()
+    private let jointScroll = NSScrollView()
+    private let jointTitleLabel = NSTextField(labelWithString: "Joints")
+    private let capturePoseButton = NSButton(title: "Capture Pose", target: nil, action: nil)
+    private var jointRotationRow: NSView?
+    private var jointScrollRow: NSView?
+    private var captureRow: NSView?
+
+    // Library tab
+    private var libraryItems: [PropLibraryItem] = []
+    private let libraryTable = NSTableView()
+    private let libraryScroll = NSScrollView()
+    private let libraryHintLabel = NSTextField(wrappingLabelWithString: "")
 
     private var fields: [String: NSTextField] = [:]
 
@@ -105,6 +135,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         clayItem.label = "Clay Look"
         clayItem.view = buildClayTab()
         tabView.addTabViewItem(clayItem)
+
+        let libraryItem = NSTabViewItem(identifier: "library")
+        libraryItem.label = "Library"
+        libraryItem.view = buildLibraryTab()
+        tabView.addTabViewItem(libraryItem)
     }
 
     private func makeScrollView(documentView: NSView) -> NSScrollView {
@@ -180,6 +215,42 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         selectionLabel.lineBreakMode = .byTruncatingTail
         selectionLabel.maximumNumberOfLines = 2
         stack.addArrangedSubview(selectionLabel)
+
+        jointTitleLabel.font = NSFont.boldSystemFont(ofSize: 11)
+        jointTitleLabel.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(jointTitleLabel)
+        jointScrollRow = jointTitleLabel
+
+        let jointColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("joints"))
+        jointColumn.width = 290
+        jointColumn.resizingMask = .autoresizingMask
+        jointTable.addTableColumn(jointColumn)
+        jointTable.headerView = nil
+        jointTable.delegate = self
+        jointTable.dataSource = self
+        jointTable.rowHeight = 20
+        jointTable.allowsMultipleSelection = false
+        jointTable.allowsEmptySelection = true
+        jointTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        jointTable.backgroundColor = .controlBackgroundColor
+        jointScroll.translatesAutoresizingMaskIntoConstraints = false
+        jointScroll.hasVerticalScroller = true
+        jointScroll.autohidesScrollers = true
+        jointScroll.borderType = .bezelBorder
+        jointScroll.documentView = jointTable
+        jointScroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        stack.addArrangedSubview(jointScroll)
+        jointScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+
+        let jointRotation = makeVecRow("Joint Rotation°", keyPrefix: "joint.rot")
+        jointRotationRow = jointRotation
+        stack.addArrangedSubview(jointRotation)
+
+        capturePoseButton.bezelStyle = .rounded
+        capturePoseButton.target = self
+        capturePoseButton.action = #selector(capturePoseAction)
+        captureRow = capturePoseButton
+        stack.addArrangedSubview(capturePoseButton)
 
         let pos = makeVecRow("Position", keyPrefix: "insp.pos")
         let rot = makeVecRow("Rotation°", keyPrefix: "insp.rot")
@@ -305,6 +376,89 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         return makeScrollView(documentView: stack)
     }
 
+    private func buildLibraryTab() -> NSView {
+        let stack = makeStack()
+        stack.addArrangedSubview(sectionLabel("Prop Library"))
+
+        libraryHintLabel.font = NSFont.systemFont(ofSize: 11)
+        libraryHintLabel.textColor = .secondaryLabelColor
+        libraryHintLabel.stringValue = "Models are .glb files from the library folder and the folder next to the scene file."
+        stack.addArrangedSubview(libraryHintLabel)
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("library"))
+        column.width = 290
+        column.resizingMask = .autoresizingMask
+        libraryTable.addTableColumn(column)
+        libraryTable.headerView = nil
+        libraryTable.delegate = self
+        libraryTable.dataSource = self
+        libraryTable.rowHeight = 22
+        libraryTable.allowsMultipleSelection = false
+        libraryTable.allowsEmptySelection = true
+        libraryTable.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        libraryTable.backgroundColor = .controlBackgroundColor
+        libraryTable.target = self
+        libraryTable.doubleAction = #selector(addSelectedPropLibraryItem)
+
+        libraryScroll.translatesAutoresizingMaskIntoConstraints = false
+        libraryScroll.hasVerticalScroller = true
+        libraryScroll.autohidesScrollers = true
+        libraryScroll.borderType = .bezelBorder
+        libraryScroll.documentView = libraryTable
+        libraryScroll.heightAnchor.constraint(equalToConstant: 260).isActive = true
+        stack.addArrangedSubview(libraryScroll)
+        libraryScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+
+        let buttonRow = NSStackView()
+        buttonRow.orientation = .horizontal
+        buttonRow.spacing = 6
+        buttonRow.alignment = .centerY
+        let add = NSButton(title: "Add to Scene", target: self, action: #selector(addSelectedPropLibraryItem))
+        add.bezelStyle = .rounded
+        let importButton = NSButton(title: "Import GLB…", target: self, action: #selector(importGLBAction))
+        importButton.bezelStyle = .rounded
+        let refresh = NSButton(title: "Refresh", target: self, action: #selector(refreshLibraryAction))
+        refresh.bezelStyle = .rounded
+        buttonRow.addArrangedSubview(add)
+        buttonRow.addArrangedSubview(importButton)
+        buttonRow.addArrangedSubview(refresh)
+        stack.addArrangedSubview(buttonRow)
+
+        let note = NSTextField(wrappingLabelWithString: "Add places the model at the camera target. Rigged .glb files become characters with a joint tree; other .glb files become props.")
+        note.font = NSFont.systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(note)
+
+        return makeScrollView(documentView: stack)
+    }
+
+    /// Replaces the library list shown in the Library tab.
+    func setPropLibraryItems(_ items: [PropLibraryItem]) {
+        libraryItems = items
+        libraryTable.reloadData()
+        libraryTable.deselectAll(nil)
+        if items.isEmpty {
+            libraryHintLabel.stringValue = "No .glb files found. Put models in ~/Developer/toon-renderer/library or next to the scene file."
+        } else {
+            libraryHintLabel.stringValue = "\(items.count) model(s) in the library folders."
+        }
+    }
+
+    /// Selects a row in the object list and refreshes the inspector.
+    func select(row: Row?) {
+        let wasUpdating = isUpdatingUI
+        isUpdatingUI = true
+        selectedRow = row
+        if let row = row, let index = rows.firstIndex(of: row) {
+            tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        } else {
+            tableView.deselectAll(nil)
+        }
+        updateInspectorControls()
+        isUpdatingUI = wasUpdating
+        onSelectionChanged?(selectedRow)
+    }
+
     private func sectionLabel(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.boldSystemFont(ofSize: 12)
@@ -370,7 +524,8 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             updateInspectorControls()
             return
         }
-        rows = doc.objects.map { .object($0.id) }
+        rows = doc.sceneCharacters.map { .character($0.id) }
+            + doc.objects.map { .object($0.id) }
             + doc.lights.map { .light($0.id) }
             + doc.cameras.map { .camera($0.id) }
         if let selected = selectedRow, !rows.contains(selected) {
@@ -387,6 +542,11 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func rowTitle(_ row: Row) -> String {
         guard let doc = document else { return "" }
         switch row {
+        case .character(let id):
+            if let character = doc.sceneCharacters.first(where: { $0.id == id }) {
+                return "Character: \(character.name) (\(jointCount(for: character)) joints)"
+            }
+            return "Character"
         case .object(let id):
             if let object = doc.objects.first(where: { $0.id == id }) {
                 return "Mesh: \(object.name)\(object.isVisible ? "" : " (hidden)")"
@@ -410,8 +570,69 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Inspector
 
+    private func jointCount(for character: RigCharacter) -> Int {
+        if character.skeletonIndex >= 0, character.skeletonIndex < skeletons.count {
+            return skeletons[character.skeletonIndex].jointCount
+        }
+        return character.jointRotations.count
+    }
+
+    private func jointName(for index: Int, character: RigCharacter) -> String {
+        if character.skeletonIndex >= 0, character.skeletonIndex < skeletons.count {
+            let skeleton = skeletons[character.skeletonIndex]
+            if skeleton.jointNames.indices.contains(index) {
+                return skeleton.jointNames[index]
+            }
+        }
+        return "Joint \(index)"
+    }
+
+    private func reloadJointRows(for character: RigCharacter) {
+        jointRows = []
+        if character.skeletonIndex >= 0, character.skeletonIndex < skeletons.count {
+            let skeleton = skeletons[character.skeletonIndex]
+            let count = skeleton.jointCount
+            var children = [[Int]](repeating: [], count: count)
+            var roots: [Int] = []
+            for index in 0..<count {
+                let parent: Int? = skeleton.parentIndices.indices.contains(index) ? skeleton.parentIndices[index] : nil
+                if let parent = parent, parent >= 0, parent < count, parent != index {
+                    children[parent].append(index)
+                } else {
+                    roots.append(index)
+                }
+            }
+            var visited = Set<Int>()
+            func walk(_ index: Int, _ depth: Int) {
+                guard !visited.contains(index), depth < 128 else { return }
+                visited.insert(index)
+                jointRows.append((index: index, depth: depth))
+                for child in children[index] {
+                    walk(child, depth + 1)
+                }
+            }
+            for root in roots { walk(root, 0) }
+            for index in 0..<count where !visited.contains(index) { walk(index, 0) }
+        } else {
+            for index in 0..<character.jointRotations.count {
+                jointRows.append((index: index, depth: 0))
+            }
+        }
+        jointTable.reloadData()
+        if let selected = selectedJointIndex,
+           let rowIndex = jointRows.firstIndex(where: { $0.index == selected }) {
+            jointTable.selectRowIndexes(IndexSet(integer: rowIndex), byExtendingSelection: false)
+        } else {
+            jointTable.deselectAll(nil)
+        }
+    }
+
     private func updateInspectorControls() {
-        let inspectorRows: [NSView?] = [posRow, rotRow, scaleRow, dirRow, lightRow, fovRow, visibleRow, keyButtonRow, activeCameraRow]
+        let inspectorRows: [NSView?] = [
+            jointTitleLabel, jointScroll, jointRotationRow, captureRow,
+            posRow, rotRow, scaleRow, dirRow, lightRow, fovRow,
+            visibleRow, keyButtonRow, activeCameraRow,
+        ]
         for view in inspectorRows {
             view?.isHidden = true
         }
@@ -421,6 +642,39 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         switch row {
+        case .character(let id):
+            guard let character = doc.sceneCharacters.first(where: { $0.id == id }) else {
+                selectionLabel.stringValue = "No selection"
+                return
+            }
+            let totalJoints = jointCount(for: character)
+            selectionLabel.stringValue = "Character: \(character.name) (\(totalJoints) joints)"
+            posRow?.isHidden = false
+            rotRow?.isHidden = false
+            scaleRow?.isHidden = false
+            visibleRow?.isHidden = false
+            setVec("insp.pos", character.position)
+            setVec("insp.rot", character.rotationDegrees)
+            setVec("insp.scale", character.scale)
+            visibleCheckbox.state = character.isVisible ? .on : .off
+
+            jointTitleLabel.isHidden = false
+            jointScroll.isHidden = false
+            captureRow?.isHidden = false
+            if selectedJointIndex == nil || !(0..<totalJoints).contains(selectedJointIndex!) {
+                reloadJointRows(for: character)
+                selectedJointIndex = jointRows.first?.index
+            } else {
+                reloadJointRows(for: character)
+            }
+            if let joint = selectedJointIndex {
+                let existing = character.jointRotations.indices.contains(joint) ? character.jointRotations[joint] : .zero
+                setVec("joint.rot", existing)
+                jointRotationRow?.isHidden = false
+            } else {
+                jointRotationRow?.isHidden = true
+            }
+
         case .object(let id):
             guard let object = doc.objects.first(where: { $0.id == id }) else {
                 selectionLabel.stringValue = "No selection"
@@ -593,6 +847,8 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard let field = sender as? NSTextField, let id = field.identifier?.rawValue else { return }
         if id.hasPrefix("insp.") {
             applyInspectorEdits()
+        } else if id.hasPrefix("joint.") {
+            applyJointEdits()
         } else {
             applyClayEdits()
         }
@@ -603,6 +859,8 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
               let id = field.identifier?.rawValue else { return }
         if id.hasPrefix("insp.") {
             applyInspectorEdits()
+        } else if id.hasPrefix("joint.") {
+            applyJointEdits()
         } else if id.hasPrefix("mat.") || id.hasPrefix("clay.") {
             applyClayEdits()
         }
@@ -611,6 +869,18 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func applyInspectorEdits() {
         guard !isUpdatingUI, var doc = document, let row = selectedRow else { return }
         switch row {
+        case .character(let id):
+            guard let index = doc.characterIndex(id) else { return }
+            let old = doc.characters![index]
+            var updated = old
+            updated.position = readVec("insp.pos", old: old.position)
+            updated.rotationDegrees = readVec("insp.rot", old: old.rotationDegrees)
+            updated.scale = readScale("insp.scale", old: old.scale)
+            updated.isVisible = visibleCheckbox.state == .on
+            guard updated != old else { return }
+            doc.characters![index] = updated
+            commit(doc, cameraAffected: false)
+
         case .object(let id):
             guard let index = doc.objects.firstIndex(where: { $0.id == id }) else { return }
             let old = doc.objects[index]
@@ -655,6 +925,40 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             doc.cameras[index] = updated
             commit(doc, cameraAffected: true)
         }
+    }
+
+    private func applyJointEdits() {
+        guard !isUpdatingUI, var doc = document, case .character(let id)? = selectedRow,
+              let characterIndex = doc.characterIndex(id), let joint = selectedJointIndex else { return }
+        let old = doc.characters![characterIndex].jointRotations.indices.contains(joint)
+            ? doc.characters![characterIndex].jointRotations[joint]
+            : .zero
+        let value = readVec("joint.rot", old: old)
+        guard value != old else { return }
+        doc.setCharacterJointRotation(characterID: id, jointIndex: joint, rotationDegrees: value)
+        commit(doc, cameraAffected: false)
+    }
+
+    @objc private func capturePoseAction() {
+        guard case .character(let id)? = selectedRow else {
+            NSSound.beep()
+            return
+        }
+        onCapturePose?(id)
+    }
+
+    @objc private func addSelectedPropLibraryItem() {
+        let row = libraryTable.selectedRow
+        guard row >= 0, row < libraryItems.count else { return }
+        onAddPropLibraryItem?(libraryItems[row].url)
+    }
+
+    @objc private func importGLBAction() {
+        onImportGLBRequested?()
+    }
+
+    @objc private func refreshLibraryAction() {
+        onRefreshLibrary?()
     }
 
     private func applyClayEdits() {
@@ -775,7 +1079,9 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - NSTableViewDataSource / Delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        rows.count
+        if tableView === jointTable { return jointRows.count }
+        if tableView === libraryTable { return libraryItems.count }
+        return rows.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -798,16 +1104,54 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
                 text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
-        if row >= 0, row < rows.count {
+
+        if tableView === jointTable {
+            if row >= 0, row < jointRows.count {
+                let joint = jointRows[row]
+                var name = "Joint \(joint.index)"
+                if case .character(let id)? = selectedRow,
+                   let character = document?.sceneCharacters.first(where: { $0.id == id }) {
+                    name = jointName(for: joint.index, character: character)
+                }
+                cell.textField?.stringValue = String(repeating: "  ", count: joint.depth) + name
+            }
+        } else if tableView === libraryTable {
+            if row >= 0, row < libraryItems.count {
+                cell.textField?.stringValue = libraryItems[row].name
+            }
+        } else if row >= 0, row < rows.count {
             cell.textField?.stringValue = rowTitle(rows[row])
         }
         return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !isUpdatingUI else { return }
-        let row = tableView.selectedRow
+        guard !isUpdatingUI, let changedTable = notification.object as? NSTableView else { return }
+        if changedTable === jointTable {
+            let row = jointTable.selectedRow
+            selectedJointIndex = (row >= 0 && row < jointRows.count) ? jointRows[row].index : nil
+            isUpdatingUI = true
+            if case .character(let id)? = selectedRow,
+               let character = document?.sceneCharacters.first(where: { $0.id == id }) {
+                if let joint = selectedJointIndex {
+                    let existing = character.jointRotations.indices.contains(joint)
+                        ? character.jointRotations[joint]
+                        : .zero
+                    setVec("joint.rot", existing)
+                    jointRotationRow?.isHidden = false
+                } else {
+                    jointRotationRow?.isHidden = true
+                }
+            }
+            isUpdatingUI = false
+            return
+        }
+        if changedTable === libraryTable {
+            return
+        }
+        let row = changedTable.selectedRow
         selectedRow = (row >= 0 && row < rows.count) ? rows[row] : nil
+        selectedJointIndex = nil
         isUpdatingUI = true
         updateInspectorControls()
         isUpdatingUI = false

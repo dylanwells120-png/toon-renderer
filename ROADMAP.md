@@ -31,13 +31,19 @@ stop-motion stepping on 2s (or 1s), and `--frame N` renders the same
 keyframed pose. Multiple shots per scene file are not built yet; that moves
 to the later project-file phase.
 
-## Phase 3 — Characters and props
+## Phase 3 — Characters and props (done)
 
 Rigged characters exported from Blender (`GLBLoader` reads skin weights and
 joints) appear in the list with a joint tree. Select a joint and rotate it to
 pose the character; "Capture Pose" stores the pose on the current frame as a
-stop-motion snap. A set and prop library panel browses local `.glb` folders
-with thumbnails and adds models to the current scene.
+stop-motion snap, saved in the `.toonscene` file and interpolated with Linear
+or Ease. CPU linear-blend skinning deforms the mesh in the preview and in CLI
+renders. The **Library** tab lists `.glb` models from
+`~/Developer/toon-renderer/library` and the folder next to the scene file.
+**Add to Scene** places the model at the camera target; rigged files become
+characters and other files become props. **Import GLB…** adds a model from
+any folder. Sample props and the rigged Sakerton dog are in `library/`.
+Thumbnails and texture loading are not built yet.
 
 ## Phase 4 — Render queue
 
