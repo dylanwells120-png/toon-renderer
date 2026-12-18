@@ -274,6 +274,97 @@ final class TwoDSceneBuilderTests: XCTestCase {
         }
     }
 
+    // MARK: Glass Lung Sheets 10-12 samples
+
+    func testGlassLungSheets10To12BuildAndSamplesMatch() throws {
+        let scenes: [(spec: TwoDSceneSpec, sample: String)] = [
+            (.glassLungApproachingShadow(), "glass-lung-approaching-shadow.toon2d"),
+            (.glassLungInspection(), "glass-lung-inspection.toon2d"),
+            (.glassLungEscapeAttempt(), "glass-lung-escape-attempt.toon2d"),
+        ]
+        let samplesDirectory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("samples")
+        for (spec, sampleName) in scenes {
+            let document = try TwoDSceneBuilder.build(spec)
+            try document.validate()
+            XCTAssertEqual(document.width, 1920, sampleName)
+            XCTAssertEqual(document.height, 1080, sampleName)
+            XCTAssertEqual(document.fps, 24, accuracy: 0.001, sampleName)
+            XCTAssertEqual(document.endFrame, 47, sampleName)
+            XCTAssertGreaterThanOrEqual(document.layers.count, 6, sampleName)
+            XCTAssertEqual(document.look, .glassLung, sampleName)
+            XCTAssertEqual(document.cameraKeyframes.count, 2, sampleName)
+            XCTAssertGreaterThan(document.camera(atFrame: 47).zoom,
+                                 document.camera(atFrame: 0).zoom, sampleName)
+            // Per-layer parallax: background drifts, foreground leads.
+            XCTAssertLessThan(document.layers[0].parallaxFactor, 1, sampleName)
+            XCTAssertGreaterThan(document.layers[document.layers.count - 1].parallaxFactor,
+                                 1, sampleName)
+            // Kai's lock stays readable in his layer name.
+            let kai = try XCTUnwrap(
+                document.layers.first { $0.name.contains("Kai (dark hair") }, sampleName)
+            // Drawn on twos: a drawing every 2 frames across the scene.
+            XCTAssertEqual(kai.cels.map(\.frame),
+                           Array(stride(from: 0, through: 46, by: 2)), sampleName)
+            let totalStrokes = document.layers.flatMap(\.cels).flatMap(\.strokes).count
+            let totalFills = document.layers.flatMap(\.cels).flatMap(\.fills).count
+            XCTAssertGreaterThan(totalStrokes + totalFills, 300,
+                                 "\(sampleName): a drawn scene, not a stub")
+            XCTAssertGreaterThan(totalFills, 100,
+                                 "\(sampleName): true paint fills, not scanlines")
+            let shaded = document.layers.flatMap(\.cels).flatMap(\.fills)
+                .filter { $0.shadeColor != nil }.count
+            XCTAssertGreaterThan(shaded, 30, "\(sampleName): two-tone cel shade")
+
+            // Save/load round-trip through a real .toon2d file.
+            let directory = URL(
+                fileURLWithPath: "/tmp/ToonGlassLung-\(UUID().uuidString)", isDirectory: true
+            )
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let url = directory.appendingPathComponent(sampleName)
+            try document.save(to: url)
+            XCTAssertEqual(try TwoDAnimationDocument.load(from: url), document, sampleName)
+
+            // Regenerate the committed samples when asked:
+            // TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test
+            let sampleURL = samplesDirectory.appendingPathComponent(sampleName)
+            if ProcessInfo.processInfo.environment["TOON_WRITE_GLASS_LUNG_SAMPLES"] != nil {
+                try document.save(to: sampleURL)
+            }
+
+            // The committed sample must exist, load, validate, and match the
+            // builder (modulo UUIDs, which are regenerated each build).
+            XCTAssertTrue(FileManager.default.fileExists(atPath: sampleURL.path),
+                          "missing committed sample \(sampleName)")
+            let sample = try TwoDAnimationDocument.load(from: sampleURL)
+            try sample.validate()
+            XCTAssertEqual(sample.name, document.name, sampleName)
+            XCTAssertEqual(sample.layers.map(\.name), document.layers.map(\.name), sampleName)
+            XCTAssertEqual(sample.layers.map(\.parallaxFactor),
+                           document.layers.map(\.parallaxFactor), sampleName)
+            XCTAssertEqual(sample.layers.flatMap(\.cels).flatMap(\.strokes).count,
+                           totalStrokes, sampleName)
+            XCTAssertEqual(sample.layers.flatMap(\.cels).flatMap(\.fills).count,
+                           totalFills, sampleName)
+            XCTAssertEqual(sample.layers.flatMap(\.cels).map(\.frame),
+                           document.layers.flatMap(\.cels).map(\.frame), sampleName)
+            XCTAssertEqual(sample.cameraKeyframes.map(\.frame),
+                           document.cameraKeyframes.map(\.frame), sampleName)
+            XCTAssertEqual(sample.cameraKeyframes.map(\.zoom),
+                           document.cameraKeyframes.map(\.zoom), sampleName)
+            XCTAssertEqual(sample.cameraKeyframes.map(\.center),
+                           document.cameraKeyframes.map(\.center), sampleName)
+            XCTAssertEqual(sample.look, document.look, sampleName)
+            // The sample itself round-trips unchanged.
+            let resaved = directory.appendingPathComponent("resaved-\(sampleName)")
+            try sample.save(to: resaved)
+            XCTAssertEqual(try TwoDAnimationDocument.load(from: resaved), sample, sampleName)
+        }
+    }
+
     // MARK: MCP session (studio_2d_* logic)
 
     func testSessionDrawFlowEndToEnd() throws {

@@ -188,6 +188,8 @@ public struct TwoDImportTiming: Codable, Equatable, Sendable {
 
 public enum EpisodeSceneStatus: String, Codable, Sendable, CaseIterable {
     case done
+    /// Drawn as a .toon2d scene in the studio; no rendered clip yet.
+    case drawn
     case blocked
     case notStarted = "not-started"
 }
@@ -199,6 +201,8 @@ public struct EpisodeScene: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var sheetFile: String?
     public var clipFile: String?
+    /// Drawn .toon2d scene in the studio samples, when one exists.
+    public var sampleFile: String?
     public var status: EpisodeSceneStatus
     public var durationSeconds: Double?
     public var notes: String?
@@ -208,6 +212,7 @@ public struct EpisodeScene: Codable, Equatable, Sendable, Identifiable {
         title: String,
         sheetFile: String? = nil,
         clipFile: String? = nil,
+        sampleFile: String? = nil,
         status: EpisodeSceneStatus = .notStarted,
         durationSeconds: Double? = nil,
         notes: String? = nil
@@ -216,6 +221,7 @@ public struct EpisodeScene: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.sheetFile = sheetFile
         self.clipFile = clipFile
+        self.sampleFile = sampleFile
         self.status = status
         self.durationSeconds = durationSeconds
         self.notes = notes
@@ -301,9 +307,11 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
     }
 
     /// The Glass Lung Ep01 library as of 2026-12-17: 7 finished clips (the
-    /// 1:42 cut-so-far), the catwalk scene blocked on the video limit, and
-    /// Sheets 10-27 not yet rendered. Sheet filenames match Dylan's
-    /// production-sheet export; clip filenames match the finished renders.
+    /// 1:42 cut-so-far), the catwalk scene drawn in the studio but its
+    /// rendered video still blocked on the video limit, Sheets 10-12 drawn
+    /// in the studio, and Sheets 13-27 not yet started. Sheet filenames
+    /// match Dylan's production-sheet export; clip filenames match the
+    /// finished renders; sample filenames match samples/*.toon2d.
     public static func glassLungEp01() -> EpisodeManifest {
         let done: [(String, String, String, String, Double)] = [
             ("cold-open", "Cold Open", "01_sheet_the_awakening.png", "glass-lung-ep01-cold-open.mp4", 15),
@@ -322,13 +330,26 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
         }
         scenes.append(EpisodeScene(
             id: "catwalk-discovery", title: "Catwalk Discovery",
-            sheetFile: "09_sheet_the_catwalk_discovery.png", status: .blocked,
-            notes: "Blocked on the 7-day video generation limit; refs and brief saved for an exact retry."
+            sheetFile: "09_sheet_the_catwalk_discovery.png",
+            sampleFile: "glass-lung-catwalk.toon2d", status: .blocked,
+            notes: "Drawn .toon2d scene in the studio samples; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry."
         ))
+        let drawn: [(String, String, String, String, String)] = [
+            ("approaching-shadow", "The Approaching Shadow", "10_sheet_the_approaching_shadow.png",
+             "glass-lung-approaching-shadow.toon2d",
+             "Drawn in the studio: Kai low-crawls, hides behind pipes covering his mouth, guard flashlight beam and silhouette approach. No rendered clip yet."),
+            ("inspection", "The Inspection", "11_sheet_the_inspection.png",
+             "glass-lung-inspection.toon2d",
+             "Drawn in the studio: masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. No rendered clip yet."),
+            ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png",
+             "glass-lung-escape-attempt.toon2d",
+             "Drawn in the studio: Kai crawls to the ACCESS 404-SUB door, works the heavy latch (close-up inset), checks behind, slips into warm light. No rendered clip yet."),
+        ]
+        scenes += drawn.map {
+            EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
+                         status: .drawn, notes: $0.4)
+        }
         let upcoming: [(String, String, String)] = [
-            ("approaching-shadow", "The Approaching Shadow", "10_sheet_the_approaching_shadow.png"),
-            ("inspection", "The Inspection", "11_sheet_the_inspection.png"),
-            ("escape-attempt", "The Escape Attempt", "12_sheet_the_escape_attempt.png"),
             ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png"),
             ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png"),
             ("utility-crawl", "The Utility Crawl", "15_sheet_the_utility_crawl.png"),

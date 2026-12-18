@@ -106,7 +106,10 @@ drawing (`studio_2d_draw`), raster import on twos, mirror/lag layers
 export. All operation logic lives in ToonCore (`TwoDSceneBuilder`,
 `TwoDStudioSession`) shared by the headless executor and the live app
 bridge, with Linux tests; the live app applies edits to the open 2D
-window with undo. Sample: `samples/glass-lung-catwalk.toon2d`.
+window with undo. Samples: `samples/glass-lung-catwalk.toon2d` plus Sheets 10–12 drawn on
+twos (`glass-lung-approaching-shadow`, `glass-lung-inspection`,
+`glass-lung-escape-attempt`), tracked as status `drawn` with `sampleFile`
+in the Ep01 episode library; the catwalk rendered video remains blocked.
 
 Still to do: runtime-test the bridge against the installed GUI app, add
 dedicated tools for object transforms, materials, lights, cameras, rig joints

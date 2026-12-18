@@ -92,8 +92,16 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips, the blocked catwalk scene, Sheets 10–27 not started,
-  plus the Kai/Mara character locks). In code it is
+  (7 finished clips; the catwalk scene drawn in the studio with its
+  rendered video still blocked; Sheets 10–12 drawn in the studio as
+  `samples/glass-lung-approaching-shadow.toon2d`,
+  `samples/glass-lung-inspection.toon2d`, and
+  `samples/glass-lung-escape-attempt.toon2d` — on twos, 48 frames each,
+  camera/parallax/Glass Lung look on; Sheets 13–27 not started; plus the
+  Kai/Mara character locks). Drawn scenes carry status `drawn` and a
+  `sampleFile`; regenerate the samples with
+  `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
+  `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
   `EpisodeManifest.glassLungEp01()` in `Sources/ToonCore/TwoDProduction.swift`,
   which also holds the on-twos import timing plan (`TwoDImportTiming`:
   which source frame becomes each 12 fps drawing on the 24 fps timeline).
@@ -102,7 +110,12 @@ Look-pipeline workflow: **Import Video…** (clip → cels on twos) → paint /
 palette cleanup → camera push-in (`studio_2d_set_camera` or build-scene
 `camera` keys) → **Glass Lung Look** → **Export Movie…** (MP4 + PNGs).
 `samples/glass-lung-catwalk.toon2d` opens with a slow push-in, parallax
-layers, and the look already on — scrub it to see the finish.
+layers, and the look already on — scrub it to see the finish. The next
+three drawn scenes (`glass-lung-approaching-shadow`,
+`glass-lung-inspection`, `glass-lung-escape-attempt`) continue the
+catwalk escape on twos: Kai hides from the guard's flashlight, the guard
+inspects the glass sleeping compartment and radios Sector 26 clear, and
+Kai works the ACCESS 404-SUB latch and slips into warm light.
 
 Character locks for the show: Kai has short messy dark black hair (never
 white/silver), Mara a short dark bob with a maroon suit, and the mirror
@@ -651,7 +664,7 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 204 tests; macOS adds five MCP tests
+The cross-platform `ToonCore` target has 205 tests; macOS adds five MCP tests
 and five movie tests (214 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
@@ -742,7 +755,12 @@ and builds do not verify runtime shader compilation or sustained performance):
     check the Mirror layer lags Kai by 3 frames), then
     `studio_2d_open` on `samples/glass-lung-catwalk.toon2d` (it should
     open with the Glass Lung look on; scrub frames 0→47 and check the
-    slow push-in, background parallax, grain and vignette).
+    slow push-in, background parallax, grain and vignette). Repeat with
+    `samples/glass-lung-approaching-shadow.toon2d`,
+    `samples/glass-lung-inspection.toon2d`, and
+    `samples/glass-lung-escape-attempt.toon2d`: each should open with the
+    look on, Kai dark-haired in his olive jacket, drawings changing on
+    twos, and the camera move/parallax playing across frames 0→47.
 13. Look pipeline: in the 2D window, **Import Video…** one of the
     generated Glass Lung clips onto a layer and check cels land on twos
     with PNGs beside the `.toon2d`; **Import Sheet…** a production sheet
@@ -754,7 +772,7 @@ and builds do not verify runtime shader compilation or sustained performance):
 
 ## What was verified, and what was not
 
-The 204 cross-platform `ToonCore` tests pass on Linux (including the 2D
+The 205 cross-platform `ToonCore` tests pass on Linux (including the 2D
 scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
 palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
 plans — shared by headless and live MCP); the macOS targets still need

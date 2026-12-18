@@ -67,27 +67,34 @@
     },
     {
       "id": "catwalk-discovery",
-      "notes": "Blocked on the 7-day video generation limit; refs and brief saved for an exact retry.",
+      "notes": "Drawn .toon2d scene in the studio samples; rendered video still blocked on the 7-day video generation limit, refs and brief saved for an exact retry.",
+      "sampleFile": "glass-lung-catwalk.toon2d",
       "sheetFile": "09_sheet_the_catwalk_discovery.png",
       "status": "blocked",
       "title": "Catwalk Discovery"
     },
     {
       "id": "approaching-shadow",
+      "notes": "Drawn in the studio: Kai low-crawls, hides behind pipes covering his mouth, guard flashlight beam and silhouette approach. No rendered clip yet.",
+      "sampleFile": "glass-lung-approaching-shadow.toon2d",
       "sheetFile": "10_sheet_the_approaching_shadow.png",
-      "status": "not-started",
+      "status": "drawn",
       "title": "The Approaching Shadow"
     },
     {
       "id": "inspection",
+      "notes": "Drawn in the studio: masked guard inspects the glass sleeping compartment, radios Sector 26 clear, walks away while Kai hides. No rendered clip yet.",
+      "sampleFile": "glass-lung-inspection.toon2d",
       "sheetFile": "11_sheet_the_inspection.png",
-      "status": "not-started",
+      "status": "drawn",
       "title": "The Inspection"
     },
     {
       "id": "escape-attempt",
+      "notes": "Drawn in the studio: Kai crawls to the ACCESS 404-SUB door, works the heavy latch (close-up inset), checks behind, slips into warm light. No rendered clip yet.",
+      "sampleFile": "glass-lung-escape-attempt.toon2d",
       "sheetFile": "12_sheet_the_escape_attempt.png",
-      "status": "not-started",
+      "status": "drawn",
       "title": "The Escape Attempt"
     },
     {

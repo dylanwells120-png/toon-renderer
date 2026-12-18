@@ -158,7 +158,25 @@ final class TwoDProductionTests: XCTestCase {
         XCTAssertNoThrow(try manifest.validate())
         XCTAssertEqual(manifest.scenes(withStatus: .done).count, 7)
         XCTAssertEqual(manifest.scenes(withStatus: .blocked).map(\.id), ["catwalk-discovery"])
-        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 18)
+        XCTAssertEqual(manifest.scenes(withStatus: .drawn).map(\.id),
+                       ["approaching-shadow", "inspection", "escape-attempt"])
+        XCTAssertEqual(manifest.scenes(withStatus: .notStarted).count, 15)
+        // Catwalk: drawn sample exists, rendered video still blocked.
+        let catwalk = try XCTUnwrap(manifest.scenes.first { $0.id == "catwalk-discovery" })
+        XCTAssertEqual(catwalk.sampleFile, "glass-lung-catwalk.toon2d")
+        XCTAssertNil(catwalk.clipFile)
+        XCTAssertTrue(catwalk.notes?.contains("rendered video still blocked") ?? false)
+        // Sheets 10-12: drawn samples, no clips yet.
+        for (id, sample) in [
+            ("approaching-shadow", "glass-lung-approaching-shadow.toon2d"),
+            ("inspection", "glass-lung-inspection.toon2d"),
+            ("escape-attempt", "glass-lung-escape-attempt.toon2d"),
+        ] {
+            let scene = try XCTUnwrap(manifest.scenes.first { $0.id == id })
+            XCTAssertEqual(scene.sampleFile, sample, id)
+            XCTAssertNil(scene.clipFile, id)
+            XCTAssertFalse(scene.notes?.isEmpty ?? true, id)
+        }
         XCTAssertEqual(manifest.finishedDurationSeconds, 102, accuracy: 0.001)
         XCTAssertTrue(manifest.characterLocks.contains { $0.contains("dark black hair") })
         XCTAssertTrue(manifest.characterLocks.contains { $0.contains("only lags in timing") })
@@ -173,6 +191,19 @@ final class TwoDProductionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try manifest.save(to: url)
         XCTAssertEqual(try EpisodeManifest.load(from: url), manifest)
+
+        // Regenerate the committed episode library when asked:
+        // TOON_WRITE_EPISODE_JSON=1 swift test
+        // The committed episode library matches the built-in manifest.
+        let committed = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("samples/glass-lung-ep01-episode.json")
+        if ProcessInfo.processInfo.environment["TOON_WRITE_EPISODE_JSON"] != nil {
+            try manifest.save(to: committed)
+        }
+        XCTAssertEqual(try EpisodeManifest.load(from: committed), manifest)
     }
 
     // MARK: .celpack export
