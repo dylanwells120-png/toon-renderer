@@ -298,7 +298,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     // MARK: - MCP bridge
 
-    private func startMCPBridge() {
+    private func startMCPBridge(attempt: Int = 0) {
+        guard mcpBridge == nil else { return }
         let bridge = StudioBridgeServer { [weak self] request in
             guard let self else {
                 return StudioBridgeResponse(id: request.id, error: "Toon Studio is shutting down.")
@@ -309,6 +310,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             try bridge.start()
             mcpBridge = bridge
             statusMessage("Local MCP control is available")
+        } catch StudioBridgeError.alreadyRunning where attempt < 20 {
+            // After an in-app update, the old app may still hold the bridge
+            // lock while it shuts down. Retry until it releases the lock.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.startMCPBridge(attempt: attempt + 1)
+            }
         } catch {
             statusMessage("MCP bridge unavailable: \(error.localizedDescription)", isError: true)
         }
