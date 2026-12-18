@@ -54,6 +54,36 @@ production starts a new project with the default scene as Shot 01; save it as
 a `.toonproj` file. Paint fills, camera moves, a film look, and PNG/MP4 rendering for 2D are
 covered by the Glass Lung look pipeline below.
 
+### Drawing tools (2D)
+
+The left panel has a real drawing toolset for painterly cels — draw over
+imported video/sheet frames or from scratch:
+
+- **Brush (B)** ink with pressure taper, **Grease (G)** textured grease
+  pencil (jittered grain dabs, like Blender Grease Pencil / charcoal),
+  **Paint (P)** opaque-ish build-up paint, **Airbrush (A)** soft spray,
+  **Eraser (E)**, **Fill (F)** paint bucket, **Picker (I)** eyedropper.
+- **Size** (1–240 px, `[` / `]` keys), **Density** (how much medium each
+  dab lays down), **Hardness** (edge falloff), and **Stabilizer** (stroke
+  smoothing) sliders; each tool remembers its own settings. The brush
+  cursor circle previews the size on the canvas.
+- Tablet pens report real pressure (size + density respond); a mouse is
+  full pressure with ink/grease end taper. Strokes are stored as path +
+  brush settings + pressures in the `.toon2d`, never baked pixels, and
+  the movie exporter stamps the identical dabs as the canvas.
+- **Eraser** lays destination-out dabs that erase only the current cel's
+  paint (background and layers below survive). **Option+Eraser** instead
+  deletes whole strokes/fills it scrubs over. **Fill** recolors the fill
+  region you click, or paints the cel background on empty area.
+  **Picker** samples stroke/fill/background color. The **Glass Lung
+  palette** swatches set the color in one click; the color well beside
+  the transport still works for custom colors. Undo covers all tools.
+
+Honest limits: no blend/smudge tool, no brush-tip shapes beyond round
+textured dabs, bucket does not flood-fill inside ink outlines on raster
+cels yet (it recolors fill regions / paints background), and very long
+paint strokes can be slow to redraw until dab caching lands.
+
 ### Glass Lung production workflow (2D)
 
 The 2D stage now supports the *Glass Lung* pilot workflow:
@@ -311,7 +341,14 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `fill` (true paint region under the outline, optional `shade` +
   `shade_offset` two-tone shadow; omit `color` for fill-only) and
   `line_width` (default 4). Colors also accept Glass Lung palette
-  names (`teal-grey`, `sodium-amber`, `kai-hair`, …).
+  names (`teal-grey`, `sodium-amber`, `kai-hair`, …). For painterly
+  hand-drawn art, `stroke` shapes paint textured brush dabs:
+  `{"type":"stroke","color":"ink","points":[[700,300,0.3],[960,260,0.9],
+  [1220,320,0.4]],"brush":{"kind":"grease","size":16,"density":0.85}}`
+  — points are `[x, y]` or `[x, y, pressure]`, brush kinds are `ink`,
+  `grease` (grease pencil), `paint`, `airbrush`, `eraser` (destination-
+  out in its cel), with `size`/`density`/`hardness`/`spacing`/`seed`.
+  Shapes may also carry `brush` for their outline.
 - `studio_2d_add_layer`, `studio_2d_set_timing` — layers, fps/frame
   range, and per-cel hold changes.
 - `studio_2d_import_raster` — one image, or a `paths` sequence held on
@@ -788,10 +825,20 @@ and builds do not verify runtime shader compilation or sustained performance):
     `-frames` PNGs for halation/grain. Repeat import/export headless
     via MCP (`studio_2d_import_video`, `studio_2d_export_movie` with
     paths) — both should really extract/render, not just plan.
+14. Drawing tools: pick **Grease (G)**, draw over an imported clip frame
+    and check the grainy textured line, brush cursor circle, and
+    Size/Density/Hardness sliders changing the stroke; **Paint (P)** at
+    size ~80 should build up opaque color, **Airbrush (A)** a soft
+    spray; **Eraser (E)** should erase only this cel's paint (layers
+    below intact), **Option+Eraser** should delete whole strokes;
+    **Fill (F)** recolors a fill / paints the background, **Picker (I)**
+    and the palette swatches set the color; `[`/`]` resize; a tablet
+    pen (if available) varies width with pressure. Export a movie and
+    check brush strokes match the canvas.
 
 ## What was verified, and what was not
 
-The 205 cross-platform `ToonCore` tests pass on Linux (including the 2D
+The 219 cross-platform `ToonCore` tests pass on Linux (including the 2D
 scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
 palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
 plans — shared by headless and live MCP); the macOS targets still need

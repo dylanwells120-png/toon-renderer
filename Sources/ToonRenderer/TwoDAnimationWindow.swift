@@ -55,6 +55,18 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
+    private var drawingTool: TwoDDrawingTool = .greasePencil
+    private var toolSettings: [TwoDBrushKind: TwoDBrushSettings] = Dictionary(
+        uniqueKeysWithValues: TwoDBrushKind.allCases.map { ($0, $0.defaultSettings) })
+    private var toolButtons: [TwoDDrawingTool: NSButton] = [:]
+    private let sizeSlider = NSSlider(value: 14, minValue: 1, maxValue: 240, target: nil, action: nil)
+    private let densitySlider = NSSlider(value: 85, minValue: 1, maxValue: 100, target: nil, action: nil)
+    private let hardnessSlider = NSSlider(value: 55, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let stabilizerSlider = NSSlider(value: 35, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let sizeValueLabel = NSTextField(labelWithString: "14")
+    private let densityValueLabel = NSTextField(labelWithString: "85%")
+    private let hardnessValueLabel = NSTextField(labelWithString: "55%")
+    private let stabilizerValueLabel = NSTextField(labelWithString: "35%")
     private let holdLabel = NSTextField(labelWithString: "Hold: –")
     private let lagField = NSTextField(string: "3")
     private let fpsField = NSTextField(string: "24")
@@ -80,7 +92,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         selectedLayerID = Self.defaultLayerID(in: document)
         currentFrame = document.startFrame
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 850),
+            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 940),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -844,7 +856,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func buildWindow() {
-        window.minSize = NSSize(width: 960, height: 760)
+        window.minSize = NSSize(width: 1020, height: 840)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 850))
         window.contentView = content
 
@@ -1005,7 +1017,32 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         sidebar.addArrangedSubview(transformGrid)
         sidebar.addArrangedSubview(makeButton("Set Transform Key", #selector(setTransformKey)))
-        sidebar.heightAnchor.constraint(equalToConstant: 370).isActive = true
+        sidebar.addArrangedSubview(sectionLabel("DRAWING TOOLS"))
+        let toolGrid = NSGridView(views: [
+            [makeToolButton(.ink, "Brush B"), makeToolButton(.greasePencil, "Grease G")],
+            [makeToolButton(.paint, "Paint P"), makeToolButton(.airbrush, "Airbrush A")],
+            [makeToolButton(.eraser, "Eraser E"), makeToolButton(.fill, "Fill F")],
+            [makeToolButton(.eyedropper, "Picker I"), NSView()],
+        ])
+        toolGrid.rowSpacing = 4
+        toolGrid.columnSpacing = 4
+        sidebar.addArrangedSubview(toolGrid)
+        sidebar.addArrangedSubview(sliderRow("Size", sizeSlider, sizeValueLabel))
+        sidebar.addArrangedSubview(sliderRow("Density", densitySlider, densityValueLabel))
+        sidebar.addArrangedSubview(sliderRow("Hardness", hardnessSlider, hardnessValueLabel))
+        sidebar.addArrangedSubview(sliderRow("Stabilizer", stabilizerSlider, stabilizerValueLabel))
+        for slider in [sizeSlider, densitySlider, hardnessSlider, stabilizerSlider] {
+            slider.target = self
+            slider.action = #selector(brushSlidersChanged)
+            slider.controlSize = .small
+        }
+        sidebar.addArrangedSubview(sectionLabel("GLASS LUNG PALETTE"))
+        sidebar.addArrangedSubview(makePaletteGrid())
+        let toolHint = NSTextField(labelWithString: "[ ] size · ⌥+Eraser deletes strokes")
+        toolHint.font = NSFont.systemFont(ofSize: 10)
+        toolHint.textColor = .tertiaryLabelColor
+        sidebar.addArrangedSubview(toolHint)
+        sidebar.heightAnchor.constraint(equalToConstant: 640).isActive = true
         workspace.addArrangedSubview(sidebar)
 
         canvasView.translatesAutoresizingMaskIntoConstraints = false
@@ -1023,6 +1060,41 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             self.recordUndo(previous)
             self.markChanged()
         }
+        canvasView.onFill = { [weak self] point in
+            guard let self, let layerID = self.selectedLayerID else { return }
+            let previous = self.document
+            guard self.document.bucketFill(
+                at: point, color: self.canvasView.brushColor,
+                onLayer: layerID, atFrame: self.currentFrame) != nil else { return }
+            self.recordUndo(previous)
+            self.markChanged()
+        }
+        canvasView.onEyedropper = { [weak self] point in
+            guard let self, let layerID = self.selectedLayerID else { return }
+            let color = self.document.colorAt(
+                point, onLayer: layerID, atFrame: self.currentFrame)
+            self.colorWell.color = NSColor(
+                srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: 1)
+            self.brushSettingsChanged()
+        }
+        canvasView.onEraseStroke = { [weak self] stroke in
+            guard let self, let layerID = self.selectedLayerID else { return }
+            let previous = self.document
+            guard let removed = self.document.eraseItems(
+                intersecting: stroke, onLayer: layerID,
+                atFrame: self.currentFrame), removed > 0 else { return }
+            self.recordUndo(previous)
+            self.markChanged()
+        }
+        canvasView.onToolKey = { [weak self] tool in self?.selectTool(tool) }
+        canvasView.onSizeKey = { [weak self] factor in
+            guard let self else { return }
+            self.sizeSlider.doubleValue = min(
+                max(self.sizeSlider.doubleValue * factor, 1), 240)
+            self.brushSlidersChanged()
+        }
+        selectTool(.greasePencil)
         workspace.addArrangedSubview(canvasView)
         workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
         root.addArrangedSubview(workspace)
@@ -1105,11 +1177,108 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     @objc private func brushSettingsChanged() {
         canvasView.brushColor = vec4(from: colorWell.color)
         guard let width = Float(brushWidthField.stringValue), width.isFinite, width > 0 else {
-            showError("Invalid Brush Width", "Enter a positive finite brush width.")
-            brushWidthField.stringValue = String(canvasView.brushWidth)
+            showError("Invalid Brush Size", "Enter a positive finite brush size.")
+            brushWidthField.stringValue = String(Int(sizeSlider.doubleValue))
             return
         }
-        canvasView.brushWidth = max(0.5, width)
+        sizeSlider.doubleValue = Double(min(max(width, 1), 240))
+        brushSlidersChanged()
+    }
+
+    private func makeToolButton(_ tool: TwoDDrawingTool, _ title: String) -> NSButton {
+        let button = NSButton(title: title, target: self, action: #selector(toolButtonPressed(_:)))
+        button.setButtonType(.toggle)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: 11)
+        button.tag = tool.rawValue
+        button.toolTip = tool.displayName
+        toolButtons[tool] = button
+        return button
+    }
+
+    private func sliderRow(_ title: String, _ slider: NSSlider, _ value: NSTextField) -> NSStackView {
+        slider.widthAnchor.constraint(equalToConstant: 128).isActive = true
+        value.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        value.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        let label = fieldLabel(title)
+        label.widthAnchor.constraint(equalToConstant: 62).isActive = true
+        return makeToolbarRow([label, slider, value])
+    }
+
+    private func makePaletteGrid() -> NSGridView {
+        var rows: [[NSView]] = []
+        for chunkStart in stride(from: 0, to: GlassLungPalette.colors.count, by: 6) {
+            var row: [NSView] = []
+            for index in chunkStart..<min(chunkStart + 6, GlassLungPalette.colors.count) {
+                let palette = GlassLungPalette.colors[index]
+                let button = NSButton(title: "", target: self, action: #selector(paletteSwatchPressed(_:)))
+                button.bezelStyle = .rounded
+                button.tag = index
+                button.toolTip = palette.name
+                button.wantsLayer = true
+                let c = palette.vec4
+                button.layer?.backgroundColor = NSColor(
+                    srgbRed: CGFloat(c.x), green: CGFloat(c.y),
+                    blue: CGFloat(c.z), alpha: 1).cgColor
+                button.layer?.cornerRadius = 3
+                button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 20).isActive = true
+                row.append(button)
+            }
+            while row.count < 6 { row.append(NSView()) }
+            rows.append(row)
+        }
+        let grid = NSGridView(views: rows)
+        grid.rowSpacing = 4
+        grid.columnSpacing = 4
+        return grid
+    }
+
+    @objc private func paletteSwatchPressed(_ sender: NSButton) {
+        guard GlassLungPalette.colors.indices.contains(sender.tag) else { return }
+        let c = GlassLungPalette.colors[sender.tag].vec4
+        colorWell.color = NSColor(
+            srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
+        brushSettingsChanged()
+    }
+
+    @objc private func toolButtonPressed(_ sender: NSButton) {
+        guard let tool = TwoDDrawingTool(rawValue: sender.tag) else { return }
+        selectTool(tool)
+    }
+
+    private func selectTool(_ tool: TwoDDrawingTool) {
+        drawingTool = tool
+        canvasView.tool = tool
+        for (candidate, button) in toolButtons {
+            button.state = candidate == tool ? .on : .off
+        }
+        if let kind = tool.brushKind, let settings = toolSettings[kind] {
+            sizeSlider.doubleValue = Double(settings.size)
+            densitySlider.doubleValue = Double(settings.density) * 100
+            hardnessSlider.doubleValue = Double(settings.hardness) * 100
+        }
+        brushSlidersChanged()
+    }
+
+    @objc private func brushSlidersChanged() {
+        sizeValueLabel.stringValue = String(Int(sizeSlider.doubleValue.rounded()))
+        densityValueLabel.stringValue = "\(Int(densitySlider.doubleValue.rounded()))%"
+        hardnessValueLabel.stringValue = "\(Int(hardnessSlider.doubleValue.rounded()))%"
+        stabilizerValueLabel.stringValue = "\(Int(stabilizerSlider.doubleValue.rounded()))%"
+        brushWidthField.stringValue = String(Int(sizeSlider.doubleValue.rounded()))
+        canvasView.stabilizer = Float(stabilizerSlider.doubleValue) / 100
+        canvasView.brushColor = vec4(from: colorWell.color)
+        if let kind = drawingTool.brushKind {
+            var settings = toolSettings[kind] ?? kind.defaultSettings
+            settings.size = Float(sizeSlider.doubleValue)
+            settings.density = Float(densitySlider.doubleValue) / 100
+            settings.hardness = Float(hardnessSlider.doubleValue) / 100
+            toolSettings[kind] = settings
+            canvasView.brushSettings = settings
+        }
+        canvasView.needsDisplay = true
     }
 
     private func vec4(from color: NSColor) -> Vec4 {
@@ -1199,6 +1368,29 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 }
 
+enum TwoDDrawingTool: Int, CaseIterable {
+    case ink, greasePencil, paint, airbrush, eraser, fill, eyedropper
+
+    var brushKind: TwoDBrushKind? {
+        switch self {
+        case .ink: .ink
+        case .greasePencil: .greasePencil
+        case .paint: .paint
+        case .airbrush: .airbrush
+        case .eraser: .eraser
+        case .fill, .eyedropper: nil
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .fill: "Paint Bucket (F) — recolor a fill, or paint the background"
+        case .eyedropper: "Eyedropper (I)"
+        default: brushKind?.displayName ?? ""
+        }
+    }
+}
+
 @MainActor
 private final class TwoDCanvasView: NSView {
     var document = TwoDAnimationDocument() { didSet { needsDisplay = true } }
@@ -1206,12 +1398,21 @@ private final class TwoDCanvasView: NSView {
     var currentFrame = 0 { didSet { needsDisplay = true } }
     var onionSkinEnabled = true { didSet { needsDisplay = true } }
     var brushColor = Vec4(0, 0, 0, 1)
-    var brushWidth: Float = 4
+    var tool: TwoDDrawingTool = .greasePencil
+    var brushSettings = TwoDBrushKind.greasePencil.defaultSettings
+    var stabilizer: Float = 0.35
     var onStrokeFinished: ((TwoDStroke) -> Void)?
+    var onFill: ((TwoDPoint) -> Void)?
+    var onEyedropper: ((TwoDPoint) -> Void)?
+    var onEraseStroke: ((TwoDStroke) -> Void)?
+    var onToolKey: ((TwoDDrawingTool) -> Void)?
+    var onSizeKey: ((Double) -> Void)?
     /// Folder relative raster paths resolve against (the .toon2d folder).
     var documentBaseURL: URL? { didSet { imageCache.removeAll(); needsDisplay = true } }
     private var imageCache: [String: NSImage] = [:]
     private var activePoints: [TwoDPoint] = []
+    private var activePressures: [Float] = []
+    private var hoverPoint: NSPoint?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -1258,15 +1459,18 @@ private final class TwoDCanvasView: NSView {
 
         if let selectedLayerID, !activePoints.isEmpty,
            let layer = document.layers.first(where: { $0.id == selectedLayerID }) {
+            NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             drawStroke(
-                TwoDStroke(points: activePoints, color: brushColor, width: brushWidth),
+                activeStroke(),
                 layer: layer,
                 frame: currentFrame,
                 tint: nil,
                 opacity: effectiveOpacity(for: layer.id)
             )
+            NSGraphicsContext.current?.cgContext.endTransparencyLayer()
         }
         drawFilmLook(in: rect)
+        drawBrushCursor()
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -1326,26 +1530,130 @@ private final class TwoDCanvasView: NSView {
         }
     }
 
+    private func activeStroke() -> TwoDStroke {
+        var settings = brushSettings
+        settings.seed = activeSeed
+        return TwoDStroke(
+            points: TwoDBrushEngine.stabilized(activePoints, amount: stabilizer),
+            color: brushColor,
+            pressures: activePressures,
+            brush: settings)
+    }
+
+    private var activeSeed: UInt32 = 1
+
+    private func pressure(from event: NSEvent) -> Float {
+        // Tablet pens report real pressure; a mouse is full pressure.
+        if event.subtype == .tabletPoint {
+            return min(max(Float(event.pressure), 0.02), 1)
+        }
+        return 1
+    }
+
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         guard let point = localStagePoint(from: event), selectedLayerID != nil else { return }
-        activePoints = [point]
+        switch tool {
+        case .fill:
+            onFill?(point)
+        case .eyedropper:
+            onEyedropper?(point)
+        default:
+            activeSeed = UInt32.random(in: 1...UInt32.max)
+            activePoints = [point]
+            activePressures = [pressure(from: event)]
+        }
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !activePoints.isEmpty, let point = localStagePoint(from: event) else { return }
+        hoverPoint = convert(event.locationInWindow, from: nil)
+        guard !activePoints.isEmpty, let point = localStagePoint(from: event) else {
+            needsDisplay = true
+            return
+        }
+        if let last = activePoints.last,
+           hypot(point.x - last.x, point.y - last.y) < 1.5 {
+            return
+        }
         activePoints.append(point)
+        activePressures.append(pressure(from: event))
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         guard !activePoints.isEmpty else { return }
-        if let point = localStagePoint(from: event) {
+        if let point = localStagePoint(from: event),
+           let last = activePoints.last,
+           hypot(point.x - last.x, point.y - last.y) >= 1.5 {
             activePoints.append(point)
+            activePressures.append(pressure(from: event))
         }
-        onStrokeFinished?(TwoDStroke(points: activePoints, color: brushColor, width: brushWidth))
+        let stroke = activeStroke()
+        // Option+Eraser deletes whole strokes/fills it scrubs over;
+        // plain eraser lays destination-out dabs in this cel's layer.
+        if tool == .eraser, event.modifierFlags.contains(.option) {
+            onEraseStroke?(stroke)
+        } else {
+            onStrokeFinished?(stroke)
+        }
         activePoints = []
+        activePressures = []
         needsDisplay = true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hoverPoint = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoverPoint = nil
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow],
+            owner: self, userInfo: nil))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "b": onToolKey?(.ink)
+        case "g": onToolKey?(.greasePencil)
+        case "p": onToolKey?(.paint)
+        case "a": onToolKey?(.airbrush)
+        case "e": onToolKey?(.eraser)
+        case "f": onToolKey?(.fill)
+        case "i": onToolKey?(.eyedropper)
+        case "[": onSizeKey?(0.8)
+        case "]": onSizeKey?(1.25)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    private func drawBrushCursor() {
+        guard let hoverPoint, artboardRect.contains(hoverPoint) else { return }
+        let scale = artboardRect.width / CGFloat(document.width)
+        let radius = tool.brushKind == nil
+            ? 7
+            : max(CGFloat(brushSettings.size) / 2 * scale, 2)
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        let circle = NSBezierPath(ovalIn: NSRect(
+            x: hoverPoint.x - radius, y: hoverPoint.y - radius,
+            width: radius * 2, height: radius * 2))
+        circle.lineWidth = 1
+        circle.stroke()
+        NSColor.black.withAlphaComponent(0.6).setStroke()
+        let inner = NSBezierPath(ovalIn: NSRect(
+            x: hoverPoint.x - radius - 1, y: hoverPoint.y - radius - 1,
+            width: (radius + 1) * 2, height: (radius + 1) * 2))
+        inner.lineWidth = 0.5
+        inner.stroke()
     }
 
     private var artboardRect: NSRect {
@@ -1406,6 +1714,11 @@ private final class TwoDCanvasView: NSView {
     }
 
     private func drawCel(_ cel: TwoDCel, layer: TwoDLayer, frame: Int, tint: Vec4?) {
+        // Each cel composites in its own transparency layer so eraser
+        // dabs (destination-out) erase this cel's paint, not the
+        // background or layers below.
+        NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { NSGraphicsContext.current?.cgContext.endTransparencyLayer() }
         let opacity = effectiveOpacity(for: layer.id)
         if tint == nil {
             for image in cel.images {
@@ -1504,6 +1817,10 @@ private final class TwoDCanvasView: NSView {
     ) {
         guard !stroke.points.isEmpty else { return }
         let rect = artboardRect
+        if stroke.brush != nil {
+            drawBrushStroke(stroke, layer: layer, frame: frame, tint: tint, opacity: opacity)
+            return
+        }
         let color = tint ?? document.look.graded(stroke.color)
         NSColor(
             srgbRed: CGFloat(color.x),
@@ -1541,6 +1858,48 @@ private final class TwoDCanvasView: NSView {
         } else {
             path.stroke()
         }
+    }
+
+    /// Stamps brush dabs: radial-falloff discs (concentric rings by
+    /// hardness), textured sub-dabs already in the dab list, eraser as
+    /// destination-out inside the cel's transparency layer.
+    private func drawBrushStroke(
+        _ stroke: TwoDStroke, layer: TwoDLayer, frame: Int,
+        tint: Vec4?, opacity: Float
+    ) {
+        let rect = artboardRect
+        let camera = document.camera(atFrame: frame)
+        let zoomScale = 1 + (camera.zoom - 1) * layer.parallaxFactor
+        let scale = rect.width / CGFloat(document.width) * CGFloat(zoomScale)
+        let color = tint ?? document.look.graded(stroke.color)
+        let erasing = stroke.isEraser && tint == nil
+        NSGraphicsContext.saveGraphicsState()
+        if erasing {
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+        }
+        for dab in stroke.brushDabs() {
+            guard let world = document.worldPoint(dab.center, onLayer: layer.id, atFrame: frame)
+            else { continue }
+            let center = viewPoint(world: world, layer: layer, frame: frame)
+            let radius = max(CGFloat(dab.radius) * scale, 0.4)
+            let alpha = CGFloat(dab.alpha * color.w * opacity)
+            // Soft edge: outer rings carry less alpha as hardness drops.
+            let rings: [(CGFloat, CGFloat)] = dab.hardness > 0.85
+                ? [(1, 1)]
+                : [(1, (1 - CGFloat(dab.hardness)) * 0.45),
+                   (0.7, 0.75), (0.42, 1)]
+            for (ringScale, ringAlpha) in rings {
+                let r = radius * ringScale
+                NSColor(
+                    srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                    blue: CGFloat(color.z), alpha: alpha * ringAlpha
+                ).setFill()
+                NSBezierPath(ovalIn: NSRect(
+                    x: center.x - r, y: center.y - r,
+                    width: r * 2, height: r * 2)).fill()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 

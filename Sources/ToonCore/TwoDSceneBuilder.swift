@@ -94,7 +94,49 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
     }
 }
 
+/// Brush settings as written by an AI caller, e.g.
+/// `"brush": {"kind": "grease", "size": 18, "density": 0.8}`.
+/// Kinds: ink, grease (grease pencil), paint, airbrush, eraser.
+public struct TwoDBrushSpec: Codable, Equatable, Sendable {
+    public var kind: String?
+    public var size: Float?
+    public var density: Float?
+    public var hardness: Float?
+    public var spacing: Float?
+    public var seed: UInt32?
+
+    public init(kind: String? = nil, size: Float? = nil, density: Float? = nil,
+                hardness: Float? = nil, spacing: Float? = nil, seed: UInt32? = nil) {
+        self.kind = kind; self.size = size; self.density = density
+        self.hardness = hardness; self.spacing = spacing; self.seed = seed
+    }
+
+    public func settings(defaultSize: Float) throws -> TwoDBrushSettings {
+        let brushKind: TwoDBrushKind
+        if let kind {
+            guard let parsed = TwoDBrushKind.named(kind) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "brush kind \"\(kind)\" is not ink, grease, paint, airbrush or eraser")
+            }
+            brushKind = parsed
+        } else { brushKind = .ink }
+        var settings = brushKind.defaultSettings
+        settings.size = size ?? defaultSize
+        if let density { settings.density = density }
+        if let hardness { settings.hardness = hardness }
+        if let spacing { settings.spacing = spacing }
+        if let seed { settings.seed = seed }
+        guard settings.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "brush size must be 0...2000 and density/hardness 0...1, spacing 0...2")
+        }
+        return settings
+    }
+}
+
 /// One drawable shape. Which fields apply depends on `type`:
+/// - stroke: `points` as [x, y] or [x, y, pressure] pairs, painted
+///   with `brush` settings (ink/grease/paint/airbrush/eraser)
 /// - line: `from`, `to`
 /// - polyline / polygon: `points` (polygon is always closed)
 /// - rectangle: `x`, `y`, `width`, `height`
@@ -124,6 +166,10 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     public var shadeOffset: [Float]?
     public var lineWidth: Float?
     public var fillSpacing: Float?
+    /// Brush for stroke shapes and shape outlines.
+    public var brush: TwoDBrushSpec?
+    /// Per-point pressures for stroke shapes (or use [x, y, pressure]).
+    public var pressures: [Float]?
 
     public init(
         type: String,
@@ -145,7 +191,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         shade: TwoDColorValue? = nil,
         shadeOffset: [Float]? = nil,
         lineWidth: Float? = nil,
-        fillSpacing: Float? = nil
+        fillSpacing: Float? = nil,
+        brush: TwoDBrushSpec? = nil,
+        pressures: [Float]? = nil
     ) {
         self.type = type
         self.points = points
@@ -167,6 +215,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         self.shadeOffset = shadeOffset
         self.lineWidth = lineWidth
         self.fillSpacing = fillSpacing
+        self.brush = brush
+        self.pressures = pressures
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -178,6 +228,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         case lineWidth = "line_width"
         case strokeWidth = "stroke_width"
         case fillSpacing = "fill_spacing"
+        case brush, pressures
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,6 +254,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         lineWidth = try container.decodeIfPresent(Float.self, forKey: .lineWidth)
             ?? container.decodeIfPresent(Float.self, forKey: .strokeWidth)
         fillSpacing = try container.decodeIfPresent(Float.self, forKey: .fillSpacing)
+        brush = try container.decodeIfPresent(TwoDBrushSpec.self, forKey: .brush)
+        pressures = try container.decodeIfPresent([Float].self, forKey: .pressures)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -227,6 +280,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         try container.encodeIfPresent(shadeOffset, forKey: .shadeOffset)
         try container.encodeIfPresent(lineWidth, forKey: .lineWidth)
         try container.encodeIfPresent(fillSpacing, forKey: .fillSpacing)
+        try container.encodeIfPresent(brush, forKey: .brush)
+        try container.encodeIfPresent(pressures, forKey: .pressures)
     }
 
     /// The outline polygon for area shapes (rectangle/ellipse/circle/polygon),
@@ -281,7 +336,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
         default:
             throw TwoDSceneBuilderError.invalid(
-                "unknown shape type \"\(type)\" (use line, polyline, polygon, rectangle, ellipse, circle)"
+                "unknown shape type \"\(type)\" (use stroke, line, polyline, polygon, rectangle, ellipse, circle)"
             )
         }
     }
@@ -297,6 +352,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     /// Converts the shape to cel strokes: fill scanlines first (if any),
     /// then the outline (unless fill-only).
     public func strokes() throws -> [TwoDStroke] {
+        if type.lowercased() == "stroke" { return try artwork().strokes }
         let outline = try outlinePoints()
         let width = lineWidth ?? 4
         guard width.isFinite, width > 0, width <= 1000 else {
@@ -336,6 +392,48 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     /// optional two-tone shade), outline stays a stroke. This is what
     /// the scene builder and MCP draw store in the document.
     public func artwork() throws -> (fills: [TwoDFill], strokes: [TwoDStroke]) {
+        if type.lowercased() == "stroke" {
+            guard fill == nil, shade == nil else {
+                throw TwoDSceneBuilderError.invalid("stroke shapes take brush, not fill/shade")
+            }
+            guard let points, !points.isEmpty else {
+                throw TwoDSceneBuilderError.invalid(
+                    "stroke needs points as [x, y] or [x, y, pressure] arrays")
+            }
+            var path: [TwoDPoint] = []
+            var pointPressures: [Float] = []
+            for pair in points {
+                guard pair.count == 2 || pair.count == 3,
+                      pair.allSatisfy(\.isFinite) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "stroke points must be [x, y] or [x, y, pressure] finite numbers")
+                }
+                path.append(TwoDPoint(pair[0], pair[1]))
+                if pair.count == 3 { pointPressures.append(pair[2]) }
+            }
+            if let pressures {
+                guard pressures.count == path.count else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "pressures must match the stroke point count")
+                }
+                pointPressures = pressures
+            } else if !pointPressures.isEmpty, pointPressures.count != path.count {
+                throw TwoDSceneBuilderError.invalid(
+                    "give every stroke point a pressure, or none")
+            }
+            let settings = try (brush ?? TwoDBrushSpec())
+                .settings(defaultSize: lineWidth ?? 6)
+            let stroke = TwoDStroke(
+                points: path,
+                color: try (color ?? .hex("#000000")).vec4(),
+                pressures: pointPressures,
+                brush: settings)
+            guard stroke.isValid else {
+                throw TwoDSceneBuilderError.invalid(
+                    "stroke produced an invalid stroke (pressures must be 0...1)")
+            }
+            return ([], [stroke])
+        }
         let outline = try outlinePoints()
         let width = lineWidth ?? 4
         guard width.isFinite, width > 0, width <= 1000 else {
@@ -374,7 +472,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             strokes.append(TwoDStroke(
                 points: points,
                 color: try (color ?? .hex("#000000")).vec4(),
-                width: width
+                width: width,
+                brush: try brush?.settings(defaultSize: width)
             ))
         }
         guard strokes.allSatisfy(\.isValid) else {

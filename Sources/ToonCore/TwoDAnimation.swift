@@ -17,17 +17,56 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
     public var points: [TwoDPoint]
     public var color: Vec4
     public var width: Float
+    /// Per-point pen pressure 0...1, parallel to `points`. Empty when
+    /// drawn with a mouse / by shapes (renderers assume full pressure,
+    /// with end taper for ink and grease pencil).
+    public var pressures: [Float]
+    /// Brush that drew this stroke. Nil = legacy plain path stroke.
+    /// When set, `width` mirrors `brush.size`.
+    public var brush: TwoDBrushSettings?
 
     public init(
         id: UUID = UUID(),
         points: [TwoDPoint],
         color: Vec4 = Vec4(0, 0, 0, 1),
-        width: Float = 4
+        width: Float = 4,
+        pressures: [Float] = [],
+        brush: TwoDBrushSettings? = nil
     ) {
         self.id = id
         self.points = points
         self.color = color
-        self.width = width
+        self.width = brush?.size ?? width
+        self.pressures = pressures
+        self.brush = brush
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, points, color, width, pressures, brush
+    }
+
+    // Custom decoding so `.toon2d` files written before brush tools
+    // (no pressures/brush keys) still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        points = try container.decode([TwoDPoint].self, forKey: .points)
+        color = try container.decode(Vec4.self, forKey: .color)
+        width = try container.decodeIfPresent(Float.self, forKey: .width) ?? 4
+        pressures = try container.decodeIfPresent([Float].self, forKey: .pressures) ?? []
+        brush = try container.decodeIfPresent(TwoDBrushSettings.self, forKey: .brush)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(points, forKey: .points)
+        try container.encode(color, forKey: .color)
+        try container.encode(width, forKey: .width)
+        if !pressures.isEmpty {
+            try container.encode(pressures, forKey: .pressures)
+        }
+        try container.encodeIfPresent(brush, forKey: .brush)
     }
 
     public var isValid: Bool {
@@ -35,6 +74,9 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
             && (0...1).contains(color.x) && (0...1).contains(color.y)
             && (0...1).contains(color.z) && (0...1).contains(color.w)
             && points.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+            && (pressures.isEmpty || pressures.count == points.count)
+            && pressures.allSatisfy { $0.isFinite && (0...1).contains($0) }
+            && (brush?.isValid ?? true)
     }
 }
 
@@ -527,6 +569,59 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             layers[layerIndex].cels.sort { $0.frame < $1.frame }
         }
         return true
+    }
+
+    /// Paint bucket on the cel exposed at `frame` (creating a cel there
+    /// when the layer has none at that exact frame). See
+    /// `TwoDCel.bucketFill`.
+    @discardableResult
+    public mutating func bucketFill(
+        at point: TwoDPoint, color: Vec4,
+        onLayer id: UUID, atFrame frame: Int
+    ) -> TwoDCel.BucketResult? {
+        guard (startFrame...endFrame).contains(frame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id })
+        else { return nil }
+        if !layers[layerIndex].cels.contains(where: { $0.frame == frame }) {
+            // Start from the exposed drawing so bucketing a held cel
+            // does not blank the artwork.
+            let exposed = layers[layerIndex].exposedCel(atFrame: frame)
+            layers[layerIndex].cels.append(TwoDCel(
+                frame: frame,
+                strokes: exposed?.strokes ?? [],
+                images: exposed?.images ?? [],
+                fills: exposed?.fills ?? []))
+            layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        }
+        guard let celIndex = layers[layerIndex].cels.firstIndex(
+            where: { $0.frame == frame }) else { return nil }
+        return layers[layerIndex].cels[celIndex].bucketFill(
+            at: point, color: color, stageWidth: width, stageHeight: height)
+    }
+
+    /// Whole-stroke erase on the cel at `frame`. Returns items removed,
+    /// or nil when there is no cel at that exact frame.
+    @discardableResult
+    public mutating func eraseItems(
+        intersecting eraser: TwoDStroke, onLayer id: UUID, atFrame frame: Int
+    ) -> Int? {
+        guard let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              let celIndex = layers[layerIndex].cels.firstIndex(
+                where: { $0.frame == frame }) else { return nil }
+        return layers[layerIndex].cels[celIndex].eraseItems(intersecting: eraser)
+    }
+
+    /// Eyedropper on the cel exposed at `frame`; falls back to the
+    /// document background color.
+    public func colorAt(
+        _ point: TwoDPoint, onLayer id: UUID, atFrame frame: Int
+    ) -> Vec4 {
+        guard let layer = layers.first(where: { $0.id == id }),
+              let cel = layer.exposedCel(atFrame: frame),
+              let color = cel.colorAt(point) else {
+            return backgroundColor
+        }
+        return color
     }
 
     /// Number of frames the drawing exposed at `frame` stays on screen. The

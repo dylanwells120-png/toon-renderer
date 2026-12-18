@@ -199,7 +199,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_draw",
-            "Draw shapes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each shape takes color (outline, hex or [r,g,b,a]), fill, line_width (default 4). Fill renders as scanline strokes under the outline; omit color for fill-only. The document end grows to cover frame+hold (hold default 2 = on twos).",
+            "Draw shapes and brush strokes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each takes color (hex, palette name like kai-jacket, or [r,g,b,a]), fill, shade, line_width. For painterly hand-drawn art use stroke{points:[[x,y] or [x,y,pressure]...], color, brush:{kind: ink|grease|paint|airbrush|eraser, size, density 0...1, hardness 0...1, spacing, seed}} — grease pencil and paint stamp textured dabs, eraser removes paint in its cel. Shapes may also take brush for their outline. The document end grows to cover frame+hold (hold default 2 = on twos).",
             properties: [
                 "layer": property("string", "Layer exact name (or use layer_id)."),
                 "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
@@ -207,7 +207,7 @@ enum StudioMCPServer {
                 "hold": property("integer", "Frames the drawing holds (default 2)."),
                 "mode": enumeration(["append", "replace_strokes", "replace_cel"]),
                 "shapes": arrayProperty(
-                    "Shape objects to draw, in order. Example: [{\"type\":\"ellipse\",\"center\":[960,500],\"radius_x\":90,\"radius_y\":110,\"color\":\"#0B1114\",\"fill\":\"#D9BBA6\",\"line_width\":6}]"
+                    "Shape/stroke objects to draw, in order. Examples: [{\"type\":\"ellipse\",\"center\":[960,500],\"radius_x\":90,\"radius_y\":110,\"color\":\"#0B1114\",\"fill\":\"#D9BBA6\"}] or a grease-pencil stroke [{\"type\":\"stroke\",\"color\":\"ink\",\"points\":[[700,300,0.3],[960,260,0.9],[1220,320,0.4]],\"brush\":{\"kind\":\"grease\",\"size\":16,\"density\":0.85}}]"
                 ),
             ],
             required: ["shapes"],

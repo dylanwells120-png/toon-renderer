@@ -115,6 +115,18 @@ twos (`glass-lung-approaching-shadow`, `glass-lung-inspection`,
 `drawn` with `sampleFile`
 in the Ep01 episode library; the catwalk rendered video remains blocked.
 
+Drawing tools (2026-12-18): the 2D window is a real drawing surface —
+ink brush, textured grease pencil, build-up paint, airbrush, eraser
+(destination-out per cel, Option = delete whole strokes), paint bucket,
+eyedropper, Glass Lung palette swatches, Size/Density/Hardness/
+Stabilizer sliders, brush cursor, tablet pressure, keyboard shortcuts.
+Brush strokes store path + settings + pressures (`TwoDBrush.swift` core
+dab math, deterministic texture); canvas and MP4 exporter stamp identical
+dabs. MCP `studio_2d_draw`/`build_scene` accept `stroke` shapes with
+brush settings so an AI can paint textured strokes too. Next: smudge/
+blend tool, flood fill inside ink outlines on raster cels, dab caching
+for long strokes, brush-tip shapes.
+
 Still to do: runtime-test the bridge against the installed GUI app, add
 dedicated tools for object transforms, materials, lights, cameras, rig joints
 and keyframes, and validate longer renders and cancellation through MCP.

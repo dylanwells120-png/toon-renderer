@@ -208,6 +208,11 @@ public enum TwoDLookMedia {
             )
             let opacity = CGFloat(layer.opacity)
 
+            // Each cel composites in its own transparency layer so
+            // eraser dabs (destination-out) erase this cel's paint,
+            // not the background or layers below.
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+
             // Raster cels under paint.
             for raster in cel.images {
                 guard let image = loadImage(
@@ -255,9 +260,37 @@ public enum TwoDLookMedia {
                     opacity: opacity, map: map, context: context)
             }
 
-            // Ink strokes on top.
+            // Ink strokes on top. Brush strokes stamp the same dabs
+            // the canvas draws (shared core math in TwoDBrush.swift).
             for stroke in cel.strokes where !stroke.points.isEmpty {
                 let color = look.graded(stroke.color)
+                if stroke.brush != nil {
+                    context.saveGState()
+                    if stroke.isEraser {
+                        context.setBlendMode(.destinationOut)
+                    }
+                    for dab in stroke.brushDabs() {
+                        let center = map(dab.center)
+                        let radius = max(CGFloat(dab.radius) * unit, 0.4)
+                        let alpha = CGFloat(dab.alpha * color.w) * opacity
+                        let rings: [(CGFloat, CGFloat)] = dab.hardness > 0.85
+                            ? [(1, 1)]
+                            : [(1, (1 - CGFloat(dab.hardness)) * 0.45),
+                               (0.7, 0.75), (0.42, 1)]
+                        for (ringScale, ringAlpha) in rings {
+                            let r = radius * ringScale
+                            context.setFillColor(
+                                red: CGFloat(color.x), green: CGFloat(color.y),
+                                blue: CGFloat(color.z),
+                                alpha: alpha * ringAlpha)
+                            context.fillEllipse(in: CGRect(
+                                x: center.x - r, y: center.y - r,
+                                width: r * 2, height: r * 2))
+                        }
+                    }
+                    context.restoreGState()
+                    continue
+                }
                 context.setStrokeColor(
                     red: CGFloat(color.x), green: CGFloat(color.y),
                     blue: CGFloat(color.z),
@@ -274,6 +307,7 @@ public enum TwoDLookMedia {
                 }
                 context.strokePath()
             }
+            context.endTransparencyLayer()
         }
 
         guard let scene = context.makeImage() else { return nil }
