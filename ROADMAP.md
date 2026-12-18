@@ -606,3 +606,27 @@ chains/automation/ducking/mastering + registry entries (coverage
 AU plugin hosting deliberately not shipped (offline parity/state
 recall risk) — registry-excluded with reason, planned. Version
 0.24.0 -> 0.25.0 build 34.
+## Visual feedback loop + safer keys (0.26.0, 2026-12-18)
+
+FreeMilk second-opinion batch. MCP `studio_2d_render_preview`
+renders one frame or a labelled contact sheet (range/every/columns/
+scale/format/look/solo/transparent/onion) and returns real MCP image
+content + JSON metadata/path, live and headless — agents inspect,
+revise, re-render. `studio_2d_continuity_check` + Director Check
+compare rendered drawings image-aware: palette drift, luminance
+flicker, silhouette jumps, framing jumps, background changes with
+frame numbers and thresholds. Production reference library in the
+document (turnaround/expression/pose/costume/environment, tags +
+lock notes, Glass Lung locks seeded in template scenes) auto-includes
+by tag match in Copilot packages/briefs; MCP list/add + Import menu.
+Layer separation: transparent PNG passes per layer/group with alpha
+coverage, alpha-aware import/export, mask-from-alpha layers
+(invertible, mask not drawn) composited identically in canvas,
+preview and export. Safer keys: environment > macOS Keychain >
+deprecated tool-call api_key (warned, used once, never logged/
+echoed/stored, errors redacted); AI Horde settings no longer persist
+keys in UserDefaults. Tutorial Lesson 23 + registry entries
+(copilot/MCP still excluded). Honest limits: continuity stats are
+whole-frame (no character segmentation), masked segment rendering
+skips per-color grade inside segments (final look wash still
+applies), contact-sheet labels are bitmap digits.

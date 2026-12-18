@@ -1373,9 +1373,10 @@ and builds do not verify runtime shader compilation or sustained performance):
     (sizes snap to multiples of 64) and reopen the panel to confirm
     they persist; paste a registered key to test shorter queues. From
     MCP: `studio_2d_copilot_generate_image` with prompt (optional
-    endpoint/model/width/height/steps/api_key arguments).
+    endpoint/model/width/height/steps arguments; key from
+    AIHORDE_API_KEY env or Keychain).
 
-28. Audio effects suite (0.25.0): open the audio practice scene
+29. Audio effects suite (0.25.0): open the audio practice scene
     (Lesson 22) — Dialogue Clean on Dialogue, Music Bed + ducking +
     volume automation on Music, Concrete Hall on Ambience, master
     glue/limiter, YouTube mastering. Record a line with room tone
@@ -1394,6 +1395,22 @@ and builds do not verify runtime shader compilation or sustained performance):
     -14 LUFS; Assemble Episode with YouTube mastering and listen
     across cuts. Confirm preview matches export (reverb tail across
     a chunk boundary, delay repeats).
+
+30. Visual feedback loop (0.26.0): Export ▾ → Contact Sheet
+    Preview… and read the labelled drawings; Export ▾ → Layer
+    Passes… into a folder and confirm transparent PNGs per layer
+    (character pass alpha, background pass opaque). Import ▾ →
+    Production Reference… a Kai sheet tagged `kai`, prepare a
+    Copilot request, and check the lock + reference land in
+    brief.md/references/. Mask a layer by another layer's alpha
+    (MCP `studio_2d_set_layer_mask`) and compare canvas, preview
+    and movie export. Director Check names continuity warnings
+    with frame numbers. From MCP: `studio_2d_render_preview`
+    returns image content (inspect → revise → re-render),
+    `studio_2d_continuity_check`, `studio_2d_render_passes`,
+    `studio_2d_references_list/add`. Keys: unset env keys and
+    confirm generation uses the Keychain key; pass api_key once
+    and confirm the deprecation warning (key never echoed).
 
 ## What was verified, and what was not
 

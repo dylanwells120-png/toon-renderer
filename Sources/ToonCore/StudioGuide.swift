@@ -168,7 +168,10 @@ public enum StudioGuide {
             On-device assists (no AI, work offline):
             - Blend Inbetween crossfades the two raster cels around the playhead and inserts the blend between them, splitting the hold. It is a dissolve, not a drawn inbetween — great for soft moves; paint over it to make it real.
             - Palette Cleanup pulls the current cel toward the Glass Lung palette with contrast and ink-line deepening, on a new Cleanup layer. Your original cel is never touched.
-            - Director Check reads the scene and lists plain-language notes: holds that freeze or strobe, no camera move, look off, empty layers, missing soundtrack, too few drawings for the duration.
+            - Director Check reads the scene and lists plain-language notes: holds that freeze or strobe, no camera move, look off, empty layers, missing soundtrack, too few drawings for the duration — plus image-aware continuity warnings (palette drift, brightness flicker, silhouette/framing jumps, background changes) with frame numbers.
+            - Export ▾ Contact Sheet Preview… renders every drawing on twos into one labelled sheet. Export ▾ Layer Passes… writes a transparent PNG per layer (alpha preserved) so one element can be revised alone. A layer can be masked by another layer's alpha (mask-from-alpha, invertible; the mask layer is not drawn) in canvas, preview and export.
+            - Import ▾ Production Reference… adds turnaround/expression/pose/costume/environment sheets with tags + lock notes. Matching references auto-include in Copilot request packages; Glass Lung scenes start with Kai/Mara/environment locks.
+            - API keys live in the environment or the macOS Keychain (Copilot panel). Passing api_key in an MCP tool call is deprecated and warned — clients may keep it in history.
             """
         ),
         Section(

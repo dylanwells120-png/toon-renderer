@@ -153,6 +153,9 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
     public var status: CopilotRequestStatus
     /// Result image file names once fulfilled.
     public var resultFiles: [String]
+    /// Production references auto-included by tag match (turnarounds,
+    /// expressions, costume/environment locks). Empty in old packages.
+    public var productionReferences: [ProductionReference]
 
     public init(
         id: UUID = UUID(),
@@ -170,7 +173,8 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         targetFrame: Int = 0,
         referenceFiles: [String] = [],
         status: CopilotRequestStatus = .pending,
-        resultFiles: [String] = []
+        resultFiles: [String] = [],
+        productionReferences: [ProductionReference] = []
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -188,6 +192,36 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
         self.referenceFiles = referenceFiles
         self.status = status
         self.resultFiles = resultFiles
+        self.productionReferences = productionReferences
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, createdAt, sceneName, documentPath, description, action
+        case character, customLock, style, celCount, holdFrames
+        case targetLayerName, targetFrame, referenceFiles, status
+        case resultFiles, productionReferences
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        sceneName = try c.decode(String.self, forKey: .sceneName)
+        documentPath = try c.decodeIfPresent(String.self, forKey: .documentPath)
+        description = try c.decode(String.self, forKey: .description)
+        action = try c.decode(CopilotAction.self, forKey: .action)
+        character = try c.decode(CopilotCharacter.self, forKey: .character)
+        customLock = try c.decodeIfPresent(String.self, forKey: .customLock)
+        style = try c.decode(CopilotStyle.self, forKey: .style)
+        celCount = try c.decode(Int.self, forKey: .celCount)
+        holdFrames = try c.decode(Int.self, forKey: .holdFrames)
+        targetLayerName = try c.decodeIfPresent(String.self, forKey: .targetLayerName)
+        targetFrame = try c.decode(Int.self, forKey: .targetFrame)
+        referenceFiles = try c.decodeIfPresent([String].self, forKey: .referenceFiles) ?? []
+        status = try c.decodeIfPresent(CopilotRequestStatus.self, forKey: .status) ?? .pending
+        resultFiles = try c.decodeIfPresent([String].self, forKey: .resultFiles) ?? []
+        productionReferences = try c.decodeIfPresent(
+            [ProductionReference].self, forKey: .productionReferences) ?? []
     }
 
     public static func timestamp(_ date: Date = Date()) -> String {
@@ -246,6 +280,13 @@ public struct CopilotRequest: Codable, Equatable, Sendable, Identifiable {
             + "identical across every cel in the set.")
         lines.append("- Name results in story order: cel_001, cel_002, … "
             + "and put them in this package's results/ folder.")
+        if !productionReferences.isEmpty {
+            lines.append("")
+            lines.append("## Production references (locks — must match)")
+            for ref in productionReferences {
+                lines.append(ref.briefLine)
+            }
+        }
         if !referenceFiles.isEmpty {
             lines.append("")
             lines.append("## References (in references/)")

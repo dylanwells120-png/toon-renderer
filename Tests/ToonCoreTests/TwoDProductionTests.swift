@@ -433,8 +433,8 @@ final class TwoDProductionTests: XCTestCase {
 
     func testGlassLungTemplateLessons() {
         let lessons = GlassLungTemplate.lessons
-        XCTAssertEqual(lessons.count, 22)
-        XCTAssertEqual(lessons.map(\.id), Array(1...22))
+        XCTAssertEqual(lessons.count, 23)
+        XCTAssertEqual(lessons.map(\.id), Array(1...23))
         XCTAssertEqual(lessons.map(\.title), [
             "Story and storyboard sheets", "Character locks", "Key cels",
             "Inbetweens", "Import your drawings",
@@ -451,6 +451,7 @@ final class TwoDProductionTests: XCTestCase {
             "3D animation, projects and rendering",
             "Audio mixing, recording and cues",
             "Audio effects, automation and mastering",
+            "Review: contact sheets, continuity, passes and masks",
         ])
         for lesson in lessons {
             XCTAssertFalse(lesson.goal.isEmpty, lesson.title)
@@ -477,18 +478,18 @@ final class TwoDProductionTests: XCTestCase {
             XCTAssertTrue(text.contains(needle), "lessons missing: \(needle)")
         }
         // Compatibility view stays in sync.
-        XCTAssertEqual(GlassLungTemplate.workflowSteps.count, 22)
+        XCTAssertEqual(GlassLungTemplate.workflowSteps.count, 23)
     }
 
     func testGlassLungTemplateCourseProgress() throws {
         var progress = GlassLungTemplate.CourseProgress()
         XCTAssertEqual(progress.completedCount, 0)
-        XCTAssertEqual(progress.summary, "0 of 22 lessons complete")
+        XCTAssertEqual(progress.summary, "0 of 23 lessons complete")
         progress.setComplete(true, lesson: GlassLungTemplate.lessons[0])
         progress.setComplete(true, lesson: GlassLungTemplate.lessons[2])
         XCTAssertEqual(progress.completedCount, 2)
         XCTAssertTrue(progress.isComplete(GlassLungTemplate.lessons[0]))
-        XCTAssertEqual(progress.fractionComplete, 2.0 / 22.0, accuracy: 0.001)
+        XCTAssertEqual(progress.fractionComplete, 2.0 / 23.0, accuracy: 0.001)
         progress.setComplete(false, lesson: GlassLungTemplate.lessons[0])
         XCTAssertEqual(progress.completedCount, 1)
         // Round-trips through Codable (UserDefaults persistence).

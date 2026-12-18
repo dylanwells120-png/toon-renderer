@@ -523,7 +523,22 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         let layerName = context.selectedLayerID.flatMap { id in
             context.document.layers.first { $0.id == id && $0.kind != .switchGroup }?.name
         }
-        let references = referenceImages(for: action, context: context)
+        // Production references auto-include by tag match
+        // (character + action + description words).
+        let descriptionText = descriptionView.string
+        let terms = [character.rawValue, action.rawValue]
+            + descriptionText.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        let library = context.document.references.isEmpty
+            ? ProductionReference.glassLungDefaults : context.document.references
+        let matchedRefs = library.matching(terms: terms)
+        var references = referenceImages(for: action, context: context)
+        for ref in matchedRefs {
+            guard let path = ref.filePath,
+                  let url = resolve(path, context: context),
+                  let data = try? Data(contentsOf: url) else { continue }
+            references.append((url.lastPathComponent, data))
+        }
         let request = CopilotRequest(
             sceneName: context.document.name,
             documentPath: context.documentURL?.path,
@@ -537,7 +552,8 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             holdFrames: 2,
             targetLayerName: layerName ?? "Cels",
             targetFrame: context.currentFrame,
-            referenceFiles: references.map(\.fileName))
+            referenceFiles: references.map(\.fileName),
+            productionReferences: matchedRefs)
         return (request, references)
     }
 
@@ -1080,7 +1096,29 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         guard let context = contextProvider?() else {
             setStatus("Open a 2D scene first."); return
         }
-        let suggestions = DirectorCheck.analyze(context.document)
+        var suggestions = DirectorCheck.analyze(context.document)
+        // Image-aware continuity: render sampled drawings small and
+        // compare palette/luminance/silhouette/framing/background.
+        let frames = TwoDPreviewPlan.frames(
+            document: context.document, frame: nil,
+            startFrame: nil, endFrame: nil, every: 2)
+        let cache = TwoDImageCache()
+        var options = TwoDLookMedia.RenderOptions()
+        options.applyLook = false
+        var stats: [TwoDFrameStats] = []
+        for frame in frames.prefix(48) {
+            if let image = TwoDLookMedia.renderFrame(
+                document: context.document, frame: frame,
+                width: 320, height: 180,
+                documentDirectory: context.documentURL?.deletingLastPathComponent(),
+                cache: cache, performance: cache.performance, options: options),
+               let buffer = TwoDLookMedia.rgbaBuffer(from: image),
+               let stat = TwoDFrameStats.measure(frame: frame, buffer: buffer) {
+                stats.append(stat)
+            }
+        }
+        suggestions += TwoDContinuityCheck.suggestions(
+            TwoDContinuityCheck.analyze(stats))
         let text = NSMutableAttributedString()
         for suggestion in suggestions {
             let marker = suggestion.severity == .warning ? "⚠ " : "• "

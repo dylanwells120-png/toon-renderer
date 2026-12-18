@@ -146,7 +146,11 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
         to defaults: UserDefaults = .standard,
         key: String = AIHordeSettings.userDefaultsKey
     ) {
-        if let data = try? JSONEncoder().encode(self) {
+        // Never persist the API key in UserDefaults: it belongs in
+        // the macOS Keychain (Copilot panel) or the environment.
+        var stripped = self
+        stripped.apiKey = ""
+        if let data = try? JSONEncoder().encode(stripped) {
             defaults.set(data, forKey: key)
         }
     }

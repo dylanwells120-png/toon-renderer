@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import Security
 import StudioMCPBridge
 import ToonCore
 
@@ -402,11 +403,11 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_copilot_generate",
-            "Generate and import the cels for a Copilot request package with an image model: reads the request, calls Google Gemini (Nano Banana) or OpenAI (GPT Image) for each cel with the package references attached, writes results/cel_001, cel_002, … into the package, then fulfills onto the target layer/frame on twos. Needs an API key in the MCP server environment (GEMINI_API_KEY or OPENAI_API_KEY) or in the api_key argument. provider is gemini or openai (default: first key found), model overrides the default (gemini-nano-banana-3 / gpt-image-2.6-flare). Extra fulfill options: scene_path, layer, layer_id, frame, hold, save.",
+            "Generate and import the cels for a Copilot request package with an image model: reads the request, calls Google Gemini (Nano Banana) or OpenAI (GPT Image) for each cel with the package references attached, writes results/cel_001, cel_002, … into the package, then fulfills onto the target layer/frame on twos. API key resolution: MCP server environment (GEMINI_API_KEY / OPENAI_API_KEY) first, then the Copilot panel macOS Keychain; api_key argument is deprecated (warned, never logged). provider is gemini or openai (default: first key found), model overrides the default (gemini-nano-banana-3 / gpt-image-2.6-flare). Extra fulfill options: scene_path, layer, layer_id, frame, hold, save.",
             properties: [
                 "request_path": property("string", "Absolute path to the request package folder (or its request.json)."),
                 "provider": enumeration(["gemini", "openai"]),
-                "api_key": property("string", "Optional API key override (prefer GEMINI_API_KEY / OPENAI_API_KEY in the server environment)."),
+                "api_key": property("string", "DEPRECATED: prefer GEMINI_API_KEY / OPENAI_API_KEY in the server environment or the Copilot panel Keychain. Tool-call keys may be retained in client history; used once, never logged/stored, and the response warns."),
                 "model": property("string", "Optional model name override."),
                 "scene_path": property("string", "Absolute .toon2d to open and fulfill into when no document is open."),
                 "layer": property("string", "Layer exact name to import onto (default: request target layer)."),
@@ -425,7 +426,7 @@ enum StudioMCPServer {
                 "prompt": property("string", "Image prompt. Also accepts the form \"generate image: <prompt>\"."),
                 "endpoint": property("string", "Optional AI Horde endpoint (default https://aihorde.net/api/v2)."),
                 "model": property("string", "Optional model name (default Flux.1-Schnell fp8 (Compact))."),
-                "api_key": property("string", "Optional registered AI Horde key (blank = free anonymous 0000000000)."),
+                "api_key": property("string", "DEPRECATED: prefer AIHORDE_API_KEY in the server environment or the Copilot panel Keychain (blank = free anonymous). Tool-call keys may be retained in client history."),
                 "width": property("integer", "Optional image width in pixels, snapped to a multiple of 64 (default 512)."),
                 "height": property("integer", "Optional image height in pixels, snapped to a multiple of 64 (default 512)."),
                 "steps": property("integer", "Optional sampling steps (default 4)."),
@@ -577,6 +578,56 @@ enum StudioMCPServer {
             destructive: true
         ),
         tool(
+            "studio_2d_render_preview",
+            "VISUAL FEEDBACK: render one frame, or a contact sheet (grid with frame numbers) over a range, and return it as MCP image content plus JSON (frames/size/path) so you can inspect the result, revise, and render again. Defaults: frame=start, contact sheet every 2 frames (on twos) at scale 0.5, film look on. Options: frame or start_frame/end_frame/every, columns, scale, format png|jpeg, look on/off, solo_layer, transparent (alpha), onion (ghost neighbours), output_path to also save the file.",
+            properties: [
+                "frame": property("integer", "Single frame to render."),
+                "start_frame": property("integer", "Contact-sheet first frame."),
+                "end_frame": property("integer", "Contact-sheet last frame."),
+                "every": property("integer", "Frame step for contact sheet (default 2)."),
+                "columns": property("integer", "Contact-sheet columns."),
+                "scale": property("number", "Render scale vs stage (default 0.5)."),
+                "format": enumeration(["png", "jpeg"]),
+                "look": property("boolean", "Apply film look (default true)."),
+                "solo_layer": property("string", "Render only this layer (name or UUID)."),
+                "transparent": property("boolean", "Transparent background / alpha."),
+                "onion": property("boolean", "Ghost previous/next drawings."),
+                "output_path": property("string", "Optional absolute path to also save the image."),
+            ]
+        ),
+        tool(
+            "studio_2d_continuity_check",
+            "Image-aware continuity check: renders sampled drawings and warns in plain language about palette drift, luminance flicker, silhouette jumps, framing jumps and background changes between consecutive cels, with frame numbers. Use after generating/importing cels, before export.",
+            properties: [
+                "start_frame": property("integer", "First frame (default start)."),
+                "end_frame": property("integer", "Last frame (default end)."),
+                "every": property("integer", "Sample step (default 2 = each drawing on twos)."),
+                "look": property("boolean", "Check with film look applied (default false = raw cels)."),
+                "palette_threshold": property("number", "Palette distance warning threshold 0...1."),
+                "luminance_threshold": property("number", "Brightness jump warning threshold."),
+            ]
+        ),
+        tool(
+            "studio_2d_references_list",
+            "List the scene production reference library (turnarounds, expressions, poses, costume/environment locks with tags). Pass tags to see which references auto-include for a request.",
+            properties: [
+                "tags": arrayProperty("Optional tag terms to match, e.g. [\"kai\", \"expression\"]."),
+            ]
+        ),
+        tool(
+            "studio_2d_references_add",
+            "Add a production reference (turnaround/expression/pose/costume/environment/prop/style) with tags and a lock note; matching references auto-include in Copilot request packages. path is an absolute image path stored document-relative when portable. seed_glass_lung=true adds the Glass Lung Kai/Mara/environment locks.",
+            properties: [
+                "name": property("string", "Reference name."),
+                "kind": enumeration(["turnaround", "expression", "pose", "costume", "environment", "prop", "style"]),
+                "tags": arrayProperty("Tags for auto-include matching, e.g. [\"kai\", \"always\"]."),
+                "lock_note": property("string", "Design lock text that travels into briefs."),
+                "path": property("string", "Absolute image path for the reference sheet."),
+                "seed_glass_lung": property("boolean", "Seed Glass Lung lock entries instead."),
+            ],
+            destructive: true
+        ),
+        tool(
             "studio_2d_audio_automation",
             "Volume/pan automation keys (easing), auto-ducking under dialogue, LUFS mastering target (none/youtube/film/podcast/broadcast), and clip time-stretch rate / pitch semitones.",
             properties: [
@@ -595,14 +646,88 @@ enum StudioMCPServer {
             ],
             destructive: true
         ),
+        tool(
+            "studio_2d_render_passes",
+            "Export transparent PNG layer passes (character/background/FX separated, alpha preserved) for one frame into output_directory (default <scene>/passes/), so one element can be revised without regenerating the whole frame. Returns each pass path + alpha coverage.",
+            properties: [
+                "frame": property("integer", "Frame to render (default start)."),
+                "layer": property("string", "Only this layer (name or UUID)."),
+                "output_directory": property("string", "Absolute output folder."),
+                "scale": property("number", "Render scale (default 1)."),
+                "look": property("boolean", "Apply film look (default false for clean passes)."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_set_layer_mask",
+            "Mask-from-alpha: layer shows only where mask_layer alpha is opaque (invert flips). The mask layer is not drawn itself. clear=true removes the mask. Applies in canvas, preview and export.",
+            properties: [
+                "layer": property("string", "Layer to mask (name or UUID)."),
+                "mask_layer": property("string", "Mask source layer (name or UUID)."),
+                "invert": property("boolean", "Invert the mask."),
+                "clear": property("boolean", "Remove the mask."),
+            ],
+            required: ["layer"],
+            destructive: true
+        ),
     ]
+
+
+    /// Converts a JSON result carrying image_base64/mime_type into
+    /// real MCP image content (text keeps frames/path metadata, the
+    /// base64 moves out of the text so it is not duplicated).
+    static func withImageContent(_ result: CallTool.Result) -> CallTool.Result {
+        guard result.isError != true else { return result }
+        var content: [CallTool.Content] = []
+        for item in result.content {
+            guard case .text(let text, _, _) = item,
+                  let data = text.data(using: .utf8),
+                  var object = try? JSONSerialization.jsonObject(with: data)
+                    as? [String: Any],
+                  let base64 = object["image_base64"] as? String,
+                  !base64.isEmpty else {
+                content.append(item)
+                continue
+            }
+            let mime = object["mime_type"] as? String ?? "image/png"
+            object.removeValue(forKey: "image_base64")
+            if let meta = try? JSONSerialization.data(
+                withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {
+                content.append(.text(
+                    text: String(decoding: meta, as: UTF8.self),
+                    annotations: nil, _meta: nil))
+            }
+            content.append(.image(
+                data: base64, mimeType: mime, annotations: nil, _meta: nil))
+        }
+        return .init(content: content, isError: result.isError)
+    }
+
+    /// Reads a Copilot key from the macOS Keychain (same service the
+    /// Copilot panel writes). Never logs the value.
+    static func keychainValue(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ToonStudio.Copilot",
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let value = String(data: data, encoding: .utf8),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return value
+    }
 
     static func makeServer(executor: StudioMCPToolExecutor) async -> Server {
         let server = Server(
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues, studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height and steps are arguments or AIHORDE_* env vars (key from AIHORDE_API_KEY env or Keychain). Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -617,7 +742,8 @@ enum StudioMCPServer {
                 return await CopilotGenerateImageTool.run(
                     arguments: arguments, executor: executor)
             }
-            return await executor.execute(tool: parameters.name, arguments: arguments)
+            let result = await executor.execute(tool: parameters.name, arguments: arguments)
+            return Self.withImageContent(result)
         }
         return server
     }
@@ -731,23 +857,34 @@ enum CopilotGenerateTool {
                 preferredProvider = provider
             }
             let modelOverride = arguments["model"]?.stringValue ?? ""
-            let argumentKey = arguments["api_key"]?.stringValue?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            var config: CopilotImageConfig
-            if !argumentKey.isEmpty {
-                config = CopilotImageConfig(
-                    provider: preferredProvider ?? .gemini,
-                    apiKey: argumentKey, model: modelOverride)
-            } else if var environment = CopilotImageConfig.fromEnvironment(
-                ProcessInfo.processInfo.environment, provider: preferredProvider) {
-                if !modelOverride.isEmpty { environment.model = modelOverride }
-                config = environment
-            } else {
+            // Safer keys: environment > Keychain > deprecated argument.
+            let providers = preferredProvider.map { [$0] }
+                ?? [CopilotImageProvider.gemini, .openAI]
+            var resolved: (provider: CopilotImageProvider, key: String,
+                           source: CopilotKeySource, warning: String?)?
+            for provider in providers {
+                let r = CopilotKeyPolicy.resolve(
+                    environment: CopilotImageConfig.apiKey(for: provider),
+                    keychain: StudioMCPServer.keychainValue(
+                        account: provider.keychainAccount),
+                    argument: arguments["api_key"]?.stringValue)
+                if let key = r.key {
+                    resolved = (provider, key, r.source, r.warning)
+                    break
+                }
+            }
+            guard let resolved else {
                 let providerName = preferredProvider?.displayName ?? "Gemini or OpenAI"
                 throw CopilotToolError(
                     "No API key for \(providerName). Set GEMINI_API_KEY or "
-                    + "OPENAI_API_KEY in the MCP server environment, or pass api_key.")
+                    + "OPENAI_API_KEY in the MCP server environment, or save a key "
+                    + "in the Copilot panel (macOS Keychain).")
             }
+            var config = CopilotImageConfig(
+                provider: resolved.provider, apiKey: resolved.key,
+                model: modelOverride)
+            let keyWarning = resolved.warning
+            let keySource = resolved.source.rawValue
 
             let referencesFolder = folder.appendingPathComponent(
                 CopilotPackage.referencesFolderName, isDirectory: true)
@@ -792,15 +929,16 @@ enum CopilotGenerateTool {
             let fulfillResult = await executor.execute(
                 tool: "studio_2d_copilot_fulfill", arguments: fulfillArguments)
             if fulfillResult.isError == true { return fulfillResult }
-            let message = "Generated \(written.count) cel(s) with "
-                + "\(config.provider.displayName) (\(config.resolvedModel)) "
-                + "and fulfilled \(folder.lastPathComponent)."
+            var message = "Generated \(written.count) cel(s) with "
+                + "\(config.provider.displayName) (\(config.resolvedModel), "
+                + "key from \(keySource)) and fulfilled \(folder.lastPathComponent)."
+            if let keyWarning { message += "\nWarning: " + keyWarning }
             return .init(
                 content: [.text(text: message, annotations: nil, _meta: nil)],
                 isError: false)
         } catch {
             return .init(
-                content: [.text(text: error.localizedDescription, annotations: nil, _meta: nil)],
+                content: [.text(text: CopilotKeyPolicy.redact(error.localizedDescription), annotations: nil, _meta: nil)],
                 isError: true)
         }
     }
@@ -898,7 +1036,12 @@ enum CopilotGenerateImageTool {
             }
             if environmentValue("AIHORDE_ENDPOINT") == nil { settings.endpoint = saved.endpoint }
             if environmentValue("AIHORDE_MODEL") == nil { settings.model = saved.model }
-            if environmentValue("AIHORDE_API_KEY") == nil { settings.apiKey = saved.apiKey }
+            // Safer keys: environment > Keychain; saved settings no
+            // longer persist a key (stripped on save).
+            if environmentValue("AIHORDE_API_KEY") == nil {
+                settings.apiKey = StudioMCPServer.keychainValue(
+                    account: "copilot.aiHordeKey") ?? ""
+            }
             if environmentValue("AIHORDE_WIDTH") == nil { settings.width = saved.width }
             if environmentValue("AIHORDE_HEIGHT") == nil { settings.height = saved.height }
             if environmentValue("AIHORDE_STEPS") == nil { settings.steps = saved.steps }
@@ -914,9 +1057,12 @@ enum CopilotGenerateImageTool {
                !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 settings.model = model
             }
-            if let key = arguments["api_key"]?.stringValue,
+            var hordeKeyWarning: String?
+            if settings.apiKey.isEmpty,
+               let key = arguments["api_key"]?.stringValue,
                !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 settings.apiKey = key
+                hordeKeyWarning = CopilotKeyPolicy.deprecationWarning
             }
             if let width = intArgument(arguments, "width") { settings.width = width }
             if let height = intArgument(arguments, "height") { settings.height = height }
@@ -963,6 +1109,7 @@ enum CopilotGenerateImageTool {
             if let seed = result.seed { response["seed"] = seed }
             if let worker = result.workerName { response["worker"] = worker }
             if result.censored { response["censored"] = true }
+            if let hordeKeyWarning { response["warning"] = hordeKeyWarning }
 
             if isOpen, let state {
                 let requested = arguments["layer"]?.stringValue?

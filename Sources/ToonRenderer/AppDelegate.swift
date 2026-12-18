@@ -712,9 +712,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         // the window stays responsive; the session copy comes back with
         // the result and is applied below like any other MCP edit.
         var result: Any
-        if ["studio_2d_import_video", "studio_2d_import_sheet",
-            "studio_2d_export_movie"].contains(tool),
-           (arguments["path"] as? String) != nil {
+        let mediaTools = ["studio_2d_import_video", "studio_2d_import_sheet",
+            "studio_2d_export_movie", "studio_2d_render_preview",
+            "studio_2d_continuity_check", "studio_2d_render_passes",
+            "studio_2d_flood_fill"]
+        if mediaTools.contains(tool),
+           (arguments["path"] as? String) != nil
+            || ["studio_2d_render_preview", "studio_2d_continuity_check",
+                "studio_2d_render_passes", "studio_2d_flood_fill"].contains(tool) {
             let sessionCopy = session
             let outcome = try await Task.detached {
                 var working = sessionCopy

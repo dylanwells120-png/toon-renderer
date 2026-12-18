@@ -127,6 +127,11 @@ public enum StudioFeatureRegistry {
         Feature(id: "au-plugins", title: "AU plugin hosting", category: "Audio",
                 lessonIDs: [],
                 excludedReason: "Not shipped: hosting Audio Units with offline-render parity and state recall is planned, not half-built (0.25.0). The built-in effects rack is the supported path."),
+        f("contact-sheet", "Export ▾ Contact Sheet Preview (labelled drawings on twos)", "Review", [23]),
+        f("continuity-check", "Image-aware continuity Director Check (palette/flicker/silhouette/framing/background)", "Review", [23]),
+        f("layer-passes", "Export ▾ Layer Passes: transparent PNG per layer, alpha-aware import", "Review", [23]),
+        f("layer-mask", "Mask-from-alpha layer (invertible, mask not drawn)", "Review", [23]),
+        f("reference-library", "Production reference library (turnaround/expression/pose/costume/environment, tags + locks)", "Review", [23]),
         // Copilot
         excluded("copilot-prepare", "AI Copilot Prepare Request package (brief/references/results)", "AI Copilot"),
         excluded("copilot-import", "AI Copilot Import Results on twos", "AI Copilot"),

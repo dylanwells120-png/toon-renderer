@@ -44,6 +44,9 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_audio_list", "studio_2d_audio_add_clip",
         "studio_2d_audio_add_marker",
         "studio_2d_audio_fx", "studio_2d_audio_automation",
+        "studio_2d_render_preview", "studio_2d_continuity_check",
+        "studio_2d_references_list", "studio_2d_references_add",
+        "studio_2d_render_passes", "studio_2d_set_layer_mask",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -125,6 +128,18 @@ public struct TwoDStudioSession: Sendable {
             return try audioFX(arguments)
         case "studio_2d_audio_automation":
             return try audioAutomation(arguments)
+        case "studio_2d_render_preview":
+            return try renderPreviewPlan(arguments)
+        case "studio_2d_continuity_check":
+            return try continuityPlan(arguments)
+        case "studio_2d_references_list":
+            return try referencesList(arguments)
+        case "studio_2d_references_add":
+            return try referencesAdd(arguments)
+        case "studio_2d_render_passes":
+            return try renderPassesPlan(arguments)
+        case "studio_2d_set_layer_mask":
+            return try setLayerMask(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -166,6 +181,13 @@ public struct TwoDStudioSession: Sendable {
                         .first { $0.id == follow.sourceLayerID }?.name as Any? ?? NSNull(),
                     "delay_frames": follow.delayFrames,
                 ]
+            }
+            if let maskID = layer.maskSourceLayerID {
+                summary["mask"] = [
+                    "source_layer_id": maskID.uuidString,
+                    "source_layer_name": document.layers.first { $0.id == maskID }?.name as Any? ?? NSNull(),
+                    "invert": layer.maskInvert,
+                ] as [String: Any]
             }
             if layer.kind == .fx, let fx = layer.fx {
                 summary["fx"] = [
@@ -234,6 +256,7 @@ public struct TwoDStudioSession: Sendable {
             },
             "look": Self.lookDictionary(document.look),
             "audio": audioDictionary(document),
+            "references": document.references.map { Self.referenceDictionary($0) },
             "layers": layers,
         ]
     }
@@ -1885,6 +1908,124 @@ public struct TwoDStudioSession: Sendable {
         self.document = document
         isDirty = true
         return audioDictionary(document)
+    }
+
+    private func renderPassesPlan(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        let only = Self.string(arguments, "layer") ?? Self.string(arguments, "layer_id")
+        let layers = document.flattenedLayers.map(\.layer).filter {
+            only == nil || $0.name == only || $0.id.uuidString == only
+        }
+        return ["status": "plan", "frame": frame,
+                "passes": layers.map {
+                    ["layer": $0.name, "layer_id": $0.id.uuidString,
+                     "file": TwoDLayerPassPlan.fileName(layerName: $0.name, frame: frame)]
+                }]
+    }
+
+    private mutating func setLayerMask(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerName = Self.string(arguments, "layer") ?? Self.string(arguments, "layer_id")
+        guard let layerName else {
+            throw TwoDSceneBuilderError.invalid("layer (name or UUID) is required")
+        }
+        let layerID = try document.layerID(namedOrID: layerName)
+        guard let index = document.layers.firstIndex(where: { $0.id == layerID })
+        else { throw TwoDSceneBuilderError.invalid("layer not found") }
+        if Self.bool(arguments, "clear") == true {
+            document.layers[index].maskSourceLayerID = nil
+            document.layers[index].maskInvert = false
+        } else {
+            let maskName = Self.string(arguments, "mask_layer")
+                ?? Self.string(arguments, "mask_layer_id")
+            guard let maskName else {
+                throw TwoDSceneBuilderError.invalid("mask_layer (name or UUID) is required, or clear=true")
+            }
+            let maskID = try document.layerID(namedOrID: maskName)
+            guard maskID != layerID else {
+                throw TwoDSceneBuilderError.invalid("a layer cannot mask itself")
+            }
+            document.layers[index].maskSourceLayerID = maskID
+            document.layers[index].maskInvert = Self.bool(arguments, "invert") ?? false
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return state()
+    }
+
+    // MARK: Visual feedback / references / passes / masks
+
+    static func referenceDictionary(_ ref: ProductionReference) -> [String: Any] {
+        ["id": ref.id.uuidString, "name": ref.name, "kind": ref.kind.rawValue,
+         "tags": ref.tags, "lock_note": ref.lockNote,
+         "file_path": ref.filePath as Any? ?? NSNull()]
+    }
+
+    private func renderPreviewPlan(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        let frames = TwoDPreviewPlan.frames(
+            document: document, frame: Self.int(arguments, "frame"),
+            startFrame: Self.int(arguments, "start_frame"),
+            endFrame: Self.int(arguments, "end_frame"),
+            every: Self.int(arguments, "every"))
+        let grid = TwoDPreviewPlan.grid(
+            count: frames.count, columns: Self.int(arguments, "columns"))
+        return ["status": "plan", "frames": frames,
+                "contact_sheet": frames.count > 1,
+                "columns": grid.columns, "rows": grid.rows,
+                "note": "Rendered image is returned by the live/headless media runner; this is the core plan."]
+    }
+
+    private func continuityPlan(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        let frames = TwoDPreviewPlan.frames(
+            document: document, frame: nil,
+            startFrame: Self.int(arguments, "start_frame"),
+            endFrame: Self.int(arguments, "end_frame"),
+            every: Self.int(arguments, "every") ?? 2)
+        return ["status": "plan", "frames": frames,
+                "checks": ["palette-drift", "luminance-flicker", "silhouette-jump",
+                           "framing-jump", "background-change"],
+                "note": "Image-aware analysis runs in the media runner."]
+    }
+
+    private func referencesList(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        let terms = (arguments["tags"] as? [Any])?.compactMap { $0 as? String } ?? []
+        let refs = terms.isEmpty ? document.references
+            : document.references.matching(terms: terms)
+        return ["references": refs.map { Self.referenceDictionary($0) },
+                "count": refs.count]
+    }
+
+    private mutating func referencesAdd(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        if Self.bool(arguments, "seed_glass_lung") == true {
+            for ref in ProductionReference.glassLungDefaults
+            where !document.references.contains(where: { $0.name == ref.name }) {
+                document.references.append(ref)
+            }
+        } else {
+            let name = try Self.requiredString(arguments, "name")
+            let kind = Self.string(arguments, "kind")
+                .flatMap(ProductionReferenceKind.init(rawValue:)) ?? .turnaround
+            let tags = (arguments["tags"] as? [Any])?.compactMap { $0 as? String } ?? []
+            var filePath = Self.string(arguments, "path")
+            if let path = filePath, path.hasPrefix("/") {
+                filePath = storedPath(for: URL(fileURLWithPath: path))
+            }
+            document.references.append(ProductionReference(
+                name: name, kind: kind, tags: tags,
+                lockNote: Self.string(arguments, "lock_note") ?? "",
+                filePath: filePath))
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["references": document.references.map { Self.referenceDictionary($0) },
+                "count": document.references.count]
     }
 
     // MARK: Helpers

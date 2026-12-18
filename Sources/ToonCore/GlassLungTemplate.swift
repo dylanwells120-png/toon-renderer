@@ -628,6 +628,40 @@ public enum GlassLungTemplate {
             ],
             exampleFile: "tutorial-audio-mix.toon2d"
         ),
+        Lesson(
+            id: 23, title: "Review: contact sheets, continuity, passes and masks",
+            goal: "Catch drift before export and revise one element at a time.",
+            detail: "Export \u{25B8} Contact Sheet Preview\u{2026} renders every "
+                + "drawing on twos into one labelled sheet \u{2014} read the "
+                + "scene at a glance. Director Check (Copilot panel) now "
+                + "also compares the actual images: palette drift, "
+                + "brightness flicker, silhouette jumps, framing jumps "
+                + "and background changes, with frame numbers. Export "
+                + "\u{25B8} Layer Passes writes a transparent PNG per layer "
+                + "(character, background, FX separated) so one element "
+                + "can be repainted or regenerated without touching the "
+                + "rest; alpha is preserved on import and export. A "
+                + "layer can be masked by another layer's alpha "
+                + "(mask-from-alpha, invertible) \u{2014} the mask layer "
+                + "itself is not drawn. Import \u{25B8} Production "
+                + "Reference\u{2026} adds turnarounds, expression/pose/"
+                + "costume/environment sheets with tags and lock notes; "
+                + "matching references travel with generation requests "
+                + "so Kai never drifts.",
+            actions: [
+                "Export a contact sheet of Sheet 10; check poses read in order.",
+                "Run Director Check; fix any continuity warning it names.",
+                "Export layer passes at a discovery frame; open the character pass and confirm transparency.",
+                "Import a Kai reference sheet tagged kai; prepare a request and see the lock in the brief.",
+            ],
+            feature: "Contact sheet preview, image-aware continuity Director Check, transparent layer passes, mask-from-alpha layers, production reference library",
+            module: "Review & finish",
+            tryIt: [
+                "Spot one drift on a contact sheet before playing the scene",
+                "Repaint only the FX pass and recomposite",
+                "Mask a glow layer by the character silhouette",
+            ]
+        ),
     ]
 
     /// Saved course progress: which lessons are ticked off. Persisted by
@@ -716,7 +750,8 @@ public enum GlassLungTemplate {
             layers: layerNames.map {
                 TwoDLayer(name: $0, kind: .drawing, cels: [TwoDCel(frame: 0)])
             },
-            look: look
+            look: look,
+            references: ProductionReference.glassLungDefaults
         )
     }
 }

@@ -169,9 +169,152 @@ public enum TwoDLookMedia {
             performance: cache.performance)
     }
 
+    /// Render options for preview/passes: layer solo, transparent
+    /// background (alpha passes), film look on/off, onion skin.
+    public struct RenderOptions: Sendable {
+        public var soloLayerID: UUID?
+        public var transparentBackground = false
+        public var applyLook = true
+        public var onionSkin = false
+        public init() {}
+    }
+
+    /// Full render with options + mask-from-alpha compositing.
+    /// Masked layers render in segments (below / masked / above) so
+    /// stacking order is preserved; the mask layer's alpha cuts the
+    /// masked layer. Canvas uses the same rule via destinationIn.
+    public static func renderFrame(
+        document: TwoDAnimationDocument,
+        frame: Int,
+        width: Int,
+        height: Int,
+        documentDirectory: URL?,
+        cache: TwoDImageCache,
+        performance: TwoDPerformanceSettings,
+        options: RenderOptions = RenderOptions()
+    ) -> CGImage? {
+        var doc = document
+        if !options.applyLook { doc.look = .none }
+        if options.transparentBackground {
+            doc.backgroundColor = Vec4(0, 0, 0, 0)
+            if options.applyLook { /* grade wash would dirty alpha */ doc.look = .none }
+        }
+        if let solo = options.soloLayerID {
+            let keep = Set(doc.layers.filter {
+                $0.id == solo || $0.parentID == solo
+                    || $0.id == doc.layers.first(where: { $0.id == solo })?.maskSourceLayerID
+            }.map(\.id))
+            doc.layers = doc.layers.filter { keep.contains($0.id) }
+        }
+        let masked = doc.flattenedLayers.map(\.layer).filter {
+            $0.maskSourceLayerID != nil
+                && doc.isLayerVisible($0.id, atFrame: frame)
+        }
+        var image: CGImage?
+        if masked.isEmpty {
+            image = renderFrameRaw(
+                document: doc, frame: frame, width: width, height: height,
+                documentDirectory: documentDirectory, cache: cache,
+                performance: performance)
+        } else {
+            // Segment composite in buffer domain.
+            var canvas = TwoDRGBABuffer(
+                width: width, height: height,
+                pixels: [UInt8](repeating: 0, count: width * height * 4))
+            let order = doc.flattenedLayers.map(\.layer)
+            var segment: [TwoDLayer] = []
+            var firstSegment = true
+            func flushSegment() {
+                guard !segment.isEmpty else { return }
+                var segDoc = doc
+                segDoc.layers = segment
+                segDoc.look = .none
+                if !firstSegment { segDoc.backgroundColor = Vec4(0, 0, 0, 0) }
+                if let segImage = renderFrameRaw(
+                    document: segDoc, frame: frame, width: width, height: height,
+                    documentDirectory: documentDirectory, cache: cache,
+                    performance: performance),
+                   let segBuffer = rgbaBuffer(from: segImage),
+                   let merged = canvas.compositedOver(segBuffer) {
+                    canvas = merged
+                }
+                segment = []
+                firstSegment = false
+            }
+            for layer in order {
+                if let maskID = layer.maskSourceLayerID,
+                   doc.isLayerVisible(layer.id, atFrame: frame) {
+                    flushSegment()
+                    var layerDoc = doc
+                    layerDoc.layers = doc.layers.filter {
+                        $0.id == layer.id || $0.parentID == layer.id
+                    }
+                    layerDoc.look = .none
+                    layerDoc.backgroundColor = Vec4(0, 0, 0, 0)
+                    var maskDoc = doc
+                    maskDoc.layers = doc.layers.filter {
+                        $0.id == maskID || $0.parentID == maskID
+                    }
+                    // Mask renders even if hidden in the stack.
+                    for i in maskDoc.layers.indices { maskDoc.layers[i].isVisible = true }
+                    maskDoc.look = .none
+                    maskDoc.backgroundColor = Vec4(0, 0, 0, 0)
+                    if let layerImage = renderFrameRaw(
+                        document: layerDoc, frame: frame, width: width, height: height,
+                        documentDirectory: documentDirectory, cache: cache,
+                        performance: performance),
+                       let maskImage = renderFrameRaw(
+                        document: maskDoc, frame: frame, width: width, height: height,
+                        documentDirectory: documentDirectory, cache: cache,
+                        performance: performance),
+                       let layerBuffer = rgbaBuffer(from: layerImage),
+                       let maskBuffer = rgbaBuffer(from: maskImage),
+                       let cut = layerBuffer.applyingAlphaMask(
+                        maskBuffer, invert: layer.maskInvert),
+                       let merged = canvas.compositedOver(cut) {
+                        canvas = merged
+                    }
+                    firstSegment = false
+                } else if !order.contains(where: { $0.maskSourceLayerID == layer.id }) {
+                    segment.append(layer)
+                }
+            }
+            flushSegment()
+            image = cgImage(from: canvas).map {
+                options.applyLook && !options.transparentBackground
+                    ? applyLook($0, look: doc.look, frame: frame, width: width, height: height)
+                    : $0
+            }
+        }
+        guard let base = image else { return nil }
+        guard options.onionSkin else { return base }
+        // Onion: previous/next drawings ghosted under/over at 30%.
+        guard var buffer = rgbaBuffer(from: base) else { return base }
+        for (neighbor, under) in [(frame - 2, true), (frame + 2, false)]
+        where neighbor >= doc.startFrame && neighbor <= doc.endFrame {
+            var ghostOptions = options
+            ghostOptions.onionSkin = false
+            ghostOptions.transparentBackground = true
+            guard let ghost = renderFrame(
+                document: document, frame: neighbor, width: width, height: height,
+                documentDirectory: documentDirectory, cache: cache,
+                performance: performance, options: ghostOptions),
+                  var ghostBuffer = rgbaBuffer(from: ghost) else { continue }
+            for i in ghostBuffer.pixels.indices {
+                ghostBuffer.pixels[i] = UInt8(Double(ghostBuffer.pixels[i]) * 0.3)
+            }
+            if under {
+                buffer = ghostBuffer.compositedOver(buffer) ?? buffer
+            } else {
+                buffer = buffer.compositedOver(ghostBuffer) ?? buffer
+            }
+        }
+        return cgImage(from: buffer) ?? base
+    }
+
     /// Parallel-safe render: shared thread-safe cel cache (LRU, ~4GB
     /// default), sculpt-warped raster cels, true halation for Glow FX.
-    public static func renderFrame(
+    static func renderFrameRaw(
         document: TwoDAnimationDocument,
         frame: Int,
         width: Int,
@@ -208,8 +351,10 @@ public enum TwoDLookMedia {
         context.setLineCap(.round)
         context.setLineJoin(.round)
 
+        let maskSourceIDs = Set(document.layers.compactMap(\.maskSourceLayerID))
         for entry in document.flattenedLayers where document.isLayerVisible(entry.layer.id, atFrame: frame) {
             let layer = entry.layer
+            if maskSourceIDs.contains(layer.id) { continue } // mask only, not drawn
             if layer.kind == .fx, let fx = layer.fx {
                 if fx.kind == .glow {
                     // True halation: bloom the bright areas of
@@ -1250,6 +1395,12 @@ public enum TwoDLookToolRunner {
         case "studio_2d_export_movie":
             guard let path = string(arguments, "path") else { return nil }
             return try exportMovie(path: path, arguments: arguments, session: &session)
+        case "studio_2d_render_preview":
+            return try renderPreview(arguments: arguments, session: &session)
+        case "studio_2d_continuity_check":
+            return try continuityCheck(arguments: arguments, session: &session)
+        case "studio_2d_render_passes":
+            return try renderPasses(arguments: arguments, session: &session)
         case "studio_2d_flood_fill":
             // Decode the cel's raster images (JPEG/PNG via ImageIO) so
             // headless flood fill works on imported cels at full stage
@@ -1259,6 +1410,257 @@ public enum TwoDLookToolRunner {
         default:
             return nil
         }
+    }
+
+
+    // MARK: Visual feedback tools
+
+    private static func previewOptions(
+        _ arguments: [String: Any], document: TwoDAnimationDocument
+    ) throws -> TwoDLookMedia.RenderOptions {
+        var options = TwoDLookMedia.RenderOptions()
+        options.applyLook = bool(arguments, "look") ?? true
+        options.transparentBackground = bool(arguments, "transparent") ?? false
+        options.onionSkin = bool(arguments, "onion") ?? false
+        if let solo = string(arguments, "solo_layer") ?? string(arguments, "solo_layer_id") {
+            options.soloLayerID = try document.layerID(namedOrID: solo)
+        }
+        return options
+    }
+
+    private static func encodeImage(
+        _ image: CGImage, format: String
+    ) -> (data: Data, mime: String)? {
+        let data = NSMutableData()
+        let type = format == "jpeg" ? UTType.jpeg : UTType.png
+        guard let dest = CGImageDestinationCreateWithData(
+            data, type.identifier as CFString, 1, nil) else { return nil }
+        let props: [CFString: Any] = format == "jpeg"
+            ? [kCGImageDestinationLossyCompressionQuality: 0.85] : [:]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return (data as Data, format == "jpeg" ? "image/jpeg" : "image/png")
+    }
+
+    /// studio_2d_render_preview: one frame or a contact sheet with
+    /// frame numbers, returned as base64 image content + file path
+    /// so an agent can inspect, revise, and re-render.
+    private static func renderPreview(
+        arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let frames = TwoDPreviewPlan.frames(
+            document: document, frame: int(arguments, "frame"),
+            startFrame: int(arguments, "start_frame"),
+            endFrame: int(arguments, "end_frame"),
+            every: int(arguments, "every"))
+        let scale = min(2, max(0.1, double(arguments, "scale") ?? 0.5))
+        let cellW = max(16, Int(Double(document.width) * scale))
+        let cellH = max(16, Int(Double(document.height) * scale))
+        let options = try previewOptions(arguments, document: document)
+        let directory = session.documentURL?.deletingLastPathComponent()
+        let cache = TwoDImageCache(performance: session.performance)
+        var cells: [(frame: Int, image: CGImage)] = []
+        for frame in frames {
+            guard let image = TwoDLookMedia.renderFrame(
+                document: document, frame: frame, width: cellW, height: cellH,
+                documentDirectory: directory, cache: cache,
+                performance: session.performance, options: options)
+            else {
+                throw TwoDLookMediaError.renderFailed("preview frame \(frame) failed")
+            }
+            cells.append((frame, image))
+        }
+        let format = (string(arguments, "format") ?? "png").lowercased()
+        let output: CGImage
+        if cells.count == 1 {
+            output = cells[0].image
+        } else {
+            let grid = TwoDPreviewPlan.grid(
+                count: cells.count, columns: int(arguments, "columns"))
+            let labelH = 28, pad = 6
+            let sheetW = grid.columns * cellW + (grid.columns + 1) * pad
+            let sheetH = grid.rows * (cellH + labelH) + (grid.rows + 1) * pad
+            guard let context = CGContext(
+                data: nil, width: sheetW, height: sheetH,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw TwoDLookMediaError.renderFailed("contact sheet context failed") }
+            context.setFillColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
+            for (index, cell) in cells.enumerated() {
+                let col = index % grid.columns, row = index / grid.columns
+                let x = pad + col * (cellW + pad)
+                // CG y-up: first row at top.
+                let yTop = sheetH - pad - row * (cellH + labelH + pad)
+                context.draw(cell.image, in: CGRect(
+                    x: x, y: yTop - cellH, width: cellW, height: cellH))
+                drawFrameLabel(
+                    "f\(cell.frame)", context: context,
+                    x: x + 4, y: yTop - cellH - labelH + 8)
+            }
+            guard let sheet = context.makeImage() else {
+                throw TwoDLookMediaError.renderFailed("contact sheet failed")
+            }
+            output = sheet
+        }
+        guard let encoded = encodeImage(output, format: format) else {
+            throw TwoDLookMediaError.renderFailed("preview encode failed")
+        }
+        var result: [String: Any] = [
+            "status": "rendered",
+            "frames": frames,
+            "contact_sheet": cells.count > 1,
+            "width": output.width, "height": output.height,
+            "mime_type": encoded.mime,
+            "image_base64": encoded.data.base64EncodedString(),
+        ]
+        if let path = string(arguments, "output_path") {
+            let url = try absoluteURL(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoded.data.write(to: url, options: .atomic)
+            result["path"] = url.path
+        }
+        return result
+    }
+
+    /// Tiny 3x5 bitmap digits for contact-sheet frame labels
+    /// (no AppKit/CoreText dependency in the media runner).
+    private static func drawFrameLabel(
+        _ text: String, context: CGContext, x: Int, y: Int
+    ) {
+        let glyphs: [Character: [String]] = [
+            "f": ["011", "100", "110", "100", "100"],
+            "0": ["111", "101", "101", "101", "111"],
+            "1": ["010", "110", "010", "010", "111"],
+            "2": ["111", "001", "111", "100", "111"],
+            "3": ["111", "001", "011", "001", "111"],
+            "4": ["101", "101", "111", "001", "001"],
+            "5": ["111", "100", "111", "001", "111"],
+            "6": ["111", "100", "111", "101", "111"],
+            "7": ["111", "001", "010", "010", "010"],
+            "8": ["111", "101", "111", "101", "111"],
+            "9": ["111", "101", "111", "001", "111"],
+        ]
+        context.setFillColor(red: 0.95, green: 0.75, blue: 0.35, alpha: 1)
+        var cursorX = x
+        let px = 3
+        for char in text {
+            guard let glyph = glyphs[char] else { cursorX += 4 * px; continue }
+            for (row, line) in glyph.enumerated() {
+                for (col, bit) in line.enumerated() where bit == "1" {
+                    context.fill(CGRect(
+                        x: cursorX + col * px,
+                        y: y + (4 - row) * px, width: px, height: px))
+                }
+            }
+            cursorX += 4 * px
+        }
+    }
+
+    /// studio_2d_continuity_check: renders sampled frames small and
+    /// runs image-aware stats (palette/luminance/silhouette/framing/
+    /// background) between consecutive drawings.
+    private static func continuityCheck(
+        arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let frames = TwoDPreviewPlan.frames(
+            document: document, frame: nil,
+            startFrame: int(arguments, "start_frame"),
+            endFrame: int(arguments, "end_frame"),
+            every: int(arguments, "every") ?? 2)
+        let directory = session.documentURL?.deletingLastPathComponent()
+        let cache = TwoDImageCache(performance: session.performance)
+        var options = TwoDLookMedia.RenderOptions()
+        options.applyLook = bool(arguments, "look") ?? false
+        var stats: [TwoDFrameStats] = []
+        for frame in frames {
+            guard let image = TwoDLookMedia.renderFrame(
+                document: document, frame: frame, width: 320, height: 180,
+                documentDirectory: directory, cache: cache,
+                performance: session.performance, options: options),
+                  let buffer = TwoDLookMedia.rgbaBuffer(from: image),
+                  let stat = TwoDFrameStats.measure(frame: frame, buffer: buffer)
+            else { continue }
+            stats.append(stat)
+        }
+        var thresholds = TwoDContinuityCheck.Thresholds()
+        if let v = double(arguments, "palette_threshold") { thresholds.paletteDistance = v }
+        if let v = double(arguments, "luminance_threshold") { thresholds.luminanceJump = v }
+        let warnings = TwoDContinuityCheck.analyze(stats, thresholds: thresholds)
+        return [
+            "status": "checked",
+            "frames_checked": stats.map(\.frame),
+            "warning_count": warnings.count,
+            "warnings": warnings.map {
+                ["kind": $0.kind, "from_frame": $0.fromFrame,
+                 "to_frame": $0.toFrame, "message": $0.message,
+                 "value": $0.value] as [String: Any]
+            },
+            "director_suggestions": TwoDContinuityCheck.suggestions(warnings).map {
+                ["id": $0.id, "severity": $0.severity.rawValue,
+                 "title": $0.title, "detail": $0.detail] as [String: Any]
+            },
+        ] as [String: Any]
+    }
+
+    /// studio_2d_render_passes: transparent PNG per layer/group so
+    /// one element can be revised without regenerating the frame.
+    private static func renderPasses(
+        arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let frame = int(arguments, "frame") ?? document.startFrame
+        let scale = min(2, max(0.1, double(arguments, "scale") ?? 1))
+        let width = max(16, Int(Double(document.width) * scale))
+        let height = max(16, Int(Double(document.height) * scale))
+        let outDir: URL
+        if let path = string(arguments, "output_directory") {
+            outDir = try absoluteURL(path)
+        } else if let docURL = session.documentURL {
+            outDir = docURL.deletingLastPathComponent()
+                .appendingPathComponent("passes", isDirectory: true)
+        } else {
+            throw TwoDSceneBuilderError.invalid(
+                "output_directory is required when the scene is unsaved")
+        }
+        try FileManager.default.createDirectory(
+            at: outDir, withIntermediateDirectories: true)
+        let only = string(arguments, "layer") ?? string(arguments, "layer_id")
+        let directory = session.documentURL?.deletingLastPathComponent()
+        let cache = TwoDImageCache(performance: session.performance)
+        var passes: [[String: Any]] = []
+        for layer in document.flattenedLayers.map(\.layer)
+        where only == nil || layer.name == only || layer.id.uuidString == only {
+            var options = TwoDLookMedia.RenderOptions()
+            options.soloLayerID = layer.id
+            options.transparentBackground = true
+            options.applyLook = bool(arguments, "look") ?? false
+            guard let image = TwoDLookMedia.renderFrame(
+                document: document, frame: frame, width: width, height: height,
+                documentDirectory: directory, cache: cache,
+                performance: session.performance, options: options)
+            else { continue }
+            let name = TwoDLayerPassPlan.fileName(layerName: layer.name, frame: frame)
+            let url = outDir.appendingPathComponent(name)
+            try TwoDLookMedia.writePNG(image, to: url)
+            let coverage = TwoDLookMedia.rgbaBuffer(from: image)?.alphaCoverage ?? 0
+            passes.append([
+                "layer": layer.name, "layer_id": layer.id.uuidString,
+                "path": url.path, "alpha_coverage": coverage,
+            ])
+        }
+        return ["status": "rendered", "frame": frame,
+                "output_directory": outDir.path, "passes": passes] as [String: Any]
     }
 
     private static func prepareFloodFill(

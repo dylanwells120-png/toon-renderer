@@ -345,6 +345,11 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     public var switchKeyframes: [TwoDSwitchKeyframe]
     /// Effect settings for an `.fx` layer. Nil for other kinds.
     public var fx: TwoDFXSettings?
+    /// Mask-from-alpha: this layer only shows where the mask layer's
+    /// alpha is opaque (invert flips it). The mask layer itself is
+    /// not drawn. Nil = unmasked.
+    public var maskSourceLayerID: UUID?
+    public var maskInvert: Bool
 
     public init(
         id: UUID = UUID(),
@@ -358,7 +363,9 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         follow: TwoDLagFollow? = nil,
         parallaxFactor: Float = 1,
         switchKeyframes: [TwoDSwitchKeyframe] = [],
-        fx: TwoDFXSettings? = nil
+        fx: TwoDFXSettings? = nil,
+        maskSourceLayerID: UUID? = nil,
+        maskInvert: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -372,11 +379,13 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.parallaxFactor = parallaxFactor
         self.switchKeyframes = switchKeyframes
         self.fx = fx
+        self.maskSourceLayerID = maskSourceLayerID
+        self.maskInvert = maskInvert
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow, parallaxFactor
-        case switchKeyframes, fx
+        case switchKeyframes, fx, maskSourceLayerID, maskInvert
     }
 
     // Custom decoding so `.toon2d` files written before lag-follow layers
@@ -399,6 +408,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
             [TwoDSwitchKeyframe].self, forKey: .switchKeyframes
         ) ?? []
         fx = try container.decodeIfPresent(TwoDFXSettings.self, forKey: .fx)
+        maskSourceLayerID = try container.decodeIfPresent(UUID.self, forKey: .maskSourceLayerID)
+        maskInvert = try container.decodeIfPresent(Bool.self, forKey: .maskInvert) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -417,6 +428,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
             try container.encode(switchKeyframes, forKey: .switchKeyframes)
         }
         try container.encodeIfPresent(fx, forKey: .fx)
+        try container.encodeIfPresent(maskSourceLayerID, forKey: .maskSourceLayerID)
+        if maskInvert { try container.encode(maskInvert, forKey: .maskInvert) }
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -512,6 +525,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     /// Multi-track audio timeline (Dialogue/Music/SFX/Ambience +
     /// custom tracks, clips, markers, master). See TwoDAudio.swift.
     public var audioTimeline: TwoDAudioTimeline
+    /// Production reference library (turnarounds, expressions, poses,
+    /// costume/environment locks) auto-included in Copilot packages.
+    public var references: [ProductionReference]
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -526,7 +542,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         cameraKeyframes: [TwoDCameraKeyframe] = [],
         look: TwoDFilmLook = .none,
         audioFilePath: String? = nil,
-        audioTimeline: TwoDAudioTimeline? = nil
+        audioTimeline: TwoDAudioTimeline? = nil,
+        references: [ProductionReference] = []
     ) {
         self.version = version
         self.name = name
@@ -549,12 +566,13 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         } else {
             self.audioTimeline = .standard
         }
+        self.references = references
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
         case backgroundColor, layers, cameraKeyframes, look, audioFilePath
-        case audioTimeline
+        case audioTimeline, references
     }
 
     // Custom decoding so `.toon2d` files written before camera/look
@@ -586,6 +604,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         } else {
             audioTimeline = .standard
         }
+        references = try container.decodeIfPresent(
+            [ProductionReference].self, forKey: .references) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -607,6 +627,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encodeIfPresent(
             audioTimeline.legacySoundtrackPath, forKey: .audioFilePath)
         try container.encode(audioTimeline, forKey: .audioTimeline)
+        if !references.isEmpty {
+            try container.encode(references, forKey: .references)
+        }
     }
 
     /// A starter document for traditional cel animation: a 1920×1080, 24 fps,

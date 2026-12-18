@@ -1199,6 +1199,71 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    @objc private func exportLayerPasses() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Passes Here"
+        panel.message = "Transparent PNG pass per layer at frame \(currentFrame)."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runMediaTool("studio_2d_render_passes", arguments: [
+            "frame": currentFrame, "output_directory": url.path,
+        ])
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func exportContactSheet() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(document.name)-contact-sheet.png"
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runMediaTool("studio_2d_render_preview", arguments: [
+            "every": 2, "scale": 0.5, "output_path": url.path,
+        ])
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// Adds an image to the production reference library; matching
+    /// references auto-include in Copilot request packages.
+    @objc private func importReference() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a turnaround / expression / pose / costume / environment sheet."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let alert = NSAlert()
+        alert.messageText = "Production Reference"
+        alert.informativeText = "Tags decide auto-include (e.g. kai, mara, environment, always). Lock note travels into generation briefs."
+        let tagsField = NSTextField(string: "kai")
+        tagsField.placeholderString = "tags, comma separated"
+        let noteField = NSTextField(string: "")
+        noteField.placeholderString = "lock note (must match exactly…)"
+        let stack = NSStackView(views: [tagsField, noteField])
+        stack.orientation = .vertical
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 56)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Add Reference")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let assetURL = StudioWorkspace.importAsset(url)
+        let previous = document
+        if document.references.isEmpty {
+            document.references = ProductionReference.glassLungDefaults
+        }
+        document.references.append(ProductionReference(
+            name: url.deletingPathExtension().lastPathComponent,
+            kind: .turnaround,
+            tags: tagsField.stringValue.split(separator: ",").map(String.init),
+            lockNote: noteField.stringValue,
+            filePath: assetURL.path))
+        recordUndo(previous)
+        markChanged()
+    }
+
     @objc private func removeLayer() {
         guard let selectedLayerID else { return }
         let previous = document
@@ -2779,6 +2844,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     ("Video…", #selector(importVideo)),
                     ("Sheet…", #selector(importSheet)),
                     ("Audio…", #selector(importAudio)),
+                    ("Production Reference…", #selector(importReference)),
                 ],
                 toolTip: "Import an image, video clip, or production sheet as cels, or add an audio clip to the Music track"
             ),
@@ -2788,8 +2854,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     ("Celpack…", #selector(exportCelpack)),
                     ("Movie…", #selector(exportMovie)),
                     ("WAV Mixdown…", #selector(exportWAVMixdown)),
+                    ("Layer Passes (transparent PNGs)…", #selector(exportLayerPasses)),
+                    ("Contact Sheet Preview…", #selector(exportContactSheet)),
                 ],
-                toolTip: "Export a celpack, movie (audio mixed in), or WAV mixdown"
+                toolTip: "Export a celpack, movie (audio mixed in), WAV mixdown, transparent layer passes, or a contact-sheet preview"
             ),
             toolbarSpacer,
             makeButton(
@@ -4078,7 +4146,9 @@ private final class TwoDCanvasView: NSView {
             }
         }
 
+        let maskSourceIDs = Set(document.layers.compactMap(\.maskSourceLayerID))
         for entry in document.flattenedLayers {
+            if maskSourceIDs.contains(entry.layer.id) { continue }
             guard isEffectivelyVisible(entry.layer.id),
                   let layer = document.layers.first(where: { $0.id == entry.layer.id })
             else { continue }
@@ -4092,7 +4162,22 @@ private final class TwoDCanvasView: NSView {
             }
             guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: currentFrame)
             else { continue }
-            drawCel(cel, layer: layer, frame: currentFrame, tint: nil)
+            if let maskID = layer.maskSourceLayerID,
+               let maskLayer = document.layers.first(where: { $0.id == maskID }),
+               let maskCel = document.resolvedCel(forLayer: maskID, atFrame: currentFrame) {
+                // Mask-from-alpha, same rule as export/preview.
+                let cg = NSGraphicsContext.current?.cgContext
+                cg?.beginTransparencyLayer(auxiliaryInfo: nil)
+                drawCel(cel, layer: layer, frame: currentFrame, tint: nil)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current?.compositingOperation =
+                    layer.maskInvert ? .destinationOut : .destinationIn
+                drawCel(maskCel, layer: maskLayer, frame: currentFrame, tint: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                cg?.endTransparencyLayer()
+            } else {
+                drawCel(cel, layer: layer, frame: currentFrame, tint: nil)
+            }
         }
         drawMotionPath()
 
