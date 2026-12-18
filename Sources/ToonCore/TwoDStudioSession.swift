@@ -48,6 +48,9 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_render_preview", "studio_2d_continuity_check",
         "studio_2d_references_list", "studio_2d_references_add",
         "studio_2d_render_passes", "studio_2d_set_layer_mask",
+        "studio_2d_shaders_get", "studio_2d_shader_add",
+        "studio_2d_shader_update", "studio_2d_shader_remove",
+        "studio_2d_shaders_clear",
         "studio_2d_add_text",
     ]
 
@@ -148,6 +151,16 @@ public struct TwoDStudioSession: Sendable {
             return try renderPassesPlan(arguments)
         case "studio_2d_set_layer_mask":
             return try setLayerMask(arguments)
+        case "studio_2d_shaders_get":
+            return try shadersGet(arguments)
+        case "studio_2d_shader_add":
+            return try shaderAdd(arguments)
+        case "studio_2d_shader_update":
+            return try shaderUpdate(arguments)
+        case "studio_2d_shader_remove":
+            return try shaderRemove(arguments)
+        case "studio_2d_shaders_clear":
+            return try shadersClear(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -170,6 +183,7 @@ public struct TwoDStudioSession: Sendable {
                 "visible": layer.isVisible,
                 "opacity": Double(layer.opacity),
                 "parallax": Double(layer.parallaxFactor),
+                "shaders": Self.shaderStackDictionary(layer.shaders),
                 "cels": layer.cels.sorted { $0.frame < $1.frame }.map { cel in
                     [
                         "frame": cel.frame,
@@ -263,6 +277,7 @@ public struct TwoDStudioSession: Sendable {
                 ] as [String: Any]
             },
             "look": Self.lookDictionary(document.look),
+            "shaders": Self.shaderStacksDictionary(document),
             "palette": Self.paletteDictionary(document.palette),
             "audio": audioDictionary(document),
             "references": document.references.map { Self.referenceDictionary($0) },
@@ -1962,6 +1977,240 @@ public struct TwoDStudioSession: Sendable {
         self.document = document
         isDirty = true
         return state()
+    }
+
+    // MARK: 2D shader stack
+
+    static func shaderEntryDictionary(_ entry: TwoDShaderEntry) -> [String: Any] {
+        [
+            "id": entry.id.uuidString,
+            "kind": entry.kind.rawValue,
+            "name": entry.kind.displayName,
+            "enabled": entry.isEnabled,
+            "strength": Double(entry.parameters.strength),
+            "threshold": Double(entry.parameters.threshold),
+            "density": Double(entry.parameters.density),
+            "direction": Double(entry.parameters.direction),
+            "color": [Double(entry.parameters.color.x),
+                      Double(entry.parameters.color.y),
+                      Double(entry.parameters.color.z),
+                      Double(entry.parameters.color.w)],
+        ]
+    }
+
+    static func shaderStackDictionary(_ stack: [TwoDShaderEntry]) -> [[String: Any]] {
+        stack.map { shaderEntryDictionary($0) }
+    }
+
+    static func shaderStacksDictionary(_ document: TwoDAnimationDocument) -> [String: Any] {
+        [
+            "frame": shaderStackDictionary(document.shaders),
+            "layers": document.flattenedLayers.map { entry in
+                [
+                    "layer": entry.layer.name,
+                    "layer_id": entry.layer.id.uuidString,
+                    "shaders": shaderStackDictionary(entry.layer.shaders),
+                ] as [String: Any]
+            },
+        ]
+    }
+
+    /// Returns nil for the frame stack or the UUID of the target layer.
+    private func shaderTargetLayer(
+        _ arguments: [String: Any], document: TwoDAnimationDocument
+    ) throws -> UUID? {
+        let target = (Self.string(arguments, "target")
+            ?? Self.string(arguments, "scope")
+            ?? Self.string(arguments, "apply_to") ?? "frame")
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        let layerRef = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id")
+        if ["frame", "whole_frame", "whole", "document", "all"].contains(target) {
+            return nil
+        }
+        if ["layer", "selected_layer", "selected"].contains(target) {
+            guard let layerRef else {
+                throw TwoDSceneBuilderError.invalid(
+                    "layer (name or UUID) is required when target is layer")
+            }
+            return try document.layerID(namedOrID: layerRef)
+        }
+        if let layerRef { return try document.layerID(namedOrID: layerRef) }
+        throw TwoDSceneBuilderError.invalid(
+            "target must be \"frame\" or \"layer\" (with layer/layer_id)")
+    }
+
+    private func shaderParameters(
+        from arguments: [String: Any],
+        base: TwoDShaderParameters,
+        palette: TwoDPalette
+    ) throws -> TwoDShaderParameters {
+        var params = base
+        var source = arguments
+        if let nested = arguments["parameters"] as? [String: Any] {
+            source = nested
+        }
+        if let raw = Self.double(source, "strength") ?? Self.double(source, "amount") {
+            params.strength = Float(raw)
+        }
+        if let raw = Self.double(source, "threshold") ?? Self.double(source, "cutoff") {
+            params.threshold = Float(raw)
+        }
+        if let raw = Self.double(source, "density") {
+            params.density = Float(raw)
+        }
+        if let raw = Self.double(source, "direction") ?? Self.double(source, "angle") {
+            params.direction = Float(raw)
+        }
+        if let colorValue = source["color"] ?? source["ink"] {
+            params.color = try Self.decodeColor(colorValue, palette: palette)
+        }
+        guard params.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "shader settings out of range (strength/threshold/density 0...1, direction -180...180 degrees, color components 0...1)")
+        }
+        return params
+    }
+
+    private func shaderResult(
+        _ document: TwoDAnimationDocument, layerID: UUID?
+    ) -> [String: Any] {
+        [
+            "stack": Self.shaderStackDictionary(document.shaderStack(forLayer: layerID)),
+            "target": layerID == nil ? "frame" : "layer",
+            "layer_id": layerID?.uuidString as Any? ?? NSNull(),
+            "shaders": Self.shaderStacksDictionary(document),
+        ]
+    }
+
+    /// Resolves an entry by id or 0-based index in the target stack.
+    private func shaderEntryID(
+        _ arguments: [String: Any], stack: [TwoDShaderEntry]
+    ) throws -> UUID {
+        if let raw = Self.string(arguments, "id") ?? Self.string(arguments, "shader_id") {
+            guard let id = UUID(uuidString: raw),
+                  stack.contains(where: { $0.id == id }) else {
+                throw TwoDSceneBuilderError.invalid("shader id \"\(raw)\" is not in this stack")
+            }
+            return id
+        }
+        guard let index = Self.int(arguments, "index") else {
+            throw TwoDSceneBuilderError.invalid("pass id or index to address a shader in the stack")
+        }
+        guard stack.indices.contains(index) else {
+            throw TwoDSceneBuilderError.invalid(
+                "shader index \(index) is out of range (stack has \(stack.count) entries)")
+        }
+        return stack[index].id
+    }
+
+    private func shadersGet(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        let target = try shaderTargetLayer(arguments, document: document)
+        var result = shaderResult(document, layerID: target)
+        result["available_kinds"] = TwoDShaderKind.allCases.map { kind in
+            ["kind": kind.rawValue, "name": kind.displayName,
+             "summary": kind.summary,
+             "defaults": Self.shaderEntryDictionary(
+                TwoDShaderEntry(kind: kind))] as [String: Any]
+        }
+        return result
+    }
+
+    private mutating func shaderAdd(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        guard let rawKind = Self.string(arguments, "kind")
+            ?? Self.string(arguments, "shader") else {
+            throw TwoDSceneBuilderError.invalid(
+                "kind is required (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone)")
+        }
+        guard let kind = TwoDShaderKind.named(rawKind) else {
+            throw TwoDSceneBuilderError.invalid(
+                "unknown shader kind \"\(rawKind)\" (use outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain or halftone)")
+        }
+        let layerID = try shaderTargetLayer(arguments, document: document)
+        let params = try shaderParameters(
+            from: arguments, base: kind.defaultParameters, palette: document.palette)
+        let enabled = Self.bool(arguments, "enabled") ?? true
+        guard let id = document.addShader(
+            kind, parameters: params, isEnabled: enabled, forLayer: layerID) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not add shader (stack is limited to \(TwoDAnimationDocument.maximumShaderCount) entries, layer must exist)")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        var result = shaderResult(document, layerID: layerID)
+        result["added_id"] = id.uuidString
+        return result
+    }
+
+    private mutating func shaderUpdate(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try shaderTargetLayer(arguments, document: document)
+        let stack = document.shaderStack(forLayer: layerID)
+        let id = try shaderEntryID(arguments, stack: stack)
+        guard var entry = stack.first(where: { $0.id == id }) else {
+            throw TwoDSceneBuilderError.invalid("shader not found")
+        }
+        if let enabled = Self.bool(arguments, "enabled") {
+            entry.isEnabled = enabled
+        }
+        entry.parameters = try shaderParameters(
+            from: arguments, base: entry.parameters, palette: document.palette)
+        guard document.updateShader(id: id, forLayer: layerID, { $0 = entry }) else {
+            throw TwoDSceneBuilderError.invalid("shader settings are invalid")
+        }
+        if let target = Self.int(arguments, "move_to") ?? Self.int(arguments, "index_to") {
+            guard document.moveShader(id: id, toIndex: target, forLayer: layerID) else {
+                throw TwoDSceneBuilderError.invalid("could not reorder shader")
+            }
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return shaderResult(document, layerID: layerID)
+    }
+
+    private mutating func shaderRemove(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try shaderTargetLayer(arguments, document: document)
+        let stack = document.shaderStack(forLayer: layerID)
+        let id: UUID
+        if Self.string(arguments, "id") == nil,
+           Self.string(arguments, "shader_id") == nil,
+           Self.int(arguments, "index") == nil,
+           Self.bool(arguments, "clear") == true {
+            guard document.setShaderStack([], forLayer: layerID) else {
+                throw TwoDSceneBuilderError.invalid("could not clear shader stack")
+            }
+            try document.validate()
+            self.document = document
+            isDirty = true
+            return shaderResult(document, layerID: layerID)
+        }
+        id = try shaderEntryID(arguments, stack: stack)
+        guard document.removeShader(id: id, forLayer: layerID) else {
+            throw TwoDSceneBuilderError.invalid("shader not found")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return shaderResult(document, layerID: layerID)
+    }
+
+    private mutating func shadersClear(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerID = try shaderTargetLayer(arguments, document: document)
+        guard document.setShaderStack([], forLayer: layerID) else {
+            throw TwoDSceneBuilderError.invalid("could not clear shader stack")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return shaderResult(document, layerID: layerID)
     }
 
     // MARK: Visual feedback / references / passes / masks

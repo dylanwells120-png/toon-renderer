@@ -231,6 +231,7 @@ public enum TwoDLookMedia {
                 var segDoc = doc
                 segDoc.layers = segment
                 segDoc.look = .none
+                segDoc.shaders = []
                 if !firstSegment { segDoc.backgroundColor = Vec4(0, 0, 0, 0) }
                 if let segImage = renderFrameRaw(
                     document: segDoc, frame: frame, width: width, height: height,
@@ -252,6 +253,7 @@ public enum TwoDLookMedia {
                         $0.id == layer.id || $0.parentID == layer.id
                     }
                     layerDoc.look = .none
+                    layerDoc.shaders = []
                     layerDoc.backgroundColor = Vec4(0, 0, 0, 0)
                     var maskDoc = doc
                     maskDoc.layers = doc.layers.filter {
@@ -260,6 +262,7 @@ public enum TwoDLookMedia {
                     // Mask renders even if hidden in the stack.
                     for i in maskDoc.layers.indices { maskDoc.layers[i].isVisible = true }
                     maskDoc.look = .none
+                    maskDoc.shaders = []
                     maskDoc.backgroundColor = Vec4(0, 0, 0, 0)
                     if let layerImage = renderFrameRaw(
                         document: layerDoc, frame: frame, width: width, height: height,
@@ -283,9 +286,11 @@ public enum TwoDLookMedia {
             }
             flushSegment()
             image = cgImageUpright(from: canvas).map {
-                options.applyLook && !options.transparentBackground
-                    ? applyLook($0, look: doc.look, frame: frame, width: width, height: height)
-                    : $0
+                guard options.applyLook && !options.transparentBackground else { return $0 }
+                let looked = applyLook(
+                    $0, look: doc.look, frame: frame, width: width, height: height)
+                return TwoDShaderPipeline.applyShaderStack(
+                    doc.shaders, to: looked, frame: frame)
             }
         }
         guard let base = image else { return nil }
@@ -323,7 +328,9 @@ public enum TwoDLookMedia {
         height: Int,
         documentDirectory: URL?,
         cache: TwoDImageCache,
-        performance: TwoDPerformanceSettings
+        performance: TwoDPerformanceSettings,
+        onlyLayerIDs: Set<UUID>? = nil,
+        skipLookPass: Bool = false
     ) -> CGImage? {
         guard width > 0, height > 0,
               let context = CGContext(
@@ -357,6 +364,30 @@ public enum TwoDLookMedia {
         for entry in document.flattenedLayers where document.isLayerVisible(entry.layer.id, atFrame: frame) {
             let layer = entry.layer
             if maskSourceIDs.contains(layer.id) { continue } // mask only, not drawn
+            if let onlyLayerIDs, !onlyLayerIDs.contains(layer.id) { continue }
+            let layerShaders = layer.shaders.filter(\.isEnabled)
+            if !layerShaders.isEmpty {
+                // Layer shader stack: render this layer alone on
+                // transparency, run the Metal stack, then composite
+                // the shaded result in stacking order.
+                var soloDoc = document
+                soloDoc.shaders = []
+                soloDoc.backgroundColor = Vec4(0, 0, 0, 0)
+                if let index = soloDoc.layers.firstIndex(where: { $0.id == layer.id }) {
+                    soloDoc.layers[index].shaders = []
+                }
+                if let soloImage = renderFrameRaw(
+                    document: soloDoc, frame: frame, width: width, height: height,
+                    documentDirectory: documentDirectory, cache: cache,
+                    performance: performance, onlyLayerIDs: [layer.id],
+                    skipLookPass: true) {
+                    let shaded = TwoDShaderPipeline.applyShaderStack(
+                        layerShaders, to: soloImage, frame: frame)
+                    context.draw(shaded, in: CGRect(
+                        x: 0, y: 0, width: width, height: height))
+                    continue
+                }
+            }
             if layer.kind == .fx, let fx = layer.fx {
                 if fx.kind == .glow {
                     // True halation: bloom the bright areas of
@@ -545,8 +576,11 @@ public enum TwoDLookMedia {
         }
 
         guard let scene = context.makeImage() else { return nil }
+        if skipLookPass { return scene }
         let looked = applyLook(scene, look: look, frame: frame, width: width, height: height)
-        return applyPaper(looked, paper: document.paper, width: width, height: height)
+        let papered = applyPaper(looked, paper: document.paper, width: width, height: height)
+        return TwoDShaderPipeline.applyShaderStack(
+            document.shaders, to: papered, frame: frame)
     }
 
     /// Draws the document's optional paper grain over a rendered frame

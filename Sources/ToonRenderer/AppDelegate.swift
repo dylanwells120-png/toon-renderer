@@ -1256,6 +1256,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         let windowMenu = NSMenu(title: "Window")
         windowItem.submenu = windowMenu
 
+        let shadersWindow = NSMenuItem(
+            title: "Shaders…",
+            action: #selector(showShadersWindow),
+            keyEquivalent: ""
+        )
+        shadersWindow.target = self
+        windowMenu.addItem(shadersWindow)
+        windowMenu.addItem(.separator())
+
         let minimize = NSMenuItem(
             title: "Minimize",
             action: #selector(NSWindow.performMiniaturize(_:)),
@@ -3082,6 +3091,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             return
         }
         twoDAnimationWindow.toggleAudioPanel()
+    }
+
+    @objc private func showShadersWindow() {
+        guard let twoDAnimationWindow else {
+            NSSound.beep()
+            return
+        }
+        twoDAnimationWindow.showShaders()
     }
 
     @objc private func showCopilotPanel() {

@@ -718,6 +718,76 @@ enum StudioMCPServer {
             required: ["layer"],
             destructive: true
         ),
+        tool(
+            "studio_2d_shaders_get",
+            "Read the 2D shader stacks: the whole-frame stack and every layer's stack, each entry with id, kind, enabled, strength, threshold, density, direction and color. Optional target=frame|layer (with layer/layer_id) returns just that stack plus available_kinds and their defaults. Kinds: outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone. Shaders run in Metal in the look pipeline and apply in canvas preview, PNG preview/passes and movie export.",
+            properties: [
+                "target": enumeration(["frame", "layer"]),
+                "layer": property("string", "Layer name or UUID when target=layer."),
+                "layer_id": property("string", "Layer UUID when target=layer."),
+            ]
+        ),
+        tool(
+            "studio_2d_shader_add",
+            "Add a 2D anime shader to the whole frame (target=frame, default) or a layer (target=layer with layer name/UUID). Optional settings: strength 0...1, threshold 0...1, density 0...1, direction -180...180 degrees, color (#RRGGBB, palette name or [r,g,b]), enabled (default true). Stack order is application order (index 0 first, max 32 entries). Undoable in the live app.",
+            properties: [
+                "kind": enumeration(["outline", "posterize", "bloom", "chromatic_aberration", "speed_lines", "film_grain", "halftone"]),
+                "target": enumeration(["frame", "layer"]),
+                "layer": property("string", "Layer name or UUID when target=layer."),
+                "layer_id": property("string", "Layer UUID when target=layer."),
+                "enabled": property("boolean", "Shader on/off (default true)."),
+                "strength": property("number", "Effect strength 0...1."),
+                "threshold": property("number", "Edge/brightness/darkness threshold 0...1."),
+                "density": property("number", "Density 0...1: line thickness, bands, grain size, dot frequency or glow radius."),
+                "direction": property("number", "Direction/rotation in degrees, -180...180."),
+                "color": colorProperty("Ink or tint color."),
+                "parameters": anyProperty("Optional nested object with strength, threshold, density, direction and color."),
+            ],
+            required: ["kind"],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_shader_update",
+            "Update one 2D shader in a stack: enabled, strength, threshold, density, direction, color. Address it by id or 0-based index; target=frame (default) or target=layer. Pass move_to to reorder it in the stack (e.g. move_to=0 puts it first).",
+            properties: [
+                "id": property("string", "Shader UUID from studio_2d_shaders_get."),
+                "index": property("integer", "0-based stack index when id is not given."),
+                "target": enumeration(["frame", "layer"]),
+                "layer": property("string", "Layer name or UUID when target=layer."),
+                "layer_id": property("string", "Layer UUID when target=layer."),
+                "enabled": property("boolean", "Shader on/off."),
+                "strength": property("number", "Effect strength 0...1."),
+                "threshold": property("number", "Edge/brightness/darkness threshold 0...1."),
+                "density": property("number", "Density 0...1."),
+                "direction": property("number", "Direction/rotation in degrees, -180...180."),
+                "color": colorProperty("Ink or tint color."),
+                "move_to": property("integer", "New 0-based stack index (reorders the shader)."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_shader_remove",
+            "Remove one 2D shader from a stack by id or 0-based index (target=frame default or target=layer). Pass clear=true to empty the stack.",
+            properties: [
+                "id": property("string", "Shader UUID."),
+                "index": property("integer", "0-based stack index."),
+                "clear": property("boolean", "Remove every shader from the target stack."),
+                "target": enumeration(["frame", "layer"]),
+                "layer": property("string", "Layer name or UUID when target=layer."),
+                "layer_id": property("string", "Layer UUID when target=layer."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_shaders_clear",
+            "Remove every shader from the whole-frame stack (default) or one layer's stack (target=layer with layer/layer_id).",
+            properties: [
+                "target": enumeration(["frame", "layer"]),
+                "layer": property("string", "Layer name or UUID when target=layer."),
+                "layer_id": property("string", "Layer UUID when target=layer."),
+            ],
+            destructive: true
+        ),
     ]
 
 
@@ -775,7 +845,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_shader_add/studio_2d_shader_update stack 2D anime shaders (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone) on the whole frame or a layer, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

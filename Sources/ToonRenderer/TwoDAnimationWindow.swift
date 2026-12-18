@@ -23,6 +23,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Opens the app's MCP Server panel (status, config, start/stop).
     var onShowMCP: (() -> Void)?
     private let copilotPanel = CopilotPanelWindow()
+    private var shadersWindow: ShadersWindow?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -1609,6 +1610,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         updateTimingFields()
         updateTransformFields()
         updateTitle()
+        if shadersWindow?.isVisible == true {
+            shadersWindow?.refresh()
+        }
     }
 
     private func updateFrameControls() {
@@ -2986,6 +2990,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeSeparator(),
             lookButton,
             audioToggle,
+            makeButton("Shaders — stack 2D anime shaders on the frame or selected layer", symbol: "camera.filters", #selector(showShaders)),
         ]))
         let toolbarBarHeight = toolbar.fittingSize.height + StudioTheme.spacingM * 2
         let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
@@ -4356,6 +4361,33 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    @objc func showShaders() {
+        let panel = shadersWindow ?? ShadersWindow()
+        panel.contextProvider = { [weak self] in
+            guard let self else { return nil }
+            return ShadersWindow.Context(
+                document: document, documentURL: documentURL,
+                selectedLayerID: selectedLayerID, currentFrame: currentFrame)
+        }
+        panel.applyDocument = { [weak self] newDocument, undoBase in
+            self?.applyShaderEdit(newDocument, undoBase: undoBase)
+        }
+        shadersWindow = panel
+        panel.show()
+    }
+
+    /// Applies a Stack edit from the Shaders window with undo. A non-nil
+    /// `undoBase` records one undo step; nil continues the current slider
+    /// gesture (already recorded when the drag began).
+    func applyShaderEdit(
+        _ newDocument: TwoDAnimationDocument, undoBase: TwoDAnimationDocument?
+    ) {
+        guard newDocument != document else { return }
+        if let undoBase { recordUndo(undoBase) }
+        document = newDocument
+        markChanged()
+    }
+
     @objc func showCopilot() {
         copilotPanel.contextProvider = { [weak self] in
             guard let self else { return nil }
@@ -4485,7 +4517,7 @@ enum TwoDDrawingTool: Int, CaseIterable {
 
 @MainActor
 private final class TwoDCanvasView: NSView {
-    var document = TwoDAnimationDocument() { didSet { needsDisplay = true } }
+    var document = TwoDAnimationDocument() { didSet { needsDisplay = true; shaderPreviewCache = nil } }
     var selectedLayerID: UUID? { didSet { needsDisplay = true } }
     var currentFrame = 0 { didSet { needsDisplay = true } }
     var onionSkinEnabled = true { didSet { needsDisplay = true } }
@@ -4508,15 +4540,17 @@ private final class TwoDCanvasView: NSView {
     var onToolKey: ((TwoDDrawingTool) -> Void)?
     var onSizeKey: ((Double) -> Void)?
     /// Folder relative raster paths resolve against (the .toon2d folder).
-    var documentBaseURL: URL? { didSet { imageCache.removeAll(); glowCache.removeAll(); needsDisplay = true } }
+    var documentBaseURL: URL? { didSet { imageCache.removeAll(); glowCache.removeAll(); shaderPreviewCache = nil; needsDisplay = true } }
     /// Thread-safe LRU cel cache (warped variants included), ~4GB.
     private let imageCache = TwoDImageCache()
     var performance = TwoDPerformanceStore.settings
-    var documentRevision = 0 { didSet { glowCache.removeAll() } }
+    var documentRevision = 0 { didSet { glowCache.removeAll(); shaderPreviewCache = nil } }
     /// Pre-rendered playback frame; drawn instead of vector layers
     /// while playing when available.
     var playbackImage: NSImage? { didSet { needsDisplay = true } }
     private var glowCache: [String: NSImage] = [:]
+    /// Live preview of the frame with shaders applied (Metal look pipeline).
+    private var shaderPreviewCache: (key: String, image: NSImage)?
     private var activePoints: [TwoDPoint] = []
     private var lastSculptPoint: TwoDPoint?
     private var smudgePoints: [TwoDPoint] = []
@@ -4553,6 +4587,37 @@ private final class TwoDCanvasView: NSView {
             NSGraphicsContext.restoreGraphicsState()
             StudioTheme.textTertiary.setStroke()
             NSBezierPath(rect: rect).stroke()
+            return
+        }
+        // Shader stacks run in Metal in the look pipeline: draw the
+        // rendered preview instead of vector layers so the canvas shows
+        // exactly what export will produce.
+        if document.hasEnabledShaders, let shaderPreview = shaderPreviewImage(in: rect) {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: rect).addClip()
+            NSGraphicsContext.saveGraphicsState()
+            let transform = NSAffineTransform()
+            transform.translateX(by: 0, yBy: rect.maxY)
+            transform.scaleX(by: 1, yBy: -1)
+            transform.concat()
+            shaderPreview.draw(
+                in: NSRect(x: rect.minX, y: 0, width: rect.width, height: rect.height),
+                from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            drawMotionPath()
+            if let selectedLayerID, !activePoints.isEmpty,
+               let layer = document.layers.first(where: { $0.id == selectedLayerID }) {
+                NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                drawStroke(
+                    activeStroke(), layer: layer, frame: currentFrame,
+                    tint: nil, opacity: effectiveOpacity(for: layer.id))
+                NSGraphicsContext.current?.cgContext.endTransparencyLayer()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            StudioTheme.textTertiary.setStroke()
+            NSBezierPath(rect: rect).stroke()
+            drawStagingGuides(in: rect)
+            drawBrushCursor()
             return
         }
         // Camera push-ins clip to the artboard like a real frame.
@@ -4625,6 +4690,24 @@ private final class TwoDCanvasView: NSView {
         drawStagingGuides(in: rect)
         drawBrushCursor()
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Renders the current frame with the document's shader stacks applied
+    /// (Metal look pipeline) at a capped preview width, cached per revision.
+    private func shaderPreviewImage(in rect: NSRect) -> NSImage? {
+        let width = max(64, min(document.width, 960))
+        let scale = Double(width) / Double(max(document.width, 1))
+        let height = max(36, Int((Double(document.height) * scale).rounded()))
+        let key = "\(documentRevision):\(currentFrame):\(width)x\(height)"
+        if let cache = shaderPreviewCache, cache.key == key { return cache.image }
+        guard let cg = TwoDLookMedia.renderFrame(
+            document: document, frame: currentFrame, width: width, height: height,
+            documentDirectory: documentBaseURL, cache: imageCache,
+            performance: performance)
+        else { return nil }
+        let image = NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+        shaderPreviewCache = (key, image)
+        return image
     }
 
     /// Optional paper grain over the artboard: deterministic speckles

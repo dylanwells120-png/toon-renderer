@@ -356,6 +356,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     /// not drawn. Nil = unmasked.
     public var maskSourceLayerID: UUID?
     public var maskInvert: Bool
+    /// 2D shader stack applied to this layer's pixels (in order).
+    public var shaders: [TwoDShaderEntry]
 
     public init(
         id: UUID = UUID(),
@@ -371,7 +373,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         switchKeyframes: [TwoDSwitchKeyframe] = [],
         fx: TwoDFXSettings? = nil,
         maskSourceLayerID: UUID? = nil,
-        maskInvert: Bool = false
+        maskInvert: Bool = false,
+        shaders: [TwoDShaderEntry] = []
     ) {
         self.id = id
         self.name = name
@@ -387,11 +390,12 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.fx = fx
         self.maskSourceLayerID = maskSourceLayerID
         self.maskInvert = maskInvert
+        self.shaders = shaders
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow, parallaxFactor
-        case switchKeyframes, fx, maskSourceLayerID, maskInvert
+        case switchKeyframes, fx, maskSourceLayerID, maskInvert, shaders
     }
 
     // Custom decoding so `.toon2d` files written before lag-follow layers
@@ -416,6 +420,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         fx = try container.decodeIfPresent(TwoDFXSettings.self, forKey: .fx)
         maskSourceLayerID = try container.decodeIfPresent(UUID.self, forKey: .maskSourceLayerID)
         maskInvert = try container.decodeIfPresent(Bool.self, forKey: .maskInvert) ?? false
+        shaders = try container.decodeIfPresent([TwoDShaderEntry].self, forKey: .shaders) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -436,6 +441,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         try container.encodeIfPresent(fx, forKey: .fx)
         try container.encodeIfPresent(maskSourceLayerID, forKey: .maskSourceLayerID)
         if maskInvert { try container.encode(maskInvert, forKey: .maskInvert) }
+        if !shaders.isEmpty { try container.encode(shaders, forKey: .shaders) }
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -516,6 +522,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var cameraKeyframes: [TwoDCameraKeyframe]
     /// Film finish (grain/weave/halation/vignette/grade).
     public var look: TwoDFilmLook
+    /// Whole-frame 2D shader stack (outline, cel posterize, bloom, ...).
+    public var shaders: [TwoDShaderEntry]
     /// Optional paper texture drawn over the stage (off by default).
     public var paper: TwoDPaperTexture
     /// Legacy single soundtrack path (pre-0.22). Kept as a mirror of
@@ -552,6 +560,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         layers: [TwoDLayer] = [],
         cameraKeyframes: [TwoDCameraKeyframe] = [],
         look: TwoDFilmLook = .none,
+        shaders: [TwoDShaderEntry] = [],
         paper: TwoDPaperTexture = .none,
         audioFilePath: String? = nil,
         audioTimeline: TwoDAudioTimeline? = nil,
@@ -570,6 +579,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.layers = layers
         self.cameraKeyframes = cameraKeyframes
         self.look = look
+        self.shaders = shaders
         self.paper = paper
         self.audioFilePath = audioFilePath
         if let audioTimeline {
@@ -586,7 +596,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
-        case backgroundColor, palette, layers, cameraKeyframes, look, paper, audioFilePath
+        case backgroundColor, palette, layers, cameraKeyframes, look, shaders, paper, audioFilePath
         case audioTimeline, references
     }
 
@@ -608,6 +618,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             [TwoDCameraKeyframe].self, forKey: .cameraKeyframes
         ) ?? []
         look = try container.decodeIfPresent(TwoDFilmLook.self, forKey: .look) ?? .none
+        shaders = try container.decodeIfPresent([TwoDShaderEntry].self, forKey: .shaders) ?? []
         paper = try container.decodeIfPresent(TwoDPaperTexture.self, forKey: .paper) ?? .none
         audioFilePath = try container.decodeIfPresent(String.self, forKey: .audioFilePath)
         if let timeline = try container.decodeIfPresent(
@@ -639,6 +650,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(layers, forKey: .layers)
         try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
         try container.encode(look, forKey: .look)
+        if !shaders.isEmpty { try container.encode(shaders, forKey: .shaders) }
         if paper.isEnabled {
             try container.encode(paper, forKey: .paper)
         }
@@ -1151,6 +1163,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         guard look.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument("film look settings are invalid")
         }
+        guard shaders.count <= Self.maximumShaderCount,
+              shaders.allSatisfy(\.isValid),
+              Set(shaders.map(\.id)).count == shaders.count else {
+            throw TwoDAnimationDocumentError.invalidDocument(
+                "frame shader stack is invalid (max \(Self.maximumShaderCount), valid ranges, unique ids)")
+        }
         guard paper.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument("paper texture settings are invalid")
         }
@@ -1183,6 +1201,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             }
             guard layer.opacity.isFinite, (0...1).contains(layer.opacity) else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer opacity must be between 0 and 1")
+            }
+            guard layer.shaders.count <= Self.maximumShaderCount,
+                  layer.shaders.allSatisfy(\.isValid),
+                  Set(layer.shaders.map(\.id)).count == layer.shaders.count else {
+                throw TwoDAnimationDocumentError.invalidDocument(
+                    "layer shader stack is invalid (max \(Self.maximumShaderCount), valid ranges, unique ids)")
             }
             guard Set(layer.cels.map(\.frame)).count == layer.cels.count,
                   layer.cels.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
