@@ -24,7 +24,7 @@ public enum StudioGuide {
             body: """
             Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template (sparkles) icon at the top of the 2D window, or Help → Glass Lung Template any time.
 
-            Everything is set up as if made from scratch: all 7 finished clips are ALSO cel animation scenes in the studio (frames extracted with holds matching the clip), alongside the cel-by-cel scenes (catwalk, Sheets 10-15). The template window shows the episode overview, every scene with its status, the character locks, the palette, and a 12-lesson beginner course — story/boards → character locks → key cels → inbetweens → import → exposure timing → layers/paint → camera/parallax → look → sound/lip sync → export → assemble episode. Each lesson explains what and why in plain language, lists the exact clicks, has an Open example button, and a checkbox to tick off (progress is saved).
+            Everything is set up as if made from scratch: all 7 finished clips are ALSO cel animation scenes in the studio (frames extracted with holds matching the clip), alongside the cel-by-cel scenes (catwalk, Sheets 10-16). The template window shows the episode overview, every scene with its status, the character locks, the palette, and a 12-lesson beginner course — story/boards → character locks → key cels → inbetweens → import → exposure timing → layers/paint → camera/parallax → look → sound/lip sync → export → assemble episode. Each lesson explains what and why in plain language, lists the exact clicks, has an Open example button, and a checkbox to tick off (progress is saved).
 
             - Open Scene beside a scene loads that shipped .toon2d straight into the 2D window.
             - Start from Template creates a fresh scene preconfigured like Glass Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers, wall-dark stage, Glass Lung Look already on, palette card ready.
@@ -43,6 +43,7 @@ public enum StudioGuide {
             - samples/glass-lung-sheet13-cels.toon2d — Sheet 13 Stairwell Flight, 8 cels (keys + inbetweens), 108 frames
             - samples/glass-lung-sheet14-cels.toon2d — Sheet 14 The Lower Hatch, 8 cels (keys + inbetweens), 116 frames
             - samples/glass-lung-sheet15-cels.toon2d — Sheet 15 The Utility Crawl, 8 cels (keys + inbetweens), 116 frames
+            - samples/glass-lung-sheet16-cels.toon2d — Sheet 16 The Vertical Climb, 8 cels (keys + inbetweens), 116 frames
             - samples/glass-lung-cold-open-cels.toon2d (and mirror-anomaly / transit / plant-7 / glass-slide / archive / tearing-wall) — the 7 finished clips as editable cel scenes
 
             The cel images live beside them in samples/glass-lung-cels/<scene>/ — keep them together; scenes reference the images by relative path. The older shape-drawn samples (glass-lung-catwalk.toon2d, Sheets 10-15) are timing/blocking reference only.

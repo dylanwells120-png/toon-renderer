@@ -470,3 +470,16 @@ works for DMG installs; source builds fall back to `.build/release/`. README
 and StudioGuide updated. Also removes a stray atomic-replace call in
 MovieExporter.swift from 0.17.1 that broke the build. Version
 0.17.1 -> 0.18.0 build 27.
+
+## Sheet 16 The Vertical Climb cel scene (0.19.0, 2026-12-18)
+
+Sheet 16 complete: 8 cels (4 keys + 4 inbetweens, holds
+16/8/16/8/16/12/16/24 = 116f, 4.83s) shipped as
+`samples/glass-lung-sheet16-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet16/`, timing-chart holds, Glass Lung
+look, Paint / fixes layer, and a slow push-in across the half-out
+scanning hold. Template manifest now marks The Vertical Climb
+"Cel artwork complete" with Open Scene; Assemble Episode includes
+it in story order after Sheet 15 (15 scenes; no shape sample was
+ever drawn for Sheet 16). Guide/README updated.
+Version 0.18.0 -> 0.19.0 build 28.

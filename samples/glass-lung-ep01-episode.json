@@ -137,9 +137,11 @@
     },
     {
       "id" : "vertical-climb",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet16-cels.toon2d (images in samples/glass-lung-cels/sheet16/): Kai grips the first rung and climbs the vertical shaft, boots creaking on metal, looks up to the grate, reaches the rim, pushes through the hatch and scans half-out. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet16-cels.toon2d",
       "sheetFile" : "16_sheet_vertical_climb.png",
-      "status" : "not-started",
-      "title" : "Vertical Climb"
+      "status" : "cels",
+      "title" : "The Vertical Climb"
     },
     {
       "id" : "upper-mezzanine",

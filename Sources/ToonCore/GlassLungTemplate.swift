@@ -74,7 +74,7 @@ public enum GlassLungTemplate {
     }
 
     /// Progress summary, e.g. "7 finished clips (1:42), all with cel
-    /// versions · 7 cel scenes · 0 timing-reference scenes · 12 not
+    /// versions · 8 cel scenes · 0 timing-reference scenes · 11 not
     /// started".
     public static var progressSummary: String {
         let manifest = manifest
