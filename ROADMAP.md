@@ -149,7 +149,10 @@ number of layers with cel marks, hold bars, transform keys and a playhead;
 click a row and frame to select and seek, double-click a held cell to add a
 cel, drag a cel bar to change its hold, press Delete to remove the cel at the
 selected frame, and right-click a cell for add, duplicate, delete and hold
-options. Timeline playback runs at the document frame
+options. The 2D window groups commands in two compact toolbar rows with
+Import/Export menus, puts layer transforms in the left panel, and puts
+playback, brush and timing controls above the exposure sheet. Timeline
+playback runs at the document frame
 rate. A 3D production starts a
 new `.toonproj` project with the default scene as Shot 01. Cutout layers share
 the same drawing data and support parent-child transforms with position,
@@ -176,7 +179,7 @@ gate weave, halation, vignette, teal/amber grade, Glass Lung preset), and
 PNG-sequence + silent H.264 MP4 export. Core plans/math in
 `Sources/ToonCore/TwoDLookPipeline.swift` (Linux-tested); macOS execution
 in `Sources/ToonMetal/TwoDLookMedia.swift`, shared by the live window
-(Import Video…/Import Sheet…/Glass Lung Look/Export Movie…) and both MCP
+(Import ▾ → Video…/Sheet…, Glass Lung Look, Export ▾ → Movie…) and both MCP
 executors (`studio_2d_import_video`, `studio_2d_import_sheet`,
 `studio_2d_set_camera`, `studio_2d_set_look`, `studio_2d_export_movie` —
 headless really extracts/renders; without a path they return plans).

@@ -844,7 +844,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func buildWindow() {
-        window.minSize = NSSize(width: 960, height: 840)
+        window.minSize = NSSize(width: 960, height: 760)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 850))
         window.contentView = content
 
@@ -861,6 +861,57 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
         ])
 
+        holdLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        holdLabel.textColor = .secondaryLabelColor
+
+        styleField(lagField)
+        lagField.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        lagField.toolTip = "Mirror delay in frames (3 = the Glass Lung reflection lag)"
+
+        frameField.target = self
+        frameField.action = #selector(frameFieldChanged)
+        styleField(frameField)
+        frameField.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        frameField.stringValue = String(currentFrame)
+
+        styleField(brushWidthField)
+        brushWidthField.widthAnchor.constraint(equalToConstant: 38).isActive = true
+        brushWidthField.target = self
+        brushWidthField.action = #selector(brushSettingsChanged)
+
+        for field in [fpsField, startFrameField, endFrameField] {
+            styleField(field)
+            field.widthAnchor.constraint(equalToConstant: 38).isActive = true
+            field.target = self
+            field.action = #selector(applyTiming)
+        }
+        updateTimingFields()
+
+        onionCheckbox.state = .on
+        onionCheckbox.controlSize = .small
+        onionCheckbox.font = NSFont.systemFont(ofSize: 11)
+        onionCheckbox.target = self
+        onionCheckbox.action = #selector(onionSkinChanged)
+
+        colorWell.color = .black
+        colorWell.colorWellStyle = .minimal
+        colorWell.controlSize = .small
+        colorWell.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        colorWell.target = self
+        colorWell.action = #selector(brushSettingsChanged)
+
+        for field in transformFields.values {
+            styleField(field)
+            field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        }
+
+        playButton.target = self
+        playButton.action = #selector(togglePlayback)
+        playButton.bezelStyle = .rounded
+        playButton.controlSize = .small
+        playButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+
         let toolbar = NSStackView()
         toolbar.orientation = .vertical
         toolbar.alignment = .leading
@@ -869,21 +920,31 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("New Project", #selector(newProjectAction)),
             makeButton("Open…", #selector(openDocument)),
             makeButton("Save", #selector(saveDocumentAction)),
+            makeSeparator(),
             makeButton("+ Drawing", #selector(addDrawingLayer)),
             makeButton("+ Cutout", #selector(addCutoutLayer)),
             makeButton("+ Child", #selector(addChildLayer)),
             makeButton("Delete Layer", #selector(removeLayer)),
             makeButton("Show/Hide", #selector(toggleLayerVisibility)),
+            makeSeparator(),
+            makeMenuButton(
+                "Import",
+                items: [
+                    ("Image…", #selector(importRasterImages)),
+                    ("Video…", #selector(importVideo)),
+                    ("Sheet…", #selector(importSheet)),
+                ],
+                toolTip: "Import an image, video clip, or production sheet as cels"
+            ),
+            makeMenuButton(
+                "Export",
+                items: [
+                    ("Celpack…", #selector(exportCelpack)),
+                    ("Movie…", #selector(exportMovie)),
+                ],
+                toolTip: "Export a celpack or movie"
+            ),
         ]))
-
-        holdLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        holdLabel.textColor = .secondaryLabelColor
-        let sheetHint = NSTextField(labelWithString: "Sheet: double-click = new cel · drag bar = hold · right-click = options")
-        sheetHint.font = NSFont.systemFont(ofSize: 10)
-        sheetHint.textColor = .tertiaryLabelColor
-        sheetHint.lineBreakMode = .byTruncatingTail
-        sheetHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sheetHint.setContentHuggingPriority(.defaultLow, for: .horizontal)
         toolbar.addArrangedSubview(makeToolbarRow([
             makeButton("New Cel", #selector(addCel)),
             makeButton("Duplicate Cel", #selector(duplicateCel)),
@@ -891,106 +952,65 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Hold −", #selector(decreaseHold)),
             makeButton("Hold +", #selector(increaseHold)),
             holdLabel,
-        ]))
-        toolbar.addArrangedSubview(makeToolbarRow([
-            makeButton("Import Image…", #selector(importRasterImages)),
+            makeSeparator(),
             labeledControl("Lag", lagField),
             makeButton("Add Mirror Lag", #selector(addMirrorLag)),
-            makeButton("Export Celpack…", #selector(exportCelpack)),
-            sheetHint,
-        ]))
-        toolbar.addArrangedSubview(makeToolbarRow([
-            makeButton("Import Video…", #selector(importVideo)),
-            makeButton("Import Sheet…", #selector(importSheet)),
             makeButton("Glass Lung Look", #selector(toggleGlassLungLook)),
-            makeButton("Export Movie…", #selector(exportMovie)),
         ]))
-        lagField.alignment = .center
-        lagField.widthAnchor.constraint(equalToConstant: 40).isActive = true
-        lagField.toolTip = "Mirror delay in frames (3 = the Glass Lung reflection lag)"
-
-        let playbackRow = makeToolbarRow([
-            makeButton("‹", #selector(previousFrame)),
-            playButton,
-            makeButton("›", #selector(nextFrame)),
-            labeledControl("Frame", frameField),
-            onionCheckbox,
-            labeledControl("Brush", brushWidthField),
-            colorWell,
-            labeledControl("FPS", fpsField),
-            labeledControl("Start", startFrameField),
-            labeledControl("End", endFrameField),
-            makeButton("Apply Timing", #selector(applyTiming)),
-        ])
-        toolbar.addArrangedSubview(playbackRow)
-        toolbar.addArrangedSubview(makeToolbarRow([
-            labeledControl("X", transformFields["x"]!),
-            labeledControl("Y", transformFields["y"]!),
-            labeledControl("Rot", transformFields["rotation"]!),
-            labeledControl("SX", transformFields["scaleX"]!),
-            labeledControl("SY", transformFields["scaleY"]!),
-            labeledControl("PX", transformFields["pivotX"]!),
-            labeledControl("PY", transformFields["pivotY"]!),
-            makeButton("Set Transform Key", #selector(setTransformKey)),
-        ]))
-        frameField.target = self
-        frameField.action = #selector(frameFieldChanged)
-        frameField.alignment = .center
-        frameField.widthAnchor.constraint(equalToConstant: 54).isActive = true
-        brushWidthField.alignment = .center
-        brushWidthField.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        brushWidthField.target = self
-        brushWidthField.action = #selector(brushSettingsChanged)
-        for field in [fpsField, startFrameField, endFrameField] {
-            field.alignment = .center
-            field.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            field.target = self
-            field.action = #selector(applyTiming)
-        }
-        updateTimingFields()
-        onionCheckbox.state = .on
-        onionCheckbox.target = self
-        onionCheckbox.action = #selector(onionSkinChanged)
-        colorWell.color = .black
-        colorWell.colorWellStyle = .minimal
-        colorWell.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        colorWell.target = self
-        colorWell.action = #selector(brushSettingsChanged)
-        for field in transformFields.values {
-            field.alignment = .center
-            field.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        }
-        playButton.target = self
-        playButton.action = #selector(togglePlayback)
-        playButton.bezelStyle = .rounded
-        frameField.stringValue = String(currentFrame)
-
         root.addArrangedSubview(toolbar)
         toolbar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
         let workspace = NSStackView()
         workspace.orientation = .horizontal
         workspace.alignment = .top
-        workspace.spacing = 8
+        workspace.spacing = 10
         workspace.translatesAutoresizingMaskIntoConstraints = false
+
+        let sidebar = NSStackView()
+        sidebar.orientation = .vertical
+        sidebar.alignment = .leading
+        sidebar.spacing = 8
+        sidebar.setHuggingPriority(.required, for: .vertical)
+        sidebar.setContentCompressionResistancePriority(.required, for: .vertical)
+        sidebar.addArrangedSubview(sectionLabel("LAYERS"))
+
         layerTable.headerView = nil
         layerTable.rowHeight = 24
         layerTable.delegate = self
         layerTable.dataSource = self
         let layerColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("layer"))
-        layerColumn.width = 220
+        layerColumn.width = 238
         layerTable.addTableColumn(layerColumn)
-        layerTable.frame = NSRect(x: 0, y: 0, width: 230, height: 500)
+        layerTable.frame = NSRect(x: 0, y: 0, width: 252, height: 190)
         layerScroll.documentView = layerTable
         layerScroll.hasVerticalScroller = true
         layerScroll.borderType = .bezelBorder
         layerScroll.translatesAutoresizingMaskIntoConstraints = false
-        layerScroll.widthAnchor.constraint(equalToConstant: 230).isActive = true
-        workspace.addArrangedSubview(layerScroll)
+        sidebar.addArrangedSubview(layerScroll)
+        layerScroll.widthAnchor.constraint(equalToConstant: 252).isActive = true
+        layerScroll.heightAnchor.constraint(equalToConstant: 190).isActive = true
+
+        sidebar.addArrangedSubview(sectionLabel("LAYER TRANSFORM"))
+        let transformGrid = NSGridView(views: [
+            [fieldLabel("X"), transformFields["x"]!, fieldLabel("Y"), transformFields["y"]!],
+            [fieldLabel("Rot"), transformFields["rotation"]!, fieldLabel("SX"), transformFields["scaleX"]!],
+            [fieldLabel("SY"), transformFields["scaleY"]!, fieldLabel("PX"), transformFields["pivotX"]!],
+            [fieldLabel("PY"), transformFields["pivotY"]!, NSView(), NSView()],
+        ])
+        transformGrid.rowSpacing = 5
+        transformGrid.columnSpacing = 4
+        transformGrid.translatesAutoresizingMaskIntoConstraints = false
+        for column in 0..<transformGrid.numberOfColumns {
+            transformGrid.column(at: column).xPlacement = column % 2 == 0 ? .trailing : .fill
+        }
+        sidebar.addArrangedSubview(transformGrid)
+        sidebar.addArrangedSubview(makeButton("Set Transform Key", #selector(setTransformKey)))
+        sidebar.heightAnchor.constraint(equalToConstant: 370).isActive = true
+        workspace.addArrangedSubview(sidebar)
 
         canvasView.translatesAutoresizingMaskIntoConstraints = false
         canvasView.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
-        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: 430).isActive = true
+        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
         canvasView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         canvasView.onionSkinEnabled = true
         canvasView.onStrokeFinished = { [weak self] stroke in
@@ -1004,9 +1024,34 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             self.markChanged()
         }
         workspace.addArrangedSubview(canvasView)
-        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 430).isActive = true
+        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
         root.addArrangedSubview(workspace)
         workspace.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
+
+        let sheetHint = NSTextField(labelWithString: "Sheet: double-click = new cel · drag bar = hold · right-click = options")
+        sheetHint.font = NSFont.systemFont(ofSize: 10)
+        sheetHint.textColor = .tertiaryLabelColor
+        sheetHint.lineBreakMode = .byTruncatingTail
+        sheetHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sheetHint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let transport = makeToolbarRow([
+            makeButton("‹", #selector(previousFrame)),
+            playButton,
+            makeButton("›", #selector(nextFrame)),
+            labeledControl("Frame", frameField),
+            makeSeparator(),
+            onionCheckbox,
+            labeledControl("Brush", brushWidthField),
+            colorWell,
+            makeSeparator(),
+            labeledControl("FPS", fpsField),
+            labeledControl("Start", startFrameField),
+            labeledControl("End", endFrameField),
+            makeButton("Apply Timing", #selector(applyTiming)),
+            sheetHint,
+        ])
+        root.addArrangedSubview(transport)
+        transport.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
         exposureSheet.translatesAutoresizingMaskIntoConstraints = false
         exposureSheet.onSelect = { [weak self] frame, layerID in
@@ -1072,17 +1117,73 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         return Vec4(Float(color.redComponent), Float(color.greenComponent), Float(color.blueComponent), Float(color.alphaComponent))
     }
 
+    private func styleField(_ field: NSTextField) {
+        field.controlSize = .small
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        field.alignment = .center
+    }
+
     private func makeButton(_ title: String, _ action: Selector) -> NSButton {
         let button = NSButton(title: title, target: self, action: action)
         button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: 11)
         return button
+    }
+
+    private func makeMenuButton(
+        _ title: String,
+        items: [(String, Selector)],
+        toolTip: String
+    ) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: 11)
+        let menu = NSMenu(title: title)
+        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        menu.addItem(.separator())
+        for (itemTitle, action) in items {
+            let item = NSMenuItem(title: itemTitle, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        button.menu = menu
+        button.title = title
+        button.toolTip = toolTip
+        return button
+    }
+
+    private func makeSeparator() -> NSView {
+        let line = NSView()
+        line.wantsLayer = true
+        line.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        NSLayoutConstraint.activate([
+            line.widthAnchor.constraint(equalToConstant: 1),
+            line.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        return line
+    }
+
+    private func sectionLabel(_ title: String) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        return label
+    }
+
+    private func fieldLabel(_ title: String) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        return label
     }
 
     private func makeToolbarRow(_ views: [NSView]) -> NSStackView {
         let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = 6
+        row.spacing = 5
         return row
     }
 
@@ -1090,8 +1191,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = 3
-        row.addArrangedSubview(NSTextField(labelWithString: title))
+        row.spacing = 4
+        row.setHuggingPriority(.required, for: .horizontal)
+        row.addArrangedSubview(fieldLabel(title))
         row.addArrangedSubview(control)
         return row
     }

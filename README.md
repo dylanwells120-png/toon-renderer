@@ -41,7 +41,11 @@ row and frame to select the layer and jump there. Double-click a held cell to
 add a new cel there, drag a cel bar left or right to change its hold, press
 Delete to remove the cel at the selected frame, and right-click a cell for
 **New Cel**, **Duplicate Exposed Cel**, **Delete Cel** and **Hold +1 / −1**.
-Onion skin shows the two previous
+The 2D window keeps the top toolbar to two compact rows: file and layer
+commands with **Import ▾** / **Export ▾** menus, then cel, mirror and look
+commands. Layer transforms sit in the left panel under the layer list,
+playback and timing controls sit above the exposure sheet, and the sheet
+hint shows in that row. Onion skin shows the two previous
 drawings in blue and the next drawing in pink. Cmd+Z / Cmd+Shift+Z undo and
 redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
@@ -54,7 +58,7 @@ covered by the Glass Lung look pipeline below.
 
 The 2D stage now supports the *Glass Lung* pilot workflow:
 
-- **Import Image…** brings production sheets or generated frames into the
+- **Import ▾ → Image…** brings production sheets or generated frames into the
   selected layer as raster cels. One image is fitted to the stage at the
   current frame; several images become consecutive drawings held **on twos**
   (2 frames each on the 24 fps timeline), growing the document end frame as
@@ -65,19 +69,19 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   *same* drawing and expression, only its timing lags — it never draws its
   own cels. Select the mirror layer and press the button again to change
   the delay.
-- **Import Video…** extracts a clip's frames as PNGs beside the `.toon2d`
+- **Import ▾ → Video…** extracts a clip's frames as PNGs beside the `.toon2d`
   and imports them as cels **on twos** (12 drawings/sec on the 24 fps
   timeline). This is the fastest way to match the generated *Glass Lung*
   videos exactly: their own frames become the drawings, ready to paint
   over, retime, or hold.
-- **Import Sheet…** slices a 12-panel production sheet (4×3, header and
+- **Import ▾ → Sheet…** slices a 12-panel production sheet (4×3, header and
   labels skipped) into panel PNGs beside the `.toon2d`, imported on twos
   in reading order.
 - **Glass Lung Look** toggles the film finish: grain, gate weave,
   halation glow, vignette, and a teal-shadows/amber-highlights grade.
   The canvas previews grain/weave/vignette/grade (halation is a wash in
   preview, a real blurred glow in export).
-- **Export Movie…** renders every frame to a PNG sequence
+- **Export ▾ → Movie…** renders every frame to a PNG sequence
   (`<movie>-frames/` beside the MP4) and encodes a silent H.264 MP4 with
   raster cels, paint fills, camera/parallax, and the film look applied.
   Add sound in an editor; 2D audio tracks are not in this batch.
@@ -88,7 +92,7 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   rotation, ease/linear/constant) plus per-layer parallax (background
   0.5, foreground 1) give push-ins and multiplane moves; drawing with
   the mouse stays accurate under a moved camera.
-- **Export Celpack…** writes a `.celpack` JSON manifest describing layers,
+- **Export ▾ → Celpack…** writes a `.celpack` JSON manifest describing layers,
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
@@ -106,7 +110,7 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   which also holds the on-twos import timing plan (`TwoDImportTiming`:
   which source frame becomes each 12 fps drawing on the 24 fps timeline).
 
-Look-pipeline workflow: **Import Video…** (clip → cels on twos) → paint /
+Look-pipeline workflow: **Import ▾ → Video…** (clip → cels on twos) → paint /
 palette cleanup → camera push-in (`studio_2d_set_camera` or build-scene
 `camera` keys) → **Glass Lung Look** → **Export Movie…** (MP4 + PNGs).
 `samples/glass-lung-catwalk.toon2d` opens with a slow push-in, parallax
@@ -162,7 +166,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.5.2`) and
+The app version is shown in the window title, in the toolbar (`v0.5.3`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -665,7 +669,7 @@ swift test
 ```
 
 The cross-platform `ToonCore` target has 205 tests; macOS adds five MCP tests
-and five movie tests (214 total). They cover:
+and five movie tests (215 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -761,11 +765,11 @@ and builds do not verify runtime shader compilation or sustained performance):
     `samples/glass-lung-escape-attempt.toon2d`: each should open with the
     look on, Kai dark-haired in his olive jacket, drawings changing on
     twos, and the camera move/parallax playing across frames 0→47.
-13. Look pipeline: in the 2D window, **Import Video…** one of the
+13. Look pipeline: in the 2D window, **Import ▾ → Video…** one of the
     generated Glass Lung clips onto a layer and check cels land on twos
-    with PNGs beside the `.toon2d`; **Import Sheet…** a production sheet
+    with PNGs beside the `.toon2d`; **Import ▾ → Sheet…** a production sheet
     and check 12 panels in reading order; toggle **Glass Lung Look**;
-    **Export Movie…** and play the MP4 (silent) plus spot-check the
+    **Export ▾ → Movie…** and play the MP4 (silent) plus spot-check the
     `-frames` PNGs for halation/grain. Repeat import/export headless
     via MCP (`studio_2d_import_video`, `studio_2d_export_movie` with
     paths) — both should really extract/render, not just plan.
