@@ -750,6 +750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
             editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
+            editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
             twoDAnimationWindow = editor
             clear3DSceneFor2DProduction()
             editor.applyMCPDocument(
@@ -956,6 +957,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let installFromFolder = NSMenuItem(title: "Install Update from Folder…", action: #selector(installUpdateFromFolderAction), keyEquivalent: "")
         installFromFolder.target = self
         appMenu.addItem(installFromFolder)
+
+        let mcpServer = NSMenuItem(title: "MCP Server…", action: #selector(showMCPServerPanel), keyEquivalent: "m")
+        mcpServer.keyEquivalentModifierMask = [.command, .shift]
+        mcpServer.target = self
+        appMenu.addItem(mcpServer)
 
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Toon Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -1265,6 +1271,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         )
         copilot.target = self
         helpMenu.addItem(copilot)
+
+        let helpMCP = NSMenuItem(
+            title: "MCP Server…",
+            action: #selector(showMCPServerPanel),
+            keyEquivalent: ""
+        )
+        helpMCP.target = self
+        helpMenu.addItem(helpMCP)
         NSApplication.shared.helpMenu = helpMenu
 
         NSApplication.shared.mainMenu = mainMenu
@@ -2021,6 +2035,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
             editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
+            editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
             twoDAnimationWindow = editor
         }
         clear3DSceneFor2DProduction()
@@ -3116,9 +3131,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
         editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
         editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
+        editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
         twoDAnimationWindow = editor
         clear3DSceneFor2DProduction()
         editor.show()
+    }
+
+    @objc private func showMCPServerPanel() {
+        let panel = MCPPanelWindow.shared
+        panel.isRunningProvider = { [weak self] in self?.mcpBridge != nil }
+        panel.startAction = { [weak self] in self?.startMCPBridge() }
+        panel.stopAction = { [weak self] in self?.stopMCPBridge() }
+        panel.show()
+    }
+
+    private func stopMCPBridge() {
+        mcpBridge?.stop()
+        mcpBridge = nil
+        statusMessage("MCP server stopped")
     }
 
     @objc private func revealStudioFolder() {

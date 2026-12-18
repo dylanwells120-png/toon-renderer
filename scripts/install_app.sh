@@ -39,6 +39,12 @@ rm -f "$STAGE/Contents/Resources/samples/sakerton_state_a_set01.glb"
 rm -f "$STAGE/Contents/Resources/library/sakerton_rigged.glb"
 cp "$REPO/scripts/app_update.sh" "$STAGE/Contents/Resources/update.sh"
 chmod +x "$STAGE/Contents/Resources/update.sh"
+# Bundle the MCP stdio helper so the in-app MCP panel can point clients at it.
+if [ ! -x "$REPO/.build/release/ToonStudioMCP" ]; then
+    swift build -c release --product ToonStudioMCP
+fi
+cp "$REPO/.build/release/ToonStudioMCP" "$STAGE/Contents/Resources/ToonStudioMCP"
+chmod +x "$STAGE/Contents/Resources/ToonStudioMCP"
 cp "$BUILD_DIR/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 # Remember which git commit this bundle was built from so the updater can
 # tell when the installed app is behind the repo.

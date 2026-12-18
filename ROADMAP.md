@@ -456,3 +456,17 @@ reported, never fatal. (4) MCP movie export reports real audio status
 silent; the plan-only response and app alert match. 10 new core tests
 in `TwoDExportSafetyTests`. Version 0.16.0 -> 0.17.1 build 26
 (parent may renumber when rebasing over Sheet 15).
+
+
+## Visible MCP controls and bundled MCP helper (0.18.0, 2026-12-18)
+
+Dylan: no MCP button, menu or setting was visible. Added App menu >
+MCP Server… (Cmd+Shift+M), Help > MCP Server…, and a network button in the
+2D toolbar. The MCP Server panel shows live bridge status, socket path and
+server command, copies a ready client config, reveals the MCP folder, and
+starts/stops the server. `install_app.sh` now bundles `ToonStudioMCP` at
+`Toon Studio.app/Contents/Resources/ToonStudioMCP` so the copied config
+works for DMG installs; source builds fall back to `.build/release/`. README
+and StudioGuide updated. Also removes a stray atomic-replace call in
+MovieExporter.swift from 0.17.1 that broke the build. Version
+0.17.1 -> 0.18.0 build 27.

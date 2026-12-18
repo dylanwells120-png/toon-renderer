@@ -20,6 +20,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Opens the Glass Lung template/guide (owned by the app delegate,
     /// which also handles opening template scenes / starting from it).
     var onShowTemplate: (() -> Void)?
+    /// Opens the app's MCP Server panel (status, config, start/stop).
+    var onShowMCP: (() -> Void)?
     private let copilotPanel = CopilotPanelWindow()
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
@@ -1496,6 +1498,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton(
                 "AI Copilot — request cels from an AI, blend/cleanup assists, director check",
                 symbol: "sparkles.rectangle.stack", #selector(showCopilot)),
+            makeButton(
+                "MCP Server — connect an AI assistant to this studio",
+                symbol: "network", #selector(showMCP)),
             makeTemplateButton(),
             makeHelpButton(),
         ])
@@ -2182,6 +2187,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             onShowTemplate()
         } else {
             GlassLungTemplateWindow.shared.show()
+        }
+    }
+
+    @objc private func showMCP() {
+        if let onShowMCP {
+            onShowMCP()
+        } else {
+            MCPPanelWindow.shared.show()
         }
     }
 

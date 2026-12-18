@@ -147,6 +147,8 @@ public enum StudioGuide {
             title: "AI control (MCP)",
             body: """
             Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Copilot requests are studio_2d_copilot_list_requests, studio_2d_copilot_get_request and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing). Live edits apply to the open 2D window with undo.
+
+            Open App menu > MCP Server… (or the network button in the 2D toolbar) to see whether the bridge is running, copy a ready client config, reveal the MCP folder, or start/stop the server. The installed app includes the ToonStudioMCP helper.
             """
         ),
         Section(

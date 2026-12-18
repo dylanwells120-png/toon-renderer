@@ -342,8 +342,6 @@ public enum MovieExporter {
         var mixParameters: [AVMutableAudioMixInputParameters] = []
         for source in audio {
             guard !isCancelled() else { throw MovieExporterError.cancelled }
-            try TwoDAtomicReplace.replace(
-                temporary: finalTempURL, destination: outputURL)
             let asset = AVURLAsset(url: source.url)
             let tracks = try await asset.loadTracks(withMediaType: .audio)
             guard let sourceTrack = tracks.first else {

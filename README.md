@@ -336,7 +336,7 @@ Build a drag-to-install disk image with one command:
 
 ```sh
 scripts/build_dmg.sh
-open dist/"Toon Studio-0.15.0.dmg"
+open dist/"Toon Studio-0.18.0.dmg"
 ```
 
 The DMG holds one **Toon Studio** folder with `Toon Studio.app` and ready
@@ -484,22 +484,29 @@ and rendering actions, plus project, animation, and view commands.
 
 ### MCP control
 
+Open **App menu > MCP Server…** (or **Help > MCP Server…**, or the
+**network** button in the 2D toolbar). The panel shows whether the live
+bridge is running, the socket path, the server command, and buttons to copy
+the client config, reveal the MCP folder, and start or stop the server.
+
 Toon Studio provides an MCP stdio server with two modes:
 
-- **Live app:** start Toon Studio, then configure the MCP client to launch
-  `.build/release/ToonStudioMCP`. Build it first with
-  `swift build -c release`. The server forwards tools to the running app.
+- **Live app:** the bridge starts with the app. Use **Copy Client Config**
+  in the MCP Server panel, paste it into your MCP client, and keep Toon
+  Studio open. The installed app bundles the helper at
+  `Toon Studio.app/Contents/Resources/ToonStudioMCP`. Source builds can use
+  `.build/release/ToonStudioMCP` (`swift build -c release`).
 - **Headless:** add `--headless` to the server arguments. It opens scene and
   episode files itself and supports timeline changes, shot management, asset
   import and Metal still/sequence rendering without opening a window.
 
-Example client configuration:
+Example client configuration (the panel copies the exact path):
 
 ```json
 {
   "mcpServers": {
     "toon-studio": {
-      "command": "/Users/you/Developer/toon-renderer/.build/release/ToonStudioMCP",
+      "command": "/Applications/Toon Studio/Toon Studio.app/Contents/Resources/ToonStudioMCP",
       "args": []
     }
   }
