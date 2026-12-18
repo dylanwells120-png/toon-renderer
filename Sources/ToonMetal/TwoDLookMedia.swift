@@ -1,0 +1,743 @@
+import AVFoundation
+import CoreGraphics
+import CoreImage
+import Foundation
+import ImageIO
+import ToonCore
+import UniformTypeIdentifiers
+
+// MARK: - Glass Lung look pipeline (macOS media side)
+//
+// Core (ToonCore) owns the plans and math: which frames to pull from a
+// clip, how a production sheet slices, camera/parallax transforms, and
+// deterministic grain/weave/grade. This file is the macOS execution:
+// AVFoundation frame extraction, sheet panel cropping, offscreen
+// CoreGraphics rendering of a 2D document (raster cels, true fills,
+// camera, film look), PNG sequence + MP4 export. Both the live app and
+// the headless MCP executor call this, so headless import/export really
+// renders — it does not need AppKit.
+
+public enum TwoDLookMediaError: Error, LocalizedError {
+    case invalidVideo(URL)
+    case invalidImage(URL)
+    case extractionFailed(String)
+    case renderFailed(String)
+    case outputExists(URL)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidVideo(let url): "Could not read a video track from \(url.path)"
+        case .invalidImage(let url): "Could not read an image from \(url.path)"
+        case .extractionFailed(let message): "Frame extraction failed: \(message)"
+        case .renderFailed(let message): "Movie render failed: \(message)"
+        case .outputExists(let url): "Output already exists: \(url.path) (pass overwrite=true)"
+        }
+    }
+}
+
+public enum TwoDLookMedia {
+
+    // MARK: Video-to-cel extraction
+
+    public struct VideoExtraction {
+        public var plan: TwoDVideoImportPlan
+        public var frameURLs: [URL]
+    }
+
+    /// Extracts drawings-on-twos PNGs from a clip into `directory`
+    /// (created if needed), following the core import plan.
+    public static func extractVideoFrames(
+        videoURL: URL,
+        into directory: URL,
+        baseName: String,
+        timelineFPS: Double,
+        drawingFPS: Double = 12,
+        startFrame: Int = 0
+    ) async throws -> VideoExtraction {
+        let asset = AVURLAsset(url: videoURL)
+        let duration = try await asset.load(.duration)
+        let seconds = CMTimeGetSeconds(duration)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard let track = tracks.first, seconds.isFinite, seconds > 0 else {
+            throw TwoDLookMediaError.invalidVideo(videoURL)
+        }
+        let nominalFPS = Double(try await track.load(.nominalFrameRate))
+        guard let plan = TwoDVideoImportPlan.plan(
+            sourceDurationSeconds: seconds,
+            sourceFPS: nominalFPS > 0 ? nominalFPS : 24,
+            timelineFPS: timelineFPS,
+            drawingFPS: drawingFPS,
+            startFrame: startFrame,
+            baseName: baseName
+        ) else {
+            throw TwoDLookMediaError.extractionFailed(
+                "duration \(seconds)s at drawing_fps \(drawingFPS) makes no plan")
+        }
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        // Half a source frame of tolerance: exact seeking is slow and can
+        // fail on inter-frame codecs; the plan already samples mid-slice.
+        let tolerance = CMTime(seconds: 0.5 / max(nominalFPS, 1), preferredTimescale: 60_000)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        var urls: [URL] = []
+        for drawing in plan.drawings {
+            let time = CMTime(
+                seconds: drawing.sourceTimeSeconds, preferredTimescale: 60_000)
+            let image: CGImage
+            do {
+                image = try await generator.image(at: time).image
+            } catch {
+                throw TwoDLookMediaError.extractionFailed(
+                    "frame \(drawing.index) at \(drawing.sourceTimeSeconds)s: \(error.localizedDescription)")
+            }
+            let url = directory.appendingPathComponent(drawing.fileName)
+            try writePNG(image, to: url)
+            urls.append(url)
+        }
+        return VideoExtraction(plan: plan, frameURLs: urls)
+    }
+
+    // MARK: Production-sheet slicing
+
+    /// Crops a production sheet into panel PNGs in reading order.
+    public static func sliceSheet(
+        imageURL: URL,
+        into directory: URL,
+        baseName: String,
+        slicing: TwoDSheetSlicing
+    ) throws -> [URL] {
+        guard slicing.isValid else {
+            throw TwoDLookMediaError.extractionFailed("sheet slicing geometry is invalid")
+        }
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw TwoDLookMediaError.invalidImage(imageURL)
+        }
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        let names = slicing.panelFileNames(baseName: baseName)
+        var urls: [URL] = []
+        for (panel, name) in zip(slicing.panels(), names) {
+            let rect = panel.pixelRect(imageWidth: image.width, imageHeight: image.height)
+            let cropRect = CGRect(
+                x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+            guard let cropped = image.cropping(to: cropRect) else {
+                throw TwoDLookMediaError.extractionFailed(
+                    "panel \(panel.index + 1) crop failed")
+            }
+            let url = directory.appendingPathComponent(name)
+            try writePNG(cropped, to: url)
+            urls.append(url)
+        }
+        return urls
+    }
+
+    public static func writePNG(_ image: CGImage, to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw TwoDLookMediaError.renderFailed("could not create \(url.path)")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw TwoDLookMediaError.renderFailed("could not write \(url.path)")
+        }
+    }
+
+    // MARK: Offscreen frame rendering
+
+    /// Renders one timeline frame: background, flattened visible layers
+    /// (mirror/lag resolved), raster cels, true fills with two-tone
+    /// shade, strokes, camera + parallax, then the film look (weave,
+    /// halation glow, grade tint, vignette, grain).
+    public static func renderFrame(
+        document: TwoDAnimationDocument,
+        frame: Int,
+        width: Int,
+        height: Int,
+        documentDirectory: URL?,
+        imageCache: inout [String: CGImage]
+    ) -> CGImage? {
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        let look = document.look
+        let scaleX = Double(width) / Double(max(document.width, 1))
+        let scaleY = Double(height) / Double(max(document.height, 1))
+        let weave = look.weaveOffset(frame: frame)
+
+        // Stage point (y down) -> output point (CG y up), with weave.
+        func output(_ stage: TwoDPoint) -> CGPoint {
+            CGPoint(
+                x: (Double(stage.x) + Double(weave.x)) * scaleX,
+                y: Double(height) - (Double(stage.y) + Double(weave.y)) * scaleY
+            )
+        }
+
+        let background = look.graded(document.backgroundColor)
+        context.setFillColor(red: CGFloat(background.x), green: CGFloat(background.y),
+                             blue: CGFloat(background.z), alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        for entry in document.flattenedLayers where entry.layer.isVisible {
+            let layer = entry.layer
+            guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: frame)
+            else { continue }
+            // Full point mapping for this layer: local -> world (cutout
+            // parents) -> camera with parallax -> output pixels.
+            func map(_ point: TwoDPoint) -> CGPoint {
+                let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame)
+                    ?? point
+                let camera = document.cameraPoint(
+                    world, parallaxFactor: layer.parallaxFactor, atFrame: frame)
+                return output(camera)
+            }
+            let unit = hypot(
+                map(TwoDPoint(1, 0)).x - map(.zero).x,
+                map(TwoDPoint(1, 0)).y - map(.zero).y
+            )
+            let opacity = CGFloat(layer.opacity)
+
+            // Raster cels under paint.
+            for raster in cel.images {
+                guard let image = loadImage(
+                    path: raster.filePath,
+                    documentDirectory: documentDirectory,
+                    cache: &imageCache
+                ) else { continue }
+                // Affine from stage coords to output, derived from the
+                // point mapping (camera/layer transforms are affine).
+                let origin = map(.zero)
+                let xAxis = map(TwoDPoint(1, 0))
+                let yAxis = map(TwoDPoint(0, 1))
+                let affine = CGAffineTransform(
+                    a: xAxis.x - origin.x, b: xAxis.y - origin.y,
+                    c: yAxis.x - origin.x, d: yAxis.y - origin.y,
+                    tx: origin.x, ty: origin.y
+                )
+                context.saveGState()
+                context.concatenate(affine)
+                context.setAlpha(opacity * CGFloat(raster.opacity))
+                // Local flip so the image is upright in y-down stage space.
+                context.translateBy(
+                    x: CGFloat(raster.position.x),
+                    y: CGFloat(raster.position.y + raster.size.y))
+                context.scaleBy(x: 1, y: -1)
+                context.draw(image, in: CGRect(
+                    x: 0, y: 0,
+                    width: CGFloat(raster.size.x), height: CGFloat(raster.size.y)))
+                context.restoreGState()
+            }
+
+            // True paint fills: shade copy offset first, then main fill.
+            for fill in cel.fills {
+                if let shade = fill.shadeColor {
+                    drawPolygon(
+                        fill.points.map {
+                            TwoDPoint($0.x + fill.shadeOffset.x,
+                                      $0.y + fill.shadeOffset.y)
+                        },
+                        color: look.graded(shade), opacity: opacity,
+                        map: map, context: context)
+                }
+                drawPolygon(
+                    fill.points, color: look.graded(fill.color),
+                    opacity: opacity, map: map, context: context)
+            }
+
+            // Ink strokes on top.
+            for stroke in cel.strokes where !stroke.points.isEmpty {
+                let color = look.graded(stroke.color)
+                context.setStrokeColor(
+                    red: CGFloat(color.x), green: CGFloat(color.y),
+                    blue: CGFloat(color.z),
+                    alpha: CGFloat(color.w) * opacity)
+                context.setLineWidth(max(CGFloat(stroke.width) * unit, 0.5))
+                context.beginPath()
+                context.move(to: map(stroke.points[0]))
+                if stroke.points.count == 1 {
+                    context.addLine(to: map(stroke.points[0]))
+                } else {
+                    for point in stroke.points.dropFirst() {
+                        context.addLine(to: map(point))
+                    }
+                }
+                context.strokePath()
+            }
+        }
+
+        guard let scene = context.makeImage() else { return nil }
+        return applyLook(scene, look: look, frame: frame, width: width, height: height)
+    }
+
+    private static func drawPolygon(
+        _ points: [TwoDPoint],
+        color: Vec4,
+        opacity: CGFloat,
+        map: (TwoDPoint) -> CGPoint,
+        context: CGContext
+    ) {
+        guard points.count >= 3 else { return }
+        context.setFillColor(
+            red: CGFloat(color.x), green: CGFloat(color.y),
+            blue: CGFloat(color.z), alpha: CGFloat(color.w) * opacity)
+        context.beginPath()
+        context.move(to: map(points[0]))
+        for point in points.dropFirst() { context.addLine(to: map(point)) }
+        context.closePath()
+        context.fillPath()
+    }
+
+    private static func loadImage(
+        path: String,
+        documentDirectory: URL?,
+        cache: inout [String: CGImage]
+    ) -> CGImage? {
+        if let cached = cache[path] { return cached }
+        let url: URL
+        if path.hasPrefix("/") {
+            url = URL(fileURLWithPath: path)
+        } else if let documentDirectory {
+            url = documentDirectory.appendingPathComponent(path)
+        } else {
+            return nil
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        cache[path] = image
+        return image
+    }
+
+    /// Halation (blurred screen-blend glow), teal/amber grade tint,
+    /// vignette, and deterministic grain over the rendered scene.
+    private static func applyLook(
+        _ scene: CGImage,
+        look: TwoDFilmLook,
+        frame: Int,
+        width: Int,
+        height: Int
+    ) -> CGImage {
+        guard look.isEnabled,
+              let context = CGContext(
+                data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return scene }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.draw(scene, in: rect)
+
+        if look.halationAmount > 0 {
+            let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+            let input = CIImage(cgImage: scene)
+            if let blur = CIFilter(name: "CIGaussianBlur") {
+                blur.setValue(input, forKey: kCIInputImageKey)
+                blur.setValue(max(Double(width) / 240, 2), forKey: kCIInputRadiusKey)
+                if let output = blur.outputImage,
+                   let glow = ciContext.createCGImage(
+                       output, from: CGRect(x: 0, y: 0, width: width, height: height)) {
+                    context.saveGState()
+                    context.setBlendMode(.screen)
+                    context.setAlpha(CGFloat(look.halationAmount) * 0.45)
+                    context.draw(glow, in: rect)
+                    context.restoreGState()
+                }
+            }
+        }
+
+        if look.gradeAmount > 0 {
+            // Split-tone approximation over the per-color core grade:
+            // teal wash in soft-light + a whisper of sodium amber.
+            context.saveGState()
+            context.setBlendMode(.softLight)
+            let teal = GlassLungPalette.color(named: "teal-grey")?.vec4
+                ?? Vec4(0.18, 0.35, 0.37, 1)
+            context.setFillColor(
+                red: CGFloat(teal.x), green: CGFloat(teal.y), blue: CGFloat(teal.z),
+                alpha: CGFloat(look.gradeAmount) * 0.55)
+            context.fill(rect)
+            let amber = GlassLungPalette.color(named: "sodium-amber")?.vec4
+                ?? Vec4(0.85, 0.6, 0.24, 1)
+            context.setFillColor(
+                red: CGFloat(amber.x), green: CGFloat(amber.y), blue: CGFloat(amber.z),
+                alpha: CGFloat(look.gradeAmount) * 0.22)
+            context.fill(rect)
+            context.restoreGState()
+        }
+
+        if look.vignetteAmount > 0 {
+            let colors = [
+                CGColor(red: 0, green: 0, blue: 0, alpha: 0),
+                CGColor(red: 0, green: 0, blue: 0,
+                        alpha: CGFloat(look.vignetteAmount) * 0.85),
+            ] as CFArray
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors, locations: [0.55, 1]) {
+                context.drawRadialGradient(
+                    gradient,
+                    startCenter: CGPoint(x: width / 2, y: height / 2), startRadius: 0,
+                    endCenter: CGPoint(x: width / 2, y: height / 2),
+                    endRadius: CGFloat(max(width, height)) * 0.72,
+                    options: [.drawsAfterEndLocation])
+            }
+        }
+
+        if look.grainAmount > 0, let grain = grainImage(
+            look: look, frame: frame, width: min(width, 640), height: min(height, 360)) {
+            context.saveGState()
+            context.setBlendMode(.overlay)
+            context.setAlpha(CGFloat(look.grainAmount) * 0.6)
+            context.interpolationQuality = .none
+            context.draw(grain, in: rect)
+            context.restoreGState()
+        }
+
+        return context.makeImage() ?? scene
+    }
+
+    private static func grainImage(
+        look: TwoDFilmLook, frame: Int, width: Int, height: Int
+    ) -> CGImage? {
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let value = UInt8(max(0, min(255,
+                    Int((0.5 + look.grainValue(frame: frame, x: x, y: y) * 0.5) * 255))))
+                let index = (y * width + x) * 4
+                pixels[index] = value
+                pixels[index + 1] = value
+                pixels[index + 2] = value
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false,
+            intent: .defaultIntent)
+    }
+
+    // MARK: Movie export (PNG sequence + MP4)
+
+    public struct MovieExport {
+        public var plan: TwoDMovieExportPlan
+        public var movieURL: URL
+        public var frameURLs: [URL]
+    }
+
+    /// Renders every planned frame to PNGs in `framesDirectory`, then
+    /// encodes an H.264 MP4 at `movieURL`. No audio track (out of scope
+    /// this batch; add sound in an editor or a later audio pass).
+    public static func exportMovie(
+        document: TwoDAnimationDocument,
+        plan: TwoDMovieExportPlan,
+        movieURL: URL,
+        framesDirectory: URL,
+        documentDirectory: URL?,
+        overwrite: Bool = false
+    ) throws -> MovieExport {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: movieURL.path) {
+            guard overwrite else { throw TwoDLookMediaError.outputExists(movieURL) }
+            try fileManager.removeItem(at: movieURL)
+        }
+        try fileManager.createDirectory(
+            at: framesDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(
+            at: movieURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        var cache: [String: CGImage] = [:]
+        var images: [CGImage] = []
+        var frameURLs: [URL] = []
+        for frame in plan.frameNumbers {
+            guard let image = renderFrame(
+                document: document, frame: frame,
+                width: plan.width, height: plan.height,
+                documentDirectory: documentDirectory, imageCache: &cache
+            ) else {
+                throw TwoDLookMediaError.renderFailed("frame \(frame) did not render")
+            }
+            let url = framesDirectory.appendingPathComponent(
+                plan.fileName(forFrame: frame))
+            try writePNG(image, to: url)
+            images.append(image)
+            frameURLs.append(url)
+        }
+        try writeMP4(
+            images: images, fps: plan.fps,
+            width: plan.width, height: plan.height, to: movieURL)
+        return MovieExport(plan: plan, movieURL: movieURL, frameURLs: frameURLs)
+    }
+
+    private static func writeMP4(
+        images: [CGImage], fps: Double, width: Int, height: Int, to url: URL
+    ) throws {
+        let writer: AVAssetWriter
+        do {
+            writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        } catch {
+            throw TwoDLookMediaError.renderFailed(error.localizedDescription)
+        }
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: max(width * height * Int(fps * 0.08), 1_000_000),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+                kCVPixelBufferCGImageCompatibilityKey as String: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+            ])
+        guard writer.canAdd(input) else {
+            throw TwoDLookMediaError.renderFailed("video input is not supported")
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw TwoDLookMediaError.renderFailed(
+                writer.error?.localizedDescription ?? "writer start failed")
+        }
+        writer.startSession(atSourceTime: .zero)
+        for (index, image) in images.enumerated() {
+            while !input.isReadyForMoreMediaData {
+                if writer.status == .failed {
+                    throw TwoDLookMediaError.renderFailed(
+                        writer.error?.localizedDescription ?? "writer failed")
+                }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            guard let pool = adaptor.pixelBufferPool else {
+                throw TwoDLookMediaError.renderFailed("no pixel buffer pool")
+            }
+            var buffer: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(
+                kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess,
+                  let buffer else {
+                throw TwoDLookMediaError.renderFailed("pixel buffer creation failed")
+            }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            let context = CGContext(
+                data: CVPixelBufferGetBaseAddress(buffer),
+                width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+                    | CGImageAlphaInfo.premultipliedFirst.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            let time = CMTime(seconds: Double(index) / fps, preferredTimescale: 60_000)
+            guard adaptor.append(buffer, withPresentationTime: time) else {
+                throw TwoDLookMediaError.renderFailed(
+                    writer.error?.localizedDescription ?? "frame append failed")
+            }
+        }
+        input.markAsFinished()
+        let semaphore = DispatchSemaphore(value: 0)
+        writer.finishWriting { semaphore.signal() }
+        semaphore.wait()
+        guard writer.status == .completed else {
+            throw TwoDLookMediaError.renderFailed(
+                writer.error?.localizedDescription ?? "movie finalization failed")
+        }
+    }
+}
+
+// MARK: - MCP media-tool runner (shared by live app + headless executor)
+
+/// Intercepts the look-pipeline tools that need real media work.
+/// Returns nil when the tool is not a media tool, or when no file path
+/// was given (the core session then returns its plan-only result).
+public enum TwoDLookToolRunner {
+    public static func run(
+        tool: String,
+        arguments: [String: Any],
+        session: inout TwoDStudioSession
+    ) async throws -> Any? {
+        switch tool {
+        case "studio_2d_import_video":
+            guard let path = string(arguments, "path") else { return nil }
+            return try await importVideo(path: path, arguments: arguments, session: &session)
+        case "studio_2d_import_sheet":
+            guard let path = string(arguments, "path") else { return nil }
+            return try importSheet(path: path, arguments: arguments, session: &session)
+        case "studio_2d_export_movie":
+            guard let path = string(arguments, "path") else { return nil }
+            return try exportMovie(path: path, arguments: arguments, session: &session)
+        default:
+            return nil
+        }
+    }
+
+    private static func importVideo(
+        path: String, arguments: [String: Any], session: inout TwoDStudioSession
+    ) async throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let videoURL = try absoluteURL(path)
+        let baseName = string(arguments, "base_name")
+            ?? videoURL.deletingPathExtension().lastPathComponent
+        let directory = try outputDirectory(arguments, session: session, fallback: videoURL)
+        let extraction = try await TwoDLookMedia.extractVideoFrames(
+            videoURL: videoURL,
+            into: directory,
+            baseName: baseName,
+            timelineFPS: document.fps,
+            drawingFPS: double(arguments, "drawing_fps") ?? 12,
+            startFrame: int(arguments, "frame") ?? document.startFrame
+        )
+        var forwarded = arguments
+        forwarded["extracted_paths"] = extraction.frameURLs.map(\.path)
+        forwarded["duration_seconds"] = extraction.plan.sourceDurationSeconds
+        forwarded["source_fps"] = extraction.plan.sourceFPS
+        forwarded["base_name"] = baseName
+        if forwarded["layer"] == nil, forwarded["layer_id"] == nil {
+            forwarded["layer"] = document.layers.last?.name
+        }
+        var result = try session.execute(
+            tool: "studio_2d_import_video", arguments: forwarded) as? [String: Any] ?? [:]
+        result["video_path"] = videoURL.path
+        result["frames_directory"] = directory.path
+        result["source_duration_seconds"] = extraction.plan.sourceDurationSeconds
+        return result
+    }
+
+    private static func importSheet(
+        path: String, arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let imageURL = try absoluteURL(path)
+        let baseName = string(arguments, "base_name")
+            ?? imageURL.deletingPathExtension().lastPathComponent
+        let directory = try outputDirectory(arguments, session: session, fallback: imageURL)
+        let slicing = TwoDSheetSlicing(
+            columns: int(arguments, "columns") ?? 4,
+            rows: int(arguments, "rows") ?? 3,
+            marginX: double(arguments, "margin_x") ?? 0.02,
+            marginY: double(arguments, "margin_y") ?? 0.02,
+            headerFraction: double(arguments, "header_fraction") ?? 0.09,
+            labelFraction: double(arguments, "label_fraction") ?? 0.16,
+            gutterFraction: double(arguments, "gutter_fraction") ?? 0.04
+        )
+        let panelURLs = try TwoDLookMedia.sliceSheet(
+            imageURL: imageURL, into: directory,
+            baseName: baseName, slicing: slicing)
+        var forwarded = arguments
+        forwarded["extracted_paths"] = panelURLs.map(\.path)
+        if forwarded["layer"] == nil, forwarded["layer_id"] == nil {
+            forwarded["layer"] = document.layers.last?.name
+        }
+        var result = try session.execute(
+            tool: "studio_2d_import_sheet", arguments: forwarded) as? [String: Any] ?? [:]
+        result["sheet_path"] = imageURL.path
+        result["panels_directory"] = directory.path
+        return result
+    }
+
+    private static func exportMovie(
+        path: String, arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid("no 2D document is open")
+        }
+        let movieURL = try absoluteURL(path)
+        guard let plan = TwoDMovieExportPlan.plan(
+            document: document,
+            startFrame: int(arguments, "start_frame"),
+            endFrame: int(arguments, "end_frame"),
+            width: int(arguments, "width"),
+            height: int(arguments, "height")
+        ) else {
+            throw TwoDSceneBuilderError.invalid(
+                "movie export range/size is invalid (width/height must be even)")
+        }
+        let framesDirectory: URL
+        if let framesPath = string(arguments, "frames_directory") {
+            framesDirectory = try absoluteURL(framesPath)
+        } else {
+            framesDirectory = movieURL.deletingLastPathComponent()
+                .appendingPathComponent(
+                    movieURL.deletingPathExtension().lastPathComponent + "-frames")
+        }
+        let export = try TwoDLookMedia.exportMovie(
+            document: document, plan: plan, movieURL: movieURL,
+            framesDirectory: framesDirectory,
+            documentDirectory: session.documentURL?.deletingLastPathComponent(),
+            overwrite: bool(arguments, "overwrite") ?? false
+        )
+        return [
+            "status": "exported",
+            "movie_path": export.movieURL.path,
+            "frames_directory": framesDirectory.path,
+            "frames": export.frameURLs.count,
+            "fps": plan.fps,
+            "width": plan.width,
+            "height": plan.height,
+            "duration_seconds": plan.durationSeconds,
+            "audio": "none (silent MP4; add sound in an editor)",
+        ] as [String: Any]
+    }
+
+    /// Extracted PNGs land beside the .toon2d (stored by filename in the
+    /// document) unless output_directory says otherwise.
+    private static func outputDirectory(
+        _ arguments: [String: Any], session: TwoDStudioSession, fallback: URL
+    ) throws -> URL {
+        if let path = string(arguments, "output_directory") {
+            return try absoluteURL(path)
+        }
+        if let documentURL = session.documentURL {
+            return documentURL.deletingLastPathComponent()
+        }
+        return fallback.deletingLastPathComponent()
+    }
+
+    private static func absoluteURL(_ path: String) throws -> URL {
+        guard path.hasPrefix("/") else {
+            throw TwoDSceneBuilderError.invalid("file paths must be absolute: \(path)")
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    private static func string(_ arguments: [String: Any], _ key: String) -> String? {
+        (arguments[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private static func int(_ arguments: [String: Any], _ key: String) -> Int? {
+        (arguments[key] as? NSNumber)?.intValue
+    }
+
+    private static func double(_ arguments: [String: Any], _ key: String) -> Double? {
+        (arguments[key] as? NSNumber)?.doubleValue
+    }
+
+    private static func bool(_ arguments: [String: Any], _ key: String) -> Bool? {
+        arguments[key] as? Bool
+    }
+}

@@ -372,6 +372,7 @@ public struct CelpackManifest: Codable, Equatable, Sendable {
         public var frame: Int
         public var holdFrames: Int
         public var strokeCount: Int
+        public var fillCount: Int
         public var imageFiles: [String]
     }
 
@@ -384,6 +385,7 @@ public struct CelpackManifest: Codable, Equatable, Sendable {
         public var opacity: Float
         public var followSourceLayerID: UUID?
         public var followDelayFrames: Int?
+        public var parallaxFactor: Float
         public var cels: [Cel]
     }
 
@@ -395,6 +397,8 @@ public struct CelpackManifest: Codable, Equatable, Sendable {
     public var fps: Double
     public var startFrame: Int
     public var endFrame: Int
+    public var cameraKeyframes: [TwoDCameraKeyframe]
+    public var look: TwoDFilmLook
     public var layers: [Layer]
     /// Every raster asset referenced by the document, sorted and de-duplicated.
     public var assetFiles: [String]
@@ -413,6 +417,7 @@ extension TwoDAnimationDocument {
                     frame: cel.frame,
                     holdFrames: max(hold, 1),
                     strokeCount: cel.strokes.count,
+                    fillCount: cel.fills.count,
                     imageFiles: cel.images.map(\.filePath)
                 )
             }
@@ -425,6 +430,7 @@ extension TwoDAnimationDocument {
                 opacity: layer.opacity,
                 followSourceLayerID: layer.follow?.sourceLayerID,
                 followDelayFrames: layer.follow?.delayFrames,
+                parallaxFactor: layer.parallaxFactor,
                 cels: cels
             )
         }
@@ -438,6 +444,8 @@ extension TwoDAnimationDocument {
             fps: fps,
             startFrame: startFrame,
             endFrame: endFrame,
+            cameraKeyframes: cameraKeyframes,
+            look: look,
             layers: layers,
             assetFiles: assets
         )

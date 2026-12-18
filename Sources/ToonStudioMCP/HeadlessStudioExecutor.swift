@@ -51,10 +51,18 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
         do {
             if TwoDStudioSession.toolNames.contains(tool) {
-                let result = try twoDSession.execute(
-                    tool: tool,
-                    arguments: try Self.jsonArguments(arguments)
-                )
+                let json = try Self.jsonArguments(arguments)
+                // Look-pipeline media tools (video/sheet import, movie
+                // export) run for real headless via AVFoundation +
+                // CoreGraphics; without a path they return core plans.
+                var mediaSession = twoDSession
+                if let media = try await TwoDLookToolRunner.run(
+                    tool: tool, arguments: json, session: &mediaSession
+                ) {
+                    twoDSession = mediaSession
+                    return try success(media)
+                }
+                let result = try twoDSession.execute(tool: tool, arguments: json)
                 return try success(result)
             }
             switch tool {

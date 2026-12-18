@@ -9,7 +9,7 @@ import Foundation
 // addressed by exact name or UUID string. Frames are timeline frames;
 // drawings on twos hold 2 frames at 24 fps.
 
-public struct TwoDStudioSession {
+public struct TwoDStudioSession: Sendable {
     public private(set) var document: TwoDAnimationDocument?
     public private(set) var documentURL: URL?
     public private(set) var isDirty: Bool
@@ -29,7 +29,19 @@ public struct TwoDStudioSession {
         "studio_2d_open", "studio_2d_save", "studio_2d_add_layer",
         "studio_2d_draw", "studio_2d_import_raster", "studio_2d_add_mirror_lag",
         "studio_2d_set_timing", "studio_2d_export_celpack", "studio_2d_build_scene",
+        "studio_2d_import_video", "studio_2d_import_sheet",
+        "studio_2d_set_camera", "studio_2d_set_look", "studio_2d_export_movie",
     ]
+
+    /// Adopts a document produced by a platform media step (video/sheet
+    /// extraction in the macOS executors) as the session document.
+    public mutating func adopt(
+        document: TwoDAnimationDocument, url: URL?, isDirty: Bool
+    ) {
+        self.document = document
+        documentURL = url
+        self.isDirty = isDirty
+    }
 
     /// Executes one 2D tool. Returns a JSON-ready value (dictionary, array
     /// or string) and throws with a caller-actionable message on failure.
@@ -64,6 +76,16 @@ public struct TwoDStudioSession {
         case "studio_2d_build_scene":
             try buildScene(arguments)
             return state()
+        case "studio_2d_set_camera":
+            return try setCamera(arguments)
+        case "studio_2d_set_look":
+            return try setLook(arguments)
+        case "studio_2d_import_video":
+            return try importVideo(arguments)
+        case "studio_2d_import_sheet":
+            return try importSheet(arguments)
+        case "studio_2d_export_movie":
+            return try exportMoviePlan(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -85,6 +107,7 @@ public struct TwoDStudioSession {
                 "parent_id": layer.parentID?.uuidString as Any? ?? NSNull(),
                 "visible": layer.isVisible,
                 "opacity": Double(layer.opacity),
+                "parallax": Double(layer.parallaxFactor),
                 "cels": layer.cels.sorted { $0.frame < $1.frame }.map { cel in
                     [
                         "frame": cel.frame,
@@ -92,6 +115,7 @@ public struct TwoDStudioSession {
                             forLayer: layer.id, atFrame: cel.frame
                         ) ?? 1,
                         "stroke_count": cel.strokes.count,
+                        "fill_count": cel.fills.count,
                         "image_files": cel.images.map(\.filePath),
                     ] as [String: Any]
                 },
@@ -118,6 +142,16 @@ public struct TwoDStudioSession {
             "start_frame": document.startFrame,
             "end_frame": document.endFrame,
             "coordinate_space": "stage pixels, origin top-left, x right, y down",
+            "camera_keyframes": document.cameraKeyframes.map { key in
+                [
+                    "frame": key.frame,
+                    "center": [Double(key.center.x), Double(key.center.y)],
+                    "zoom": Double(key.zoom),
+                    "rotation": Double(key.rotationDegrees),
+                    "interpolation": key.interpolation.rawValue,
+                ] as [String: Any]
+            },
+            "look": Self.lookDictionary(document.look),
             "layers": layers,
         ]
     }
@@ -251,6 +285,12 @@ public struct TwoDStudioSession {
         if let index = document.layers.firstIndex(where: { $0.id == id }) {
             document.layers[index].opacity = opacity
             document.layers[index].isVisible = Self.bool(arguments, "visible") ?? true
+            if let parallax = Self.double(arguments, "parallax") {
+                guard (0...2).contains(parallax) else {
+                    throw TwoDSceneBuilderError.invalid("parallax must be 0...2")
+                }
+                document.layers[index].parallaxFactor = Float(parallax)
+            }
             if Self.bool(arguments, "with_cel") ?? true {
                 document.layers[index].cels = [TwoDCel(frame: document.startFrame)]
             }
@@ -298,6 +338,7 @@ public struct TwoDStudioSession {
             "frame": frame,
             "hold_frames": document.exposureLength(forLayer: layerID, atFrame: frame) ?? hold,
             "strokes_added": added,
+            "artwork_added": added,
             "end_frame": document.endFrame,
         ]
     }
@@ -499,6 +540,249 @@ public struct TwoDStudioSession {
         isDirty = true
     }
 
+    private mutating func setCamera(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        if Self.bool(arguments, "clear") == true {
+            document.cameraKeyframes = []
+        } else {
+            guard let keysValue = arguments["keys"] ?? arguments["camera"] else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass keys: [{frame, center:[x,y], zoom, rotation, interpolation}] or clear=true")
+            }
+            let specs = try Self.decode(
+                [TwoDCameraKeySpec].self, fromJSONObject: keysValue, field: "keys")
+            // Grow the timeline to cover the move, like draw holds do.
+            if let last = specs.map(\.frame).max(), last > document.endFrame {
+                guard last <= TwoDAnimationDocument.maximumFrame else {
+                    throw TwoDSceneBuilderError.invalid("camera key frame is too large")
+                }
+                document.endFrame = last
+            }
+            let keys = try specs.map {
+                try $0.keyframe(stageWidth: document.width, stageHeight: document.height)
+            }
+            guard document.setCameraKeyframes(keys) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "camera keys must be unique-framed, valid, and inside the timeline")
+            }
+        }
+        if let parallax = arguments["layer_parallax"] as? [String: Any] {
+            for (reference, value) in parallax {
+                guard let number = (value as? NSNumber)?.doubleValue,
+                      (0...2).contains(number) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "layer_parallax values must be 0...2 (1 = with camera, 0.5 = background)")
+                }
+                let id = try document.layerID(namedOrID: reference)
+                if let index = document.layers.firstIndex(where: { $0.id == id }) {
+                    document.layers[index].parallaxFactor = Float(number)
+                }
+            }
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return state()
+    }
+
+    private mutating func setLook(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let look: TwoDFilmLook
+        if let value = arguments["look"] {
+            look = try Self.decode(TwoDLookSpec.self, fromJSONObject: value, field: "look").look()
+        } else if let preset = Self.string(arguments, "preset") {
+            look = try TwoDLookSpec.preset(preset).look()
+        } else {
+            // Flat settings object: {grain: 0.35, halation: 0.45, ...}
+            var settings: [String: Double] = [:]
+            for key in ["grain", "gate_weave", "halation", "vignette",
+                        "grade", "saturation", "contrast", "seed"] {
+                if let value = Self.double(arguments, key) { settings[key] = value }
+            }
+            guard !settings.isEmpty else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass look: \"glass-lung\" / \"none\" / {grain, gate_weave, halation, vignette, grade, saturation, contrast}")
+            }
+            look = try TwoDLookSpec.settings(settings).look()
+        }
+        document.look = look
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return ["look": Self.lookDictionary(look)]
+    }
+
+    static func lookDictionary(_ look: TwoDFilmLook) -> [String: Any] {
+        [
+            "enabled": look.isEnabled,
+            "grain": Double(look.grainAmount),
+            "seed": Int(look.grainSeed),
+            "gate_weave": Double(look.gateWeavePixels),
+            "halation": Double(look.halationAmount),
+            "vignette": Double(look.vignetteAmount),
+            "grade": Double(look.gradeAmount),
+            "saturation": Double(look.saturation),
+            "contrast": Double(look.contrast),
+        ]
+    }
+
+    /// Core import-video: with `extracted_paths` (PNGs already extracted
+    /// by the macOS executor) it imports them as cels on twos; without
+    /// them it returns the extraction plan only. The MCP executors on
+    /// macOS extract frames with AVFoundation, then call this.
+    private mutating func importVideo(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerReference = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id")
+        guard let layerReference else {
+            throw TwoDSceneBuilderError.invalid("pass layer (exact name) or layer_id")
+        }
+        let layerID = try document.layerID(namedOrID: layerReference)
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        let drawingFPS = Self.double(arguments, "drawing_fps") ?? 12
+        let duration = Self.double(arguments, "duration_seconds")
+        let sourceFPS = Self.double(arguments, "source_fps") ?? 24
+        let baseName = Self.string(arguments, "base_name") ?? "frame"
+        var plan: TwoDVideoImportPlan?
+        if let duration {
+            plan = TwoDVideoImportPlan.plan(
+                sourceDurationSeconds: duration, sourceFPS: sourceFPS,
+                timelineFPS: document.fps, drawingFPS: drawingFPS,
+                startFrame: frame, baseName: baseName)
+            guard plan != nil else {
+                throw TwoDSceneBuilderError.invalid(
+                    "duration_seconds/source_fps/drawing_fps are invalid for a video import plan")
+            }
+        }
+        guard let paths = (arguments["extracted_paths"] as? [Any])?
+            .compactMap({ $0 as? String }), !paths.isEmpty else {
+            guard let plan else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass path to a video file (macOS executor extracts it), or duration_seconds + source_fps for a plan, or extracted_paths")
+            }
+            return [
+                "status": "plan_only",
+                "note": "Frame extraction runs in the macOS app/headless executor (AVFoundation); this core session returned the plan only and imported nothing.",
+                "drawings": plan.drawings.count,
+                "hold_frames": plan.holdFrames,
+                "end_frame": plan.endFrame,
+                "plan": try Self.jsonObject(plan),
+            ]
+        }
+        let urls = try paths.map { try Self.absoluteURL($0) }
+        let stored = urls.map { storedPath(for: $0) }
+        let hold = plan?.holdFrames
+            ?? TwoDImportTiming(timelineFPS: document.fps, drawingFPS: drawingFPS).holdFrames
+        guard document.importRasterSequence(
+            filePaths: stored, toLayer: layerID,
+            startingAtFrame: frame, holdFrames: hold
+        ) else {
+            throw TwoDSceneBuilderError.invalid("could not import extracted video frames")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return [
+            "status": "imported",
+            "layer_id": layerID.uuidString,
+            "drawings": urls.count,
+            "hold_frames": hold,
+            "frame": frame,
+            "end_frame": document.endFrame,
+            "stored_paths": stored,
+        ]
+    }
+
+    /// Core import-sheet: same contract as import-video — extracted panel
+    /// PNGs import as cels on twos; otherwise returns slicing geometry.
+    private mutating func importSheet(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let layerReference = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id")
+        guard let layerReference else {
+            throw TwoDSceneBuilderError.invalid("pass layer (exact name) or layer_id")
+        }
+        let layerID = try document.layerID(namedOrID: layerReference)
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        let hold = Self.int(arguments, "hold") ?? 2
+        guard hold >= 1 else {
+            throw TwoDSceneBuilderError.invalid("hold must be at least 1 frame")
+        }
+        let slicing = TwoDSheetSlicing(
+            columns: Self.int(arguments, "columns") ?? 4,
+            rows: Self.int(arguments, "rows") ?? 3,
+            marginX: Self.double(arguments, "margin_x") ?? 0.02,
+            marginY: Self.double(arguments, "margin_y") ?? 0.02,
+            headerFraction: Self.double(arguments, "header_fraction") ?? 0.09,
+            labelFraction: Self.double(arguments, "label_fraction") ?? 0.16,
+            gutterFraction: Self.double(arguments, "gutter_fraction") ?? 0.04
+        )
+        guard slicing.isValid else {
+            throw TwoDSceneBuilderError.invalid("sheet slicing geometry is invalid")
+        }
+        guard let paths = (arguments["extracted_paths"] as? [Any])?
+            .compactMap({ $0 as? String }), !paths.isEmpty else {
+            return [
+                "status": "plan_only",
+                "note": "Panel cropping runs in the macOS app/headless executor; this core session returned slicing geometry only and imported nothing.",
+                "panels": slicing.panelCount,
+                "hold_frames": hold,
+                "panel_rects": try Self.jsonObject(slicing.panels()),
+                "file_names": slicing.panelFileNames(
+                    baseName: Self.string(arguments, "base_name") ?? "panel"),
+            ]
+        }
+        let urls = try paths.map { try Self.absoluteURL($0) }
+        let stored = urls.map { storedPath(for: $0) }
+        guard document.importRasterSequence(
+            filePaths: stored, toLayer: layerID,
+            startingAtFrame: frame, holdFrames: hold
+        ) else {
+            throw TwoDSceneBuilderError.invalid("could not import sheet panels")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return [
+            "status": "imported",
+            "layer_id": layerID.uuidString,
+            "panels": urls.count,
+            "hold_frames": hold,
+            "frame": frame,
+            "end_frame": document.endFrame,
+            "stored_paths": stored,
+        ]
+    }
+
+    /// Core export-movie: returns the render plan. Actual PNG/MP4
+    /// rendering needs AppKit/CoreGraphics, so the macOS executors
+    /// intercept this tool and render; core never fakes a movie file.
+    private func exportMoviePlan(_ arguments: [String: Any]) throws -> [String: Any] {
+        let document = try documentRequired()
+        guard let plan = TwoDMovieExportPlan.plan(
+            document: document,
+            startFrame: Self.int(arguments, "start_frame"),
+            endFrame: Self.int(arguments, "end_frame"),
+            width: Self.int(arguments, "width"),
+            height: Self.int(arguments, "height")
+        ) else {
+            throw TwoDSceneBuilderError.invalid(
+                "movie export range/size is invalid for this document")
+        }
+        return [
+            "status": "plan_only",
+            "note": "Movie rendering runs in the macOS app/headless executor; this core session returned the plan only and wrote no movie.",
+            "frames": plan.frameNumbers.count,
+            "fps": plan.fps,
+            "width": plan.width,
+            "height": plan.height,
+            "duration_seconds": plan.durationSeconds,
+            "first_file": plan.frameNumbers.first.map { plan.fileName(forFrame: $0) } ?? "",
+            "look": Self.lookDictionary(document.look),
+            "camera_keyframes": document.cameraKeyframes.count,
+        ]
+    }
+
     private func exportCelpack(_ arguments: [String: Any]) throws -> [String: Any] {
         let document = try documentRequired()
         let url = try Self.absoluteURL(Self.requiredString(arguments, "path"))
@@ -590,7 +874,14 @@ public struct TwoDStudioSession {
         field: String
     ) throws -> T {
         do {
-            let data = try JSONSerialization.data(withJSONObject: object)
+            // JSONSerialization requires a top-level array/object; wrap
+            // fragments (e.g. look: "glass-lung") so they decode too.
+            let wrapped: Any = (object is [Any] || object is [String: Any])
+                ? object : [object]
+            var data = try JSONSerialization.data(withJSONObject: wrapped)
+            if !(object is [Any] || object is [String: Any]) {
+                data = Data(data.dropFirst().dropLast())
+            }
             return try JSONDecoder().decode(type, from: data)
         } catch {
             throw TwoDSceneBuilderError.invalid(

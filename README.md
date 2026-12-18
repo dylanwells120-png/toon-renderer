@@ -43,8 +43,8 @@ redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
 and pivot if you need them. Save the stage as a `.toon2d` file. A 3D
 production starts a new project with the default scene as Shot 01; save it as
-a `.toonproj` file. Paint fills and PNG/movie rendering for 2D are not
-implemented yet.
+a `.toonproj` file. Paint fills, camera moves, a film look, and PNG/MP4 rendering for 2D are
+covered by the Glass Lung look pipeline below.
 
 ### Glass Lung production workflow (2D)
 
@@ -61,6 +61,29 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   *same* drawing and expression, only its timing lags — it never draws its
   own cels. Select the mirror layer and press the button again to change
   the delay.
+- **Import Video…** extracts a clip's frames as PNGs beside the `.toon2d`
+  and imports them as cels **on twos** (12 drawings/sec on the 24 fps
+  timeline). This is the fastest way to match the generated *Glass Lung*
+  videos exactly: their own frames become the drawings, ready to paint
+  over, retime, or hold.
+- **Import Sheet…** slices a 12-panel production sheet (4×3, header and
+  labels skipped) into panel PNGs beside the `.toon2d`, imported on twos
+  in reading order.
+- **Glass Lung Look** toggles the film finish: grain, gate weave,
+  halation glow, vignette, and a teal-shadows/amber-highlights grade.
+  The canvas previews grain/weave/vignette/grade (halation is a wash in
+  preview, a real blurred glow in export).
+- **Export Movie…** renders every frame to a PNG sequence
+  (`<movie>-frames/` beside the MP4) and encodes a silent H.264 MP4 with
+  raster cels, paint fills, camera/parallax, and the film look applied.
+  Add sound in an editor; 2D audio tracks are not in this batch.
+- Paint is real filled regions now (with an optional two-tone `shade`
+  offset), and colors accept Glass Lung palette names (`teal-grey`,
+  `sodium-amber`, `sickly-cyan`, `clock-red`, `kai-hair`, `kai-jacket`,
+  `mara-maroon`, …) anywhere hex works. Camera keyframes (center/zoom/
+  rotation, ease/linear/constant) plus per-layer parallax (background
+  0.5, foreground 1) give push-ins and multiplane moves; drawing with
+  the mouse stays accurate under a moved camera.
 - **Export Celpack…** writes a `.celpack` JSON manifest describing layers,
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
@@ -70,6 +93,12 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   `EpisodeManifest.glassLungEp01()` in `Sources/ToonCore/TwoDProduction.swift`,
   which also holds the on-twos import timing plan (`TwoDImportTiming`:
   which source frame becomes each 12 fps drawing on the 24 fps timeline).
+
+Look-pipeline workflow: **Import Video…** (clip → cels on twos) → paint /
+palette cleanup → camera push-in (`studio_2d_set_camera` or build-scene
+`camera` keys) → **Glass Lung Look** → **Export Movie…** (MP4 + PNGs).
+`samples/glass-lung-catwalk.toon2d` opens with a slow push-in, parallax
+layers, and the look already on — scrub it to see the finish.
 
 Character locks for the show: Kai has short messy dark black hair (never
 white/silver), Mara a short dark bob with a maroon suit, and the mirror
@@ -246,8 +275,10 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   Shapes: `line{from,to}`, `polyline`/`polygon{points:[[x,y],...]}`,
   `rectangle{x,y,width,height}`, `ellipse{center,radius_x,radius_y}`,
   `circle{center,radius}` — each with optional `color` (outline),
-  `fill` (scanline strokes under the outline; omit `color` for
-  fill-only) and `line_width` (default 4).
+  `fill` (true paint region under the outline, optional `shade` +
+  `shade_offset` two-tone shadow; omit `color` for fill-only) and
+  `line_width` (default 4). Colors also accept Glass Lung palette
+  names (`teal-grey`, `sodium-amber`, `kai-hair`, …).
 - `studio_2d_add_layer`, `studio_2d_set_timing` — layers, fps/frame
   range, and per-cel hold changes.
 - `studio_2d_import_raster` — one image, or a `paths` sequence held on
@@ -256,6 +287,22 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   layer's cel `delay_frames` later (default 3): the identical drawing
   and expression, only timing lags. Mirror layers cannot be drawn on.
 - `studio_2d_export_celpack` — `.celpack` JSON manifest export.
+- `studio_2d_import_video` — clip → PNG frames beside the `.toon2d` →
+  cels on twos (AVFoundation; live and headless). Without `path`,
+  returns the extraction plan only.
+- `studio_2d_import_sheet` — production sheet → panel PNGs → cels on
+  twos (configurable grid/margins/header). Without `path`, returns
+  slicing geometry only.
+- `studio_2d_set_camera` — camera keys
+  `[{frame, center:[x,y], zoom, rotation, interpolation}]` plus
+  `layer_parallax` multiplane factors.
+- `studio_2d_set_look` — `look: "glass-lung" | "none" | {grain,
+  gate_weave, halation, vignette, grade, saturation, contrast, seed}`.
+- `studio_2d_export_movie` — PNG sequence + silent H.264 MP4 with
+  fills/camera/look (live and headless). Without `path`, returns the
+  render plan only.
+- `studio_2d_build_scene` scenes may also carry `camera`, `look`, and
+  per-layer `parallax`.
 
 Worked example — the Glass Lung mirror scene in one `studio_2d_build_scene`
 call (Kai dark-haired, reflection lagging 3 frames with the same
@@ -600,8 +647,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 192 tests; macOS adds five MCP tests
-and five movie tests (202 total). They cover:
+The cross-platform `ToonCore` target has 204 tests; macOS adds five MCP tests
+and five movie tests (214 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -686,13 +733,26 @@ and builds do not verify runtime shader compilation or sustained performance):
     `studio_2d_build_scene` with the Glass Lung mirror example above (live:
     the 2D window should open showing the drawn scene; scrub frames and
     check the Mirror layer lags Kai by 3 frames), then
-    `studio_2d_open` on `samples/glass-lung-catwalk.toon2d`.
+    `studio_2d_open` on `samples/glass-lung-catwalk.toon2d` (it should
+    open with the Glass Lung look on; scrub frames 0→47 and check the
+    slow push-in, background parallax, grain and vignette).
+13. Look pipeline: in the 2D window, **Import Video…** one of the
+    generated Glass Lung clips onto a layer and check cels land on twos
+    with PNGs beside the `.toon2d`; **Import Sheet…** a production sheet
+    and check 12 panels in reading order; toggle **Glass Lung Look**;
+    **Export Movie…** and play the MP4 (silent) plus spot-check the
+    `-frames` PNGs for halation/grain. Repeat import/export headless
+    via MCP (`studio_2d_import_video`, `studio_2d_export_movie` with
+    paths) — both should really extract/render, not just plan.
 
 ## What was verified, and what was not
 
-The 192 cross-platform `ToonCore` tests pass on Linux (including the 2D
-scene-builder and `studio_2d_*` session logic shared by headless and live
-MCP); the macOS targets still need `swift test` / `swift build` on the Mac.
+The 204 cross-platform `ToonCore` tests pass on Linux (including the 2D
+scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
+palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
+plans — shared by headless and live MCP); the macOS targets still need
+`swift test` / `swift build` on the Mac, and the AVFoundation/CoreGraphics
+media path (`TwoDLookMedia`) needs the manual import/export checks above.
 These checks do not launch the app or exercise runtime
 Metal shader compilation. MCP initialization, tool discovery, a headless
 state call and clean stdin-close exit have been smoke-tested. Live GUI bridge

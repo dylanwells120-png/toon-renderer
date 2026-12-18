@@ -8,10 +8,11 @@ import Foundation
 // draws in (default stage 1920x1080). Colors are "#RRGGBB" / "#RRGGBBAA"
 // hex strings or [r, g, b] / [r, g, b, a] arrays with components 0...1.
 //
-// The stroke model has no native fill, so a shape `fill` is rendered as
-// horizontal scanline strokes spaced `fill_spacing` px apart (default 8),
-// drawn under the outline. It reads as a flat cel fill on stage and stays
-// ordinary editable strokes in the document.
+// A shape `fill` becomes a true filled polygon region (TwoDFill) drawn
+// under the outline, optionally with a two-tone `shade` copy offset by
+// `shade_offset`. `strokes()` still returns legacy scanline fill strokes
+// for callers that only handle strokes; the builder/session use
+// `artwork()` so documents carry real paint regions.
 
 public enum TwoDSceneBuilderError: Error, Equatable, LocalizedError {
     case invalid(String)
@@ -64,6 +65,9 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
                 components.count == 4 ? components[3] : 1
             )
         case .hex(let string):
+            if let palette = GlassLungPalette.color(named: string) {
+                return palette.vec4
+            }
             var text = string.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("#") { text.removeFirst() }
             guard text.count == 6 || text.count == 8,
@@ -115,6 +119,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     public var closed: Bool?
     public var color: TwoDColorValue?
     public var fill: TwoDColorValue?
+    /// Two-tone shade color for the fill (hard cel shadow).
+    public var shade: TwoDColorValue?
+    public var shadeOffset: [Float]?
     public var lineWidth: Float?
     public var fillSpacing: Float?
 
@@ -135,6 +142,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         closed: Bool? = nil,
         color: TwoDColorValue? = nil,
         fill: TwoDColorValue? = nil,
+        shade: TwoDColorValue? = nil,
+        shadeOffset: [Float]? = nil,
         lineWidth: Float? = nil,
         fillSpacing: Float? = nil
     ) {
@@ -154,6 +163,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         self.closed = closed
         self.color = color
         self.fill = fill
+        self.shade = shade
+        self.shadeOffset = shadeOffset
         self.lineWidth = lineWidth
         self.fillSpacing = fillSpacing
     }
@@ -162,7 +173,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         case type, points, from, to, x, y, width, height, center, radius
         case radiusX = "radius_x"
         case radiusY = "radius_y"
-        case segments, closed, color, fill
+        case segments, closed, color, fill, shade
+        case shadeOffset = "shade_offset"
         case lineWidth = "line_width"
         case strokeWidth = "stroke_width"
         case fillSpacing = "fill_spacing"
@@ -186,6 +198,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         closed = try container.decodeIfPresent(Bool.self, forKey: .closed)
         color = try container.decodeIfPresent(TwoDColorValue.self, forKey: .color)
         fill = try container.decodeIfPresent(TwoDColorValue.self, forKey: .fill)
+        shade = try container.decodeIfPresent(TwoDColorValue.self, forKey: .shade)
+        shadeOffset = try container.decodeIfPresent([Float].self, forKey: .shadeOffset)
         lineWidth = try container.decodeIfPresent(Float.self, forKey: .lineWidth)
             ?? container.decodeIfPresent(Float.self, forKey: .strokeWidth)
         fillSpacing = try container.decodeIfPresent(Float.self, forKey: .fillSpacing)
@@ -209,6 +223,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         try container.encodeIfPresent(closed, forKey: .closed)
         try container.encodeIfPresent(color, forKey: .color)
         try container.encodeIfPresent(fill, forKey: .fill)
+        try container.encodeIfPresent(shade, forKey: .shade)
+        try container.encodeIfPresent(shadeOffset, forKey: .shadeOffset)
         try container.encodeIfPresent(lineWidth, forKey: .lineWidth)
         try container.encodeIfPresent(fillSpacing, forKey: .fillSpacing)
     }
@@ -314,6 +330,57 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             throw TwoDSceneBuilderError.invalid("shape produced an invalid stroke")
         }
         return result
+    }
+
+    /// True paint artwork: fill becomes a filled polygon region (with
+    /// optional two-tone shade), outline stays a stroke. This is what
+    /// the scene builder and MCP draw store in the document.
+    public func artwork() throws -> (fills: [TwoDFill], strokes: [TwoDStroke]) {
+        let outline = try outlinePoints()
+        let width = lineWidth ?? 4
+        guard width.isFinite, width > 0, width <= 1000 else {
+            throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
+        }
+        var fills: [TwoDFill] = []
+        if let fill {
+            guard isAreaShape else {
+                throw TwoDSceneBuilderError.invalid(
+                    "fill only applies to polygon, rectangle, ellipse and circle shapes"
+                )
+            }
+            var offset = TwoDPoint(14, 18)
+            if let shadeOffset {
+                offset = try point(shadeOffset, field: "shade_offset")
+            }
+            let region = TwoDFill(
+                points: outline,
+                color: try fill.vec4(),
+                shadeColor: try shade?.vec4(),
+                shadeOffset: offset
+            )
+            guard region.isValid else {
+                throw TwoDSceneBuilderError.invalid("shape produced an invalid fill")
+            }
+            fills.append(region)
+        } else if shade != nil {
+            throw TwoDSceneBuilderError.invalid("shade requires a fill")
+        }
+        var strokes: [TwoDStroke] = []
+        if color != nil || fill == nil {
+            var points = outline
+            if isClosed, let first = points.first, points.last != first {
+                points.append(first)
+            }
+            strokes.append(TwoDStroke(
+                points: points,
+                color: try (color ?? .hex("#000000")).vec4(),
+                width: width
+            ))
+        }
+        guard strokes.allSatisfy(\.isValid) else {
+            throw TwoDSceneBuilderError.invalid("shape produced an invalid stroke")
+        }
+        return (fills, strokes)
     }
 
     private func point(_ pair: [Float]?, field: String) throws -> TwoDPoint {
@@ -457,6 +524,8 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
     /// by `delay_frames` — same drawing/expression, only timing lags.
     /// Lag layers draw no cels of their own.
     public var follow: TwoDLagSpec?
+    /// Multiplane depth 0...2 (1 = with camera, 0.5 = background).
+    public var parallax: Float?
     public var cels: [TwoDCelSpec]
 
     public init(
@@ -466,6 +535,7 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         opacity: Float? = nil,
         visible: Bool? = nil,
         follow: TwoDLagSpec? = nil,
+        parallax: Float? = nil,
         cels: [TwoDCelSpec] = []
     ) {
         self.name = name
@@ -474,11 +544,12 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         self.opacity = opacity
         self.visible = visible
         self.follow = follow
+        self.parallax = parallax
         self.cels = cels
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, kind, parent, opacity, visible, follow, cels
+        case name, kind, parent, opacity, visible, follow, parallax, cels
     }
 
     public init(from decoder: Decoder) throws {
@@ -489,7 +560,117 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         opacity = try container.decodeIfPresent(Float.self, forKey: .opacity)
         visible = try container.decodeIfPresent(Bool.self, forKey: .visible)
         follow = try container.decodeIfPresent(TwoDLagSpec.self, forKey: .follow)
+        parallax = try container.decodeIfPresent(Float.self, forKey: .parallax)
         cels = try container.decodeIfPresent([TwoDCelSpec].self, forKey: .cels) ?? []
+    }
+}
+
+public struct TwoDCameraKeySpec: Codable, Equatable, Sendable {
+    public var frame: Int
+    public var center: [Float]?
+    public var zoom: Float?
+    public var rotation: Float?
+    public var interpolation: String?
+
+    public init(frame: Int, center: [Float]? = nil, zoom: Float? = nil,
+                rotation: Float? = nil, interpolation: String? = nil) {
+        self.frame = frame; self.center = center; self.zoom = zoom
+        self.rotation = rotation; self.interpolation = interpolation
+    }
+
+    func keyframe(stageWidth: Int, stageHeight: Int) throws -> TwoDCameraKeyframe {
+        let centerPoint: TwoDPoint
+        if let center {
+            guard center.count == 2, center.allSatisfy(\.isFinite) else {
+                throw TwoDSceneBuilderError.invalid("camera center must be [x, y]")
+            }
+            centerPoint = TwoDPoint(center[0], center[1])
+        } else {
+            centerPoint = TwoDPoint(Float(stageWidth) / 2, Float(stageHeight) / 2)
+        }
+        let mode: KeyInterpolation
+        switch interpolation?.lowercased() ?? "ease" {
+        case "constant": mode = .constant
+        case "linear": mode = .linear
+        case "ease": mode = .ease
+        default:
+            throw TwoDSceneBuilderError.invalid(
+                "camera interpolation must be constant, linear or ease")
+        }
+        let key = TwoDCameraKeyframe(
+            frame: frame, center: centerPoint, zoom: zoom ?? 1,
+            rotationDegrees: rotation ?? 0, interpolation: mode)
+        guard key.isValid else {
+            throw TwoDSceneBuilderError.invalid("camera key at frame \(frame) is invalid (zoom 0.05...20)")
+        }
+        return key
+    }
+}
+
+/// Film look as written by an AI caller: "glass-lung", "none", or an
+/// object with any of grain, gate_weave, halation, vignette, grade,
+/// saturation, contrast, seed.
+public enum TwoDLookSpec: Codable, Equatable, Sendable {
+    case preset(String)
+    case settings([String: Double])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            self = .preset(string)
+        } else if let settings = try? container.decode([String: Double].self) {
+            self = .settings(settings)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "look must be \"glass-lung\", \"none\", or a settings object.")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .preset(let name): try container.encode(name)
+        case .settings(let settings): try container.encode(settings)
+        }
+    }
+
+    public func look() throws -> TwoDFilmLook {
+        switch self {
+        case .preset(let name):
+            switch name.lowercased().replacingOccurrences(of: "_", with: "-") {
+            case "glass-lung", "glasslung": return .glassLung
+            case "none", "clean", "off": return .none
+            default:
+                throw TwoDSceneBuilderError.invalid(
+                    "unknown look preset \"\(name)\" (use glass-lung or none, or a settings object)")
+            }
+        case .settings(let values):
+            var look = TwoDFilmLook.none
+            for (key, value) in values {
+                guard value.isFinite else {
+                    throw TwoDSceneBuilderError.invalid("look \(key) must be finite")
+                }
+                switch key {
+                case "grain", "grain_amount": look.grainAmount = Float(value)
+                case "seed", "grain_seed": look.grainSeed = UInt64(max(value, 0))
+                case "gate_weave", "gate_weave_pixels": look.gateWeavePixels = Float(value)
+                case "halation", "halation_amount": look.halationAmount = Float(value)
+                case "vignette", "vignette_amount": look.vignetteAmount = Float(value)
+                case "grade", "grade_amount": look.gradeAmount = Float(value)
+                case "saturation": look.saturation = Float(value)
+                case "contrast": look.contrast = Float(value)
+                default:
+                    throw TwoDSceneBuilderError.invalid(
+                        "unknown look setting \"\(key)\" (grain, gate_weave, halation, vignette, grade, saturation, contrast, seed)")
+                }
+            }
+            guard look.isValid else {
+                throw TwoDSceneBuilderError.invalid(
+                    "look settings out of range (grain/halation/vignette/grade 0...1, gate_weave 0...16, saturation/contrast 0...3)")
+            }
+            return look
+        }
     }
 }
 
@@ -505,6 +686,8 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
     public var startFrame: Int?
     public var endFrame: Int?
     public var backgroundColor: TwoDColorValue?
+    public var camera: [TwoDCameraKeySpec]?
+    public var look: TwoDLookSpec?
     public var layers: [TwoDLayerSpec]
 
     public init(
@@ -515,6 +698,8 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
         startFrame: Int? = nil,
         endFrame: Int? = nil,
         backgroundColor: TwoDColorValue? = nil,
+        camera: [TwoDCameraKeySpec]? = nil,
+        look: TwoDLookSpec? = nil,
         layers: [TwoDLayerSpec]
     ) {
         self.name = name
@@ -524,11 +709,13 @@ public struct TwoDSceneSpec: Codable, Equatable, Sendable {
         self.startFrame = startFrame
         self.endFrame = endFrame
         self.backgroundColor = backgroundColor
+        self.camera = camera
+        self.look = look
         self.layers = layers
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, width, height, fps, layers
+        case name, width, height, fps, layers, camera, look
         case startFrame = "start_frame"
         case endFrame = "end_frame"
         case backgroundColor = "background_color"
@@ -585,6 +772,13 @@ public enum TwoDSceneBuilder {
             }
         }
 
+        for key in spec.camera ?? [] {
+            guard key.frame >= startFrame else {
+                throw TwoDSceneBuilderError.invalid(
+                    "camera key frame \(key.frame) is before start_frame \(startFrame)")
+            }
+            endFrame = max(endFrame, key.frame)
+        }
         var document = TwoDAnimationDocument(
             name: spec.name,
             width: spec.width ?? 1920,
@@ -592,8 +786,18 @@ public enum TwoDSceneBuilder {
             fps: spec.fps ?? 24,
             startFrame: startFrame,
             endFrame: endFrame,
-            backgroundColor: try spec.backgroundColor?.vec4() ?? Vec4(1, 1, 1, 1)
+            backgroundColor: try spec.backgroundColor?.vec4() ?? Vec4(1, 1, 1, 1),
+            look: try spec.look?.look() ?? .none
         )
+        if let camera = spec.camera {
+            let keys = try camera.map {
+                try $0.keyframe(stageWidth: document.width, stageHeight: document.height)
+            }
+            guard document.setCameraKeyframes(keys) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "camera keys must be unique-framed and inside the scene range")
+            }
+        }
 
         // Create layers first so parent/follow name references resolve
         // regardless of list order, then fill in cels.
@@ -603,7 +807,8 @@ public enum TwoDSceneBuilder {
                 name: layerSpec.name,
                 kind: layerSpec.kind,
                 isVisible: layerSpec.visible ?? true,
-                opacity: layerSpec.opacity ?? 1
+                opacity: layerSpec.opacity ?? 1,
+                parallaxFactor: layerSpec.parallax ?? 1
             )
             idsByName[layerSpec.name] = layer.id
             document.layers.append(layer)
@@ -635,9 +840,12 @@ public enum TwoDSceneBuilder {
             }
             for celSpec in layerSpec.cels.sorted(by: { $0.frame < $1.frame }) {
                 var strokes: [TwoDStroke] = []
+                var fills: [TwoDFill] = []
                 for shape in celSpec.shapes {
                     do {
-                        strokes += try shape.strokes()
+                        let artwork = try shape.artwork()
+                        fills += artwork.fills
+                        strokes += artwork.strokes
                     } catch let error as TwoDSceneBuilderError {
                         throw TwoDSceneBuilderError.invalid(
                             "layer \"\(layerSpec.name)\" frame \(celSpec.frame): \(error.errorDescription ?? "bad shape")"
@@ -655,7 +863,7 @@ public enum TwoDSceneBuilder {
                         opacity: image.opacity ?? 1
                     )
                 }
-                let cel = TwoDCel(frame: celSpec.frame, strokes: strokes, images: images)
+                let cel = TwoDCel(frame: celSpec.frame, strokes: strokes, images: images, fills: fills)
                 guard document.setCel(cel, forLayer: document.layers[index].id) else {
                     throw TwoDSceneBuilderError.invalid(
                         "layer \"\(layerSpec.name)\" cel at frame \(celSpec.frame) could not be placed (check frames and image paths)"
@@ -734,7 +942,12 @@ extension TwoDAnimationDocument {
             )
         }
         var strokes: [TwoDStroke] = []
-        for shape in shapes { strokes += try shape.strokes() }
+        var fills: [TwoDFill] = []
+        for shape in shapes {
+            let artwork = try shape.artwork()
+            fills += artwork.fills
+            strokes += artwork.strokes
+        }
 
         var copy = self
         copy.endFrame = max(copy.endFrame, frame + hold - 1)
@@ -750,23 +963,25 @@ extension TwoDAnimationDocument {
                 id: existing?.id ?? UUID(),
                 frame: frame,
                 strokes: (existing?.strokes ?? []) + strokes,
-                images: existing?.images ?? []
+                images: existing?.images ?? [],
+                fills: (existing?.fills ?? []) + fills
             )
         case .replaceStrokes:
             cel = TwoDCel(
                 id: existing?.id ?? UUID(),
                 frame: frame,
                 strokes: strokes,
-                images: existing?.images ?? []
+                images: existing?.images ?? [],
+                fills: fills
             )
         case .replaceCel:
-            cel = TwoDCel(frame: frame, strokes: strokes)
+            cel = TwoDCel(frame: frame, strokes: strokes, fills: fills)
         }
         guard copy.setCel(cel, forLayer: id) else {
             throw TwoDSceneBuilderError.invalid("could not place cel at frame \(frame)")
         }
         try copy.validate()
         self = copy
-        return strokes.count
+        return strokes.count + fills.count
     }
 }

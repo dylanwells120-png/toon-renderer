@@ -209,17 +209,28 @@ extension TwoDSceneSpec {
             startFrame: 0,
             endFrame: 47,
             backgroundColor: wallDark,
+            // Slow push-in toward Kai and the glass floor, film finish on.
+            camera: [
+                TwoDCameraKeySpec(frame: 0, center: [960, 540], zoom: 1,
+                                  interpolation: "ease"),
+                TwoDCameraKeySpec(frame: 47, center: [900, 520], zoom: 1.18,
+                                  interpolation: "ease"),
+            ],
+            look: .preset("glass-lung"),
             layers: [
                 TwoDLayerSpec(
                     name: "Background - catwalk void",
+                    parallax: 0.55,
                     cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: background)]
                 ),
                 TwoDLayerSpec(
                     name: "Duplicate Hab-Unit - duplicate Kai asleep (dark hair)",
+                    parallax: 0.75,
                     cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: duplicateRoom)]
                 ),
                 TwoDLayerSpec(
                     name: "Glass floor panels",
+                    parallax: 0.9,
                     cels: [TwoDCelSpec(frame: 0, hold: 48, shapes: glassFloor)]
                 ),
                 TwoDLayerSpec(

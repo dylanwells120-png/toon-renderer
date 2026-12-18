@@ -2,6 +2,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import ToonCore
+import ToonMetal
 
 @MainActor
 final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
@@ -477,6 +478,97 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         markChanged()
     }
 
+    // MARK: Look pipeline actions
+
+    /// Runs a media tool (video/sheet import, movie export) through the
+    /// same runner the MCP executors use, off the main actor, then
+    /// applies the resulting document with undo.
+    private func runMediaTool(_ tool: String, arguments: [String: Any]) {
+        stopPlayback()
+        let session = TwoDStudioSession(
+            document: document, documentURL: documentURL, isDirty: isDirty)
+        Task { @MainActor in
+            do {
+                let outcome = try await Task.detached {
+                    var working = session
+                    let result = try await TwoDLookToolRunner.run(
+                        tool: tool, arguments: arguments, session: &working)
+                    return (result, working)
+                }.value
+                if let updated = outcome.1.document, updated != document {
+                    applyMCPDocument(
+                        updated, url: outcome.1.documentURL,
+                        isDirty: outcome.1.isDirty)
+                }
+                if tool == "studio_2d_export_movie",
+                   let result = outcome.0 as? [String: Any],
+                   let path = result["movie_path"] as? String {
+                    let alert = NSAlert()
+                    alert.messageText = "Movie Exported"
+                    alert.informativeText =
+                        "\(path)\nPNG frames are in the matching -frames folder. The MP4 is silent; add sound in an editor."
+                    alert.beginSheetModal(for: window)
+                }
+            } catch {
+                showError("Look Pipeline Failed", error.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func importVideo() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID })
+        else {
+            showError("No Layer Selected", "Select a layer before importing a video.")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a clip to import as cels on twos (12 drawings/sec)."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runMediaTool("studio_2d_import_video", arguments: [
+            "path": url.path, "layer": layer.name, "frame": currentFrame,
+        ])
+    }
+
+    @objc private func importSheet() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID })
+        else {
+            showError("No Layer Selected", "Select a layer before importing a sheet.")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a 12-panel production sheet to slice into cels on twos."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runMediaTool("studio_2d_import_sheet", arguments: [
+            "path": url.path, "layer": layer.name, "frame": currentFrame,
+        ])
+    }
+
+    @objc private func toggleGlassLungLook() {
+        let previous = document
+        document.look = document.look == .glassLung ? .none : .glassLung
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func exportMovie() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.nameFieldStringValue = "\(document.name).mp4"
+        if let documentURL {
+            panel.directoryURL = documentURL.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runMediaTool("studio_2d_export_movie", arguments: [
+            "path": url.path, "overwrite": true,
+        ])
+    }
+
     @objc private func exportCelpack() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
@@ -769,6 +861,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeButton("Add Mirror Lag", #selector(addMirrorLag)),
             makeButton("Export Celpack…", #selector(exportCelpack)),
         ]))
+        toolbar.addArrangedSubview(makeToolbarRow([
+            makeButton("Import Video…", #selector(importVideo)),
+            makeButton("Import Sheet…", #selector(importSheet)),
+            makeButton("Glass Lung Look", #selector(toggleGlassLungLook)),
+            makeButton("Export Movie…", #selector(exportMovie)),
+        ]))
         lagField.alignment = .center
         lagField.widthAnchor.constraint(equalToConstant: 40).isActive = true
         lagField.toolTip = "Mirror delay in frames (3 = the Glass Lung reflection lag)"
@@ -969,15 +1067,19 @@ private final class TwoDCanvasView: NSView {
         NSColor(calibratedWhite: 0.13, alpha: 1).setFill()
         bounds.fill()
         let rect = artboardRect
-        NSColor(srgbRed: CGFloat(document.backgroundColor.x),
-                green: CGFloat(document.backgroundColor.y),
-                blue: CGFloat(document.backgroundColor.z),
-                alpha: CGFloat(document.backgroundColor.w)).setFill()
+        let background = document.look.graded(document.backgroundColor)
+        NSColor(srgbRed: CGFloat(background.x),
+                green: CGFloat(background.y),
+                blue: CGFloat(background.z),
+                alpha: 1).setFill()
         rect.fill()
         NSColor(calibratedWhite: 0.55, alpha: 1).setStroke()
         NSBezierPath(rect: rect).stroke()
 
         guard rect.width > 0, rect.height > 0 else { return }
+        // Camera push-ins clip to the artboard like a real frame.
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: rect).addClip()
         if onionSkinEnabled, let selectedLayerID,
            let selected = document.layers.first(where: { $0.id == selectedLayerID }),
            selected.follow == nil {
@@ -1010,6 +1112,64 @@ private final class TwoDCanvasView: NSView {
                 tint: nil,
                 opacity: effectiveOpacity(for: layer.id)
             )
+        }
+        drawFilmLook(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Canvas approximation of the film finish: grade wash, vignette,
+    /// deterministic grain speckles. Halation glow is export-only
+    /// (blurred screen blend in TwoDLookMedia); weave is in the mapping.
+    private func drawFilmLook(in rect: NSRect) {
+        let look = document.look
+        guard look.isEnabled else { return }
+        if look.gradeAmount > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.compositingOperation = .softLight
+            NSColor(srgbRed: 0.18, green: 0.35, blue: 0.37,
+                    alpha: CGFloat(look.gradeAmount) * 0.55).setFill()
+            rect.fill()
+            NSColor(srgbRed: 0.85, green: 0.60, blue: 0.24,
+                    alpha: CGFloat(look.gradeAmount) * 0.22).setFill()
+            rect.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if look.halationAmount > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.compositingOperation = .screen
+            NSColor(srgbRed: 0.5, green: 0.83, blue: 0.85,
+                    alpha: CGFloat(look.halationAmount) * 0.07).setFill()
+            rect.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if look.vignetteAmount > 0 {
+            let gradient = NSGradient(colors: [
+                NSColor.black.withAlphaComponent(0),
+                NSColor.black.withAlphaComponent(CGFloat(look.vignetteAmount) * 0.85),
+            ])
+            gradient?.draw(
+                fromCenter: NSPoint(x: rect.midX, y: rect.midY), radius: 0,
+                toCenter: NSPoint(x: rect.midX, y: rect.midY),
+                radius: max(rect.width, rect.height) * 0.72,
+                options: [])
+        }
+        if look.grainAmount > 0 {
+            // Deterministic speckles: same frame, same grain as export.
+            let columns = 160
+            let rows = 90
+            let cellW = rect.width / CGFloat(columns)
+            let cellH = rect.height / CGFloat(rows)
+            for row in 0..<rows {
+                for column in 0..<columns {
+                    let value = look.grainValue(frame: currentFrame, x: column, y: row)
+                    let alpha = CGFloat(abs(value)) * CGFloat(look.grainAmount) * 0.16
+                    (value > 0 ? NSColor.white : NSColor.black)
+                        .withAlphaComponent(alpha).setFill()
+                    NSRect(x: rect.minX + CGFloat(column) * cellW,
+                           y: rect.minY + CGFloat(row) * cellH,
+                           width: cellW, height: cellH).fill()
+                }
+            }
         }
     }
 
@@ -1053,11 +1213,18 @@ private final class TwoDCanvasView: NSView {
         let location = convert(event.locationInWindow, from: nil)
         let rect = artboardRect
         guard rect.contains(location) else { return nil }
-        let worldPoint = TwoDPoint(
-            Float((location.x - rect.minX) / rect.width) * Float(document.width),
-            Float((location.y - rect.minY) / rect.height) * Float(document.height)
+        let weave = document.look.weaveOffset(frame: currentFrame)
+        let cameraPoint = TwoDPoint(
+            Float((location.x - rect.minX) / rect.width) * Float(document.width) - weave.x,
+            Float((location.y - rect.minY) / rect.height) * Float(document.height) - weave.y
         )
-        guard let selectedLayerID else { return worldPoint }
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID })
+        else { return cameraPoint }
+        // Undo camera/parallax so drawing lands where the cursor is.
+        let worldPoint = document.worldPoint(
+            fromCameraPoint: cameraPoint,
+            parallaxFactor: layer.parallaxFactor, atFrame: currentFrame)
         return document.localPoint(worldPoint, fromLayer: selectedLayerID, atFrame: currentFrame)
     }
 
@@ -1073,6 +1240,18 @@ private final class TwoDCanvasView: NSView {
         return layer.opacity * effectiveOpacity(for: parentID)
     }
 
+    /// Stage/world point -> canvas point through camera, parallax, weave.
+    private func viewPoint(world: TwoDPoint, layer: TwoDLayer, frame: Int) -> NSPoint {
+        let rect = artboardRect
+        let camera = document.cameraPoint(
+            world, parallaxFactor: layer.parallaxFactor, atFrame: frame)
+        let weave = document.look.weaveOffset(frame: frame)
+        return NSPoint(
+            x: rect.minX + CGFloat(camera.x + weave.x) / CGFloat(document.width) * rect.width,
+            y: rect.minY + CGFloat(camera.y + weave.y) / CGFloat(document.height) * rect.height
+        )
+    }
+
     private func drawCel(_ cel: TwoDCel, layer: TwoDLayer, frame: Int, tint: Vec4?) {
         let opacity = effectiveOpacity(for: layer.id)
         if tint == nil {
@@ -1080,9 +1259,42 @@ private final class TwoDCanvasView: NSView {
                 drawRasterImage(image, layer: layer, frame: frame, opacity: opacity)
             }
         }
+        // True paint fills (shade copy first), under the ink.
+        for fill in cel.fills {
+            if let shade = fill.shadeColor {
+                drawFill(
+                    fill.points.map {
+                        TwoDPoint($0.x + fill.shadeOffset.x, $0.y + fill.shadeOffset.y)
+                    },
+                    color: tint ?? document.look.graded(shade),
+                    layer: layer, frame: frame, opacity: opacity)
+            }
+            drawFill(
+                fill.points,
+                color: tint ?? document.look.graded(fill.color),
+                layer: layer, frame: frame, opacity: opacity)
+        }
         for stroke in cel.strokes {
             drawStroke(stroke, layer: layer, frame: frame, tint: tint, opacity: opacity)
         }
+    }
+
+    private func drawFill(
+        _ points: [TwoDPoint], color: Vec4,
+        layer: TwoDLayer, frame: Int, opacity: Float
+    ) {
+        guard points.count >= 3 else { return }
+        NSColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: CGFloat(color.w * opacity)).setFill()
+        let path = NSBezierPath()
+        for (index, point) in points.enumerated() {
+            guard let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame)
+            else { continue }
+            let mapped = viewPoint(world: world, layer: layer, frame: frame)
+            if index == 0 { path.move(to: mapped) } else { path.line(to: mapped) }
+        }
+        path.close()
+        path.fill()
     }
 
     private func drawRasterImage(
@@ -1106,12 +1318,13 @@ private final class TwoDCanvasView: NSView {
                 TwoDPoint(raster.position.x + raster.size.x, raster.position.y + raster.size.y),
                 onLayer: layer.id, atFrame: frame
               ) else { return }
-        let rect = artboardRect
+        let originView = viewPoint(world: origin, layer: layer, frame: frame)
+        let cornerView = viewPoint(world: corner, layer: layer, frame: frame)
         let mapped = NSRect(
-            x: rect.minX + CGFloat(min(origin.x, corner.x)) / CGFloat(document.width) * rect.width,
-            y: rect.minY + CGFloat(min(origin.y, corner.y)) / CGFloat(document.height) * rect.height,
-            width: CGFloat(abs(corner.x - origin.x)) / CGFloat(document.width) * rect.width,
-            height: CGFloat(abs(corner.y - origin.y)) / CGFloat(document.height) * rect.height
+            x: min(originView.x, cornerView.x),
+            y: min(originView.y, cornerView.y),
+            width: abs(cornerView.x - originView.x),
+            height: abs(cornerView.y - originView.y)
         )
         guard mapped.width > 0, mapped.height > 0 else { return }
         // This view is flipped; flip back locally so the image is upright.
@@ -1138,7 +1351,7 @@ private final class TwoDCanvasView: NSView {
     ) {
         guard !stroke.points.isEmpty else { return }
         let rect = artboardRect
-        let color = tint ?? Vec4(stroke.color.x, stroke.color.y, stroke.color.z, stroke.color.w)
+        let color = tint ?? document.look.graded(stroke.color)
         NSColor(
             srgbRed: CGFloat(color.x),
             green: CGFloat(color.y),
@@ -1152,16 +1365,16 @@ private final class TwoDCanvasView: NSView {
             alpha: CGFloat(color.w * opacity)
         ).setFill()
         let path = NSBezierPath()
-        path.lineWidth = max(CGFloat(stroke.width) * rect.width / CGFloat(document.width), 0.5)
+        let camera = document.camera(atFrame: frame)
+        let zoomScale = 1 + (camera.zoom - 1) * layer.parallaxFactor
+        path.lineWidth = max(
+            CGFloat(stroke.width * zoomScale) * rect.width / CGFloat(document.width), 0.5)
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
         var firstPoint: NSPoint?
         for (index, point) in stroke.points.enumerated() {
             guard let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame) else { continue }
-            let mapped = NSPoint(
-                x: rect.minX + CGFloat(world.x) / CGFloat(document.width) * rect.width,
-                y: rect.minY + CGFloat(world.y) / CGFloat(document.height) * rect.height
-            )
+            let mapped = viewPoint(world: world, layer: layer, frame: frame)
             if index == 0 {
                 firstPoint = mapped
                 path.move(to: mapped)

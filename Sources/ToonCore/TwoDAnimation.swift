@@ -81,20 +81,24 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
     public var strokes: [TwoDStroke]
     /// Imported raster images shown under this cel's strokes.
     public var images: [TwoDRasterImage]
+    /// True filled paint regions, drawn over raster images, under strokes.
+    public var fills: [TwoDFill]
 
     public init(
         id: UUID = UUID(),
         frame: Int,
         strokes: [TwoDStroke] = [],
-        images: [TwoDRasterImage] = []
+        images: [TwoDRasterImage] = [],
+        fills: [TwoDFill] = []
     ) {
         self.id = id
         self.frame = frame
         self.strokes = strokes
         self.images = images
+        self.fills = fills
     }
 
-    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images }
+    private enum CodingKeys: String, CodingKey { case id, frame, strokes, images, fills }
 
     // Custom decoding so `.toon2d` files written before raster import
     // (no `images` key) still load.
@@ -104,6 +108,7 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         frame = try container.decode(Int.self, forKey: .frame)
         strokes = try container.decodeIfPresent([TwoDStroke].self, forKey: .strokes) ?? []
         images = try container.decodeIfPresent([TwoDRasterImage].self, forKey: .images) ?? []
+        fills = try container.decodeIfPresent([TwoDFill].self, forKey: .fills) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -112,6 +117,7 @@ public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
         try container.encode(frame, forKey: .frame)
         try container.encode(strokes, forKey: .strokes)
         try container.encode(images, forKey: .images)
+        try container.encode(fills, forKey: .fills)
     }
 }
 
@@ -216,6 +222,9 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     /// When set, this layer mirrors the source layer's cel `delayFrames`
     /// later instead of exposing its own cels (see `TwoDLagFollow`).
     public var follow: TwoDLagFollow?
+    /// Multiplane depth: 1 moves with the camera, 0.5 (background) moves
+    /// half as much, 0 is locked to the frame.
+    public var parallaxFactor: Float
 
     public init(
         id: UUID = UUID(),
@@ -226,7 +235,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         opacity: Float = 1,
         cels: [TwoDCel] = [],
         transformKeyframes: [TwoDTransformKeyframe] = [],
-        follow: TwoDLagFollow? = nil
+        follow: TwoDLagFollow? = nil,
+        parallaxFactor: Float = 1
     ) {
         self.id = id
         self.name = name
@@ -237,10 +247,11 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.cels = cels
         self.transformKeyframes = transformKeyframes
         self.follow = follow
+        self.parallaxFactor = parallaxFactor
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow
+        case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow, parallaxFactor
     }
 
     // Custom decoding so `.toon2d` files written before lag-follow layers
@@ -258,6 +269,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
             [TwoDTransformKeyframe].self, forKey: .transformKeyframes
         ) ?? []
         follow = try container.decodeIfPresent(TwoDLagFollow.self, forKey: .follow)
+        parallaxFactor = try container.decodeIfPresent(Float.self, forKey: .parallaxFactor) ?? 1
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -271,6 +283,7 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         try container.encode(cels, forKey: .cels)
         try container.encode(transformKeyframes, forKey: .transformKeyframes)
         try container.encodeIfPresent(follow, forKey: .follow)
+        try container.encode(parallaxFactor, forKey: .parallaxFactor)
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -349,6 +362,10 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var endFrame: Int
     public var backgroundColor: Vec4
     public var layers: [TwoDLayer]
+    /// Camera move (push-ins/pans). Empty = full stage.
+    public var cameraKeyframes: [TwoDCameraKeyframe]
+    /// Film finish (grain/weave/halation/vignette/grade).
+    public var look: TwoDFilmLook
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -359,7 +376,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         startFrame: Int = 0,
         endFrame: Int = 47,
         backgroundColor: Vec4 = Vec4(1, 1, 1, 1),
-        layers: [TwoDLayer] = []
+        layers: [TwoDLayer] = [],
+        cameraKeyframes: [TwoDCameraKeyframe] = [],
+        look: TwoDFilmLook = .none
     ) {
         self.version = version
         self.name = name
@@ -370,6 +389,47 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.endFrame = endFrame
         self.backgroundColor = backgroundColor
         self.layers = layers
+        self.cameraKeyframes = cameraKeyframes
+        self.look = look
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, name, width, height, fps, startFrame, endFrame
+        case backgroundColor, layers, cameraKeyframes, look
+    }
+
+    // Custom decoding so `.toon2d` files written before camera/look
+    // (no cameraKeyframes/look keys) still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        name = try container.decode(String.self, forKey: .name)
+        width = try container.decode(Int.self, forKey: .width)
+        height = try container.decode(Int.self, forKey: .height)
+        fps = try container.decode(Double.self, forKey: .fps)
+        startFrame = try container.decode(Int.self, forKey: .startFrame)
+        endFrame = try container.decode(Int.self, forKey: .endFrame)
+        backgroundColor = try container.decode(Vec4.self, forKey: .backgroundColor)
+        layers = try container.decodeIfPresent([TwoDLayer].self, forKey: .layers) ?? []
+        cameraKeyframes = try container.decodeIfPresent(
+            [TwoDCameraKeyframe].self, forKey: .cameraKeyframes
+        ) ?? []
+        look = try container.decodeIfPresent(TwoDFilmLook.self, forKey: .look) ?? .none
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(name, forKey: .name)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(fps, forKey: .fps)
+        try container.encode(startFrame, forKey: .startFrame)
+        try container.encode(endFrame, forKey: .endFrame)
+        try container.encode(backgroundColor, forKey: .backgroundColor)
+        try container.encode(layers, forKey: .layers)
+        try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
+        try container.encode(look, forKey: .look)
     }
 
     /// A starter document for traditional cel animation: a 1920×1080, 24 fps,
@@ -399,7 +459,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         let range = startFrame...endFrame
-        guard layers.allSatisfy({ layer in
+        guard cameraKeyframes.allSatisfy({ range.contains($0.frame) }),
+              layers.allSatisfy({ layer in
             layer.cels.allSatisfy { range.contains($0.frame) }
                 && layer.transformKeyframes.allSatisfy { range.contains($0.frame) }
         }) else {
@@ -437,7 +498,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         guard (startFrame...endFrame).contains(cel.frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
               cel.strokes.allSatisfy(\.isValid),
-              cel.images.allSatisfy(\.isValid) else {
+              cel.images.allSatisfy(\.isValid),
+              cel.fills.allSatisfy(\.isValid) else {
             return false
         }
         if let index = layers[layerIndex].cels.firstIndex(where: { $0.frame == cel.frame }) {
@@ -509,7 +571,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         layers[layerIndex].cels.append(
-            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images)
+            TwoDCel(frame: targetFrame, strokes: source.strokes, images: source.images, fills: source.fills)
         )
         layers[layerIndex].cels.sort { $0.frame < $1.frame }
         return true
@@ -542,8 +604,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                     let keyMax = layer.transformKeyframes.map(\.frame).max() ?? current
                     return max(current, celMax, keyMax)
                 }
+                let maxFrame = max(
+                    maxContentFrame,
+                    cameraKeyframes.map(\.frame).max() ?? startFrame
+                )
                 guard delta > -(endFrame - frame + 1),
-                      endFrame + delta >= maxContentFrame else { return false }
+                      endFrame + delta >= maxFrame else { return false }
             } else {
                 guard delta <= min(
                     1_000_000 - (endFrame - startFrame),
@@ -653,6 +719,15 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
               (0...1).contains(backgroundColor.z), (0...1).contains(backgroundColor.w) else {
             throw TwoDAnimationDocumentError.invalidDocument("background color components must be between 0 and 1")
         }
+        guard look.isValid else {
+            throw TwoDAnimationDocumentError.invalidDocument("film look settings are invalid")
+        }
+        guard Set(cameraKeyframes.map(\.frame)).count == cameraKeyframes.count,
+              cameraKeyframes.allSatisfy({
+                  $0.isValid && (startFrame...endFrame).contains($0.frame)
+              }) else {
+            throw TwoDAnimationDocumentError.invalidDocument("camera keyframes are invalid")
+        }
         guard Set(layers.map(\.id)).count == layers.count else {
             throw TwoDAnimationDocumentError.invalidDocument("layer IDs must be unique")
         }
@@ -661,13 +736,17 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             guard layer.parentID.map(ids.contains) ?? true, layer.parentID != layer.id else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer parent is missing or self-referential")
             }
+            guard layer.parallaxFactor.isFinite, (0...2).contains(layer.parallaxFactor) else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer parallax factor must be 0...2")
+            }
             guard layer.opacity.isFinite, (0...1).contains(layer.opacity) else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer opacity must be between 0 and 1")
             }
             guard Set(layer.cels.map(\.frame)).count == layer.cels.count,
                   layer.cels.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
                   layer.cels.allSatisfy({ $0.strokes.allSatisfy(\.isValid) }),
-                  layer.cels.allSatisfy({ $0.images.allSatisfy(\.isValid) }) else {
+                  layer.cels.allSatisfy({ $0.images.allSatisfy(\.isValid) }),
+                  layer.cels.allSatisfy({ $0.fills.allSatisfy(\.isValid) }) else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames, strokes or images")
             }
             if let follow = layer.follow {

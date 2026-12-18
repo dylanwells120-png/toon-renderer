@@ -100,7 +100,7 @@ headless tests, and an MCP protocol smoke test.
 2D cel tools (2026-12-17): `studio_2d_*` tools let an AI draw complete 2D
 scenes in the studio — one-shot structured scene building
 (`studio_2d_build_scene`: layers → cels → line/polyline/polygon/rectangle/
-ellipse/circle shapes with hex or RGBA colors, scanline fill), per-cel
+ellipse/circle shapes with hex/RGBA/palette colors, true paint fills), per-cel
 drawing (`studio_2d_draw`), raster import on twos, mirror/lag layers
 (identical cel delayed N frames), timing/hold edits, and `.celpack`
 export. All operation logic lives in ToonCore (`TwoDSceneBuilder`,
@@ -161,7 +161,25 @@ on-twos import timing plan (12 fps drawings on a 24 fps timeline), and
 `Tests/ToonCoreTests/TwoDProductionTests.swift`; old `.toon2d` files
 without image/follow keys still decode.
 
-Still to do: fill and cleanup tools, direct X-sheet editing and scrolling
-beyond six layers, reusable rig controls, PNG/movie rendering for 2D,
-lip-sync visemes, a scene-library panel in the 2D window, and integration
-with `.toonproj` shot and movie assembly workflows.
+Glass Lung look pipeline (2026-12-17): video-to-cel import (clip frames
+extracted beside the `.toon2d`, cels on twos), production-sheet slicing
+(12-panel default, configurable geometry), true paint fills with two-tone
+shade + locked Glass Lung palette + core flood-fill for raster cleanup,
+camera keyframes with per-layer parallax/multiplane, film look (grain,
+gate weave, halation, vignette, teal/amber grade, Glass Lung preset), and
+PNG-sequence + silent H.264 MP4 export. Core plans/math in
+`Sources/ToonCore/TwoDLookPipeline.swift` (Linux-tested); macOS execution
+in `Sources/ToonMetal/TwoDLookMedia.swift`, shared by the live window
+(Import Video…/Import Sheet…/Glass Lung Look/Export Movie…) and both MCP
+executors (`studio_2d_import_video`, `studio_2d_import_sheet`,
+`studio_2d_set_camera`, `studio_2d_set_look`, `studio_2d_export_movie` —
+headless really extracts/renders; without a path they return plans).
+Catwalk sample carries a push-in + parallax + look. Old `.toon2d` files
+without fills/parallax/camera/look keys still decode. Needs Mac
+verification: build, canvas look preview, import/export click-through.
+
+Still to do: paint-bucket UI on raster cels (flood fill is core-only),
+2D audio tracks for movie export, direct X-sheet editing and scrolling
+beyond six layers, reusable rig controls, lip-sync visemes, a
+scene-library panel in the 2D window, and integration with `.toonproj`
+shot and movie assembly workflows.

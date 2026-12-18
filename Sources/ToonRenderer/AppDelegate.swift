@@ -343,13 +343,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
-    private func handleMCPRequest(_ request: StudioBridgeRequest) -> StudioBridgeResponse {
+    private func handleMCPRequest(_ request: StudioBridgeRequest) async -> StudioBridgeResponse {
         do {
             let arguments = try JSONSerialization.jsonObject(
                 with: request.arguments,
                 options: [.fragmentsAllowed]
             ) as? [String: Any] ?? [:]
-            let value = try executeMCPTool(request.tool, arguments: arguments)
+            let value = try await executeMCPTool(request.tool, arguments: arguments)
             let data = try JSONSerialization.data(
                 withJSONObject: value,
                 options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]
@@ -360,9 +360,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
-    private func executeMCPTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+    private func executeMCPTool(_ tool: String, arguments: [String: Any]) async throws -> Any {
         if TwoDStudioSession.toolNames.contains(tool) {
-            return try executeTwoDMCPTool(tool, arguments: arguments)
+            return try await executeTwoDMCPTool(tool, arguments: arguments)
         }
         switch tool {
         case "studio_get_state":
@@ -565,7 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         case "studio_manage_shot":
             try manageShotFromMCP(arguments)
-            return ["shots": try executeMCPTool("studio_list_shots", arguments: [:])]
+            return ["shots": try await executeMCPTool("studio_list_shots", arguments: [:])]
 
         case "studio_set_timeline":
             try setTimelineFromMCP(arguments)
@@ -650,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     /// executor runs, applied to the open 2D window (created on
     /// create/open/build_scene). The session runs on a copy first, so a
     /// failed tool leaves the window untouched.
-    private func executeTwoDMCPTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+    private func executeTwoDMCPTool(_ tool: String, arguments: [String: Any]) async throws -> Any {
         let createsDocument = [
             "studio_2d_create", "studio_2d_open", "studio_2d_build_scene",
         ].contains(tool)
@@ -682,7 +682,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         } else {
             session = TwoDStudioSession()
         }
-        var result = try session.execute(tool: tool, arguments: arguments)
+        // Look-pipeline media tools extract/render off the main actor so
+        // the window stays responsive; the session copy comes back with
+        // the result and is applied below like any other MCP edit.
+        var result: Any
+        if ["studio_2d_import_video", "studio_2d_import_sheet",
+            "studio_2d_export_movie"].contains(tool),
+           (arguments["path"] as? String) != nil {
+            let sessionCopy = session
+            let outcome = try await Task.detached {
+                var working = sessionCopy
+                let media = try await TwoDLookToolRunner.run(
+                    tool: tool, arguments: arguments, session: &working)
+                return (media, working)
+            }.value
+            guard let media = outcome.0 else {
+                throw StudioControlError("Media tool did not run.")
+            }
+            session = outcome.1
+            result = media
+        } else {
+            result = try session.execute(tool: tool, arguments: arguments)
+        }
 
         if let editor = twoDAnimationWindow {
             if let document = session.document {

@@ -213,7 +213,18 @@ final class TwoDSceneBuilderTests: XCTestCase {
         XCTAssertTrue(kai.name.contains("dark hair"), "character lock stays in the layer name")
         XCTAssertEqual(kai.cels.map(\.frame), [0, 24])
         let totalStrokes = document.layers.flatMap(\.cels).flatMap(\.strokes).count
-        XCTAssertGreaterThan(totalStrokes, 200, "a drawn scene, not a stub")
+        let totalFills = document.layers.flatMap(\.cels).flatMap(\.fills).count
+        XCTAssertGreaterThan(totalStrokes + totalFills, 80, "a drawn scene, not a stub")
+        XCTAssertGreaterThan(totalFills, 15, "true paint fills, not scanlines")
+        // Look pipeline: push-in camera, multiplane, Glass Lung film look.
+        XCTAssertEqual(document.cameraKeyframes.count, 2)
+        XCTAssertEqual(document.camera(atFrame: 0).zoom, 1, accuracy: 0.001)
+        XCTAssertEqual(document.camera(atFrame: 47).zoom, 1.18, accuracy: 0.001)
+        XCTAssertGreaterThan(document.camera(atFrame: 24).zoom, 1.05)
+        XCTAssertEqual(document.look, .glassLung)
+        XCTAssertEqual(document.layers[0].parallaxFactor, 0.55, accuracy: 0.001)
+        XCTAssertEqual(document.layers[1].parallaxFactor, 0.75, accuracy: 0.001)
+        XCTAssertEqual(kai.parallaxFactor, 1, accuracy: 0.001)
 
         // Save/load through a real .toon2d file.
         let directory = URL(
@@ -245,6 +256,17 @@ final class TwoDSceneBuilderTests: XCTestCase {
                 sample.layers.flatMap(\.cels).flatMap(\.strokes).count,
                 totalStrokes
             )
+            XCTAssertEqual(
+                sample.layers.flatMap(\.cels).flatMap(\.fills).count,
+                totalFills
+            )
+            XCTAssertEqual(sample.cameraKeyframes.map(\.frame),
+                           document.cameraKeyframes.map(\.frame))
+            XCTAssertEqual(sample.cameraKeyframes.map(\.zoom),
+                           document.cameraKeyframes.map(\.zoom))
+            XCTAssertEqual(sample.cameraKeyframes.map(\.center),
+                           document.cameraKeyframes.map(\.center))
+            XCTAssertEqual(sample.look, document.look)
             XCTAssertEqual(
                 sample.layers.flatMap(\.cels).map(\.frame),
                 document.layers.flatMap(\.cels).map(\.frame)

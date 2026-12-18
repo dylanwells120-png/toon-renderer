@@ -131,7 +131,12 @@ enum StudioMCPServer {
         // {type:"rectangle",x,y,width,height},
         // {type:"ellipse",center:[x,y],radius_x,radius_y},
         // {type:"circle",center:[x,y],radius};
-        // each with optional color (outline), fill, line_width (default 4).
+        // each with optional color (outline), fill (true paint region),
+        // shade + shade_offset (two-tone cel shadow), line_width (4).
+        // Colors may be Glass Lung palette names: ink, wall-dark, wall,
+        // teal-grey, slate, sickly-cyan, sodium-amber, clock-red,
+        // kai-skin, kai-hair, kai-jacket, kai-pants, kai-tee,
+        // mara-maroon, mara-hair, blanket, paper.
         tool(
             "studio_2d_get_state",
             "Read the open 2D cel document: name, path, stage size, fps, frame range, and every layer (id, name, kind, mirror/lag follow, cels with frame/hold/stroke counts). Returns open=false when no 2D document is open."
@@ -186,6 +191,7 @@ enum StudioMCPServer {
                 "parent": property("string", "Optional parent layer name or UUID (cutout hierarchy)."),
                 "opacity": property("number", "Layer opacity 0...1 (default 1)."),
                 "visible": property("boolean", "Layer visibility (default true)."),
+                "parallax": property("number", "Multiplane depth 0...2 (1 = moves with camera, 0.5 = background, 0 = frame-locked)."),
                 "with_cel": property("boolean", "Start with an empty cel at start_frame (default true)."),
             ],
             required: ["name"],
@@ -263,13 +269,90 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_build_scene",
-            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, layers:[{name, kind, parent, opacity, visible, follow:{source, delay_frames}, cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
+            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
             properties: [
                 "scene": objectProperty("The structured scene description object."),
                 "scene_json": property("string", "The scene description as a JSON string (alternative to scene)."),
                 "path": property("string", "Optional absolute .toon2d path to save to."),
                 "overwrite": property("boolean", "Set true to replace an existing file at path."),
                 "confirm_discard": property("boolean", "Set true to replace the current 2D document."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_import_video",
+            "Import a video clip as cels on twos: extracts PNG frames beside the .toon2d (AVFoundation, works live and headless) and imports them as a raster sequence held 2 frames each at 24 fps. This is the fastest way to match generated Glass Lung footage — its own frames become the drawings. Without path, returns the extraction plan only (needs duration_seconds).",
+            properties: [
+                "path": property("string", "Absolute path to the video file (mp4/mov)."),
+                "layer": property("string", "Layer exact name (default top layer)."),
+                "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
+                "frame": property("integer", "First timeline frame (default start_frame)."),
+                "drawing_fps": property("number", "Drawings per second (default 12 = on twos)."),
+                "base_name": property("string", "Extracted PNG name prefix (default video name)."),
+                "output_directory": property("string", "Where extracted PNGs go (default beside the .toon2d)."),
+                "duration_seconds": property("number", "Plan-only mode: source duration when no path is given."),
+                "source_fps": property("number", "Plan-only mode: source frame rate (default 24)."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_import_sheet",
+            "Slice a production sheet into panel cels in reading order (default Dylan's 12-panel 4x3 sheets with header + labels) and import as a raster sequence on twos. Panel PNGs land beside the .toon2d. Without path, returns slicing geometry only.",
+            properties: [
+                "path": property("string", "Absolute path to the sheet image (png/jpg)."),
+                "layer": property("string", "Layer exact name (default top layer)."),
+                "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
+                "frame": property("integer", "First timeline frame (default start_frame)."),
+                "hold": property("integer", "Frames each panel holds (default 2 = on twos)."),
+                "columns": property("integer", "Panel columns (default 4)."),
+                "rows": property("integer", "Panel rows (default 3)."),
+                "margin_x": property("number", "Edge margin fraction (default 0.02)."),
+                "margin_y": property("number", "Edge margin fraction (default 0.02)."),
+                "header_fraction": property("number", "Header strip fraction of height (default 0.09)."),
+                "label_fraction": property("number", "Per-panel label fraction (default 0.16)."),
+                "gutter_fraction": property("number", "Gutter fraction of cell (default 0.04)."),
+                "base_name": property("string", "Panel PNG name prefix (default sheet name)."),
+                "output_directory": property("string", "Where panel PNGs go (default beside the .toon2d)."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_set_camera",
+            "Set the camera move: keys = [{frame, center:[x,y], zoom, rotation, interpolation: constant|linear|ease}] in stage pixels (zoom 1 = full stage; push-in = zoom rising). Optional layer_parallax {layerName: 0...2} for multiplane (background 0.5, foreground 1). clear=true removes the move. Timeline grows to cover the last key.",
+            properties: [
+                "keys": arrayProperty("Camera keyframes, e.g. [{\"frame\":0,\"center\":[960,540],\"zoom\":1},{\"frame\":47,\"center\":[900,520],\"zoom\":1.18}]"),
+                "layer_parallax": objectProperty("Map of layer name/UUID to parallax factor 0...2."),
+                "clear": property("boolean", "Remove all camera keys."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_set_look",
+            "Set the film look: look = \"glass-lung\" (grain, gate weave, halation, vignette, teal/amber grade), \"none\", or a settings object {grain, gate_weave, halation, vignette, grade, saturation, contrast, seed}. Applies in the canvas preview and movie export.",
+            properties: [
+                "look": anyProperty("\"glass-lung\" / \"none\" string, or a settings object {grain, gate_weave, halation, vignette, grade, saturation, contrast, seed}; or pass settings fields directly."),
+                "grain": property("number", "Grain amount 0...1."),
+                "gate_weave": property("number", "Gate weave pixels 0...16."),
+                "halation": property("number", "Halation/bloom glow 0...1."),
+                "vignette": property("number", "Vignette 0...1."),
+                "grade": property("number", "Teal shadows / amber highlights strength 0...1."),
+                "saturation": property("number", "Saturation 0...3 (1 = unchanged)."),
+                "contrast": property("number", "Contrast 0...3 (1 = unchanged)."),
+                "seed": property("integer", "Grain/weave seed (deterministic per frame)."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_export_movie",
+            "Render the 2D document to a PNG sequence + H.264 MP4 (raster cels, paint fills, camera/parallax, film look; silent — no audio track). Works live and headless. Without path, returns the render plan only. Existing MP4 requires overwrite=true.",
+            properties: [
+                "path": property("string", "Absolute output .mp4 path."),
+                "frames_directory": property("string", "PNG sequence folder (default <movie>-frames beside the MP4)."),
+                "start_frame": property("integer", "First frame (default document start)."),
+                "end_frame": property("integer", "Last frame (default document end)."),
+                "width": property("integer", "Output width, even (default stage width)."),
+                "height": property("integer", "Output height, even (default stage height)."),
+                "overwrite": property("boolean", "Replace an existing MP4."),
             ],
             destructive: true
         ),
@@ -280,7 +363,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes)."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -343,6 +426,10 @@ enum StudioMCPServer {
             "type": .string("object"),
             "description": .string(description),
         ])
+    }
+
+    private static func anyProperty(_ description: String) -> Value {
+        .object(["description": .string(description)])
     }
 
     private static func colorProperty(_ description: String) -> Value {
