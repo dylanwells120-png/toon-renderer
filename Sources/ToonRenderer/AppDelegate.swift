@@ -148,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var pendingMovieJob: PendingMovieJob?
     private var activeMoviePreviewDirectory: URL?
     private var moviePreviewWindow: MoviePreviewWindow?
+    private var twoDAnimationWindow: TwoDAnimationWindow?
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -176,24 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             } else {
                 let url = resolveInitialGLBURL(options.glbPath)
                 let base = try GLBLoader.load(contentsOf: url)
-                let settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
-                var doc = SceneDocument(
-                    importing: base,
-                    name: base.name,
-                    glbPath: options.glbPath,
-                    settings: settings
-                )
-                doc.fps = options.fps
-                doc.startFrame = options.startFrame
-                doc.endFrame = options.endFrame
-                doc.stepSize = options.stepSize
-                doc.stepOffset = options.stepOffset
-                doc.animationEnabled = options.animationEnabled
-                doc.dofEnabled = options.dofEnabled
-                doc.fstop = options.fstop
-                doc.width = options.width
-                doc.height = options.height
-                loadedDocument = doc
+                loadedDocument = makeDefaultSceneDocument(from: base)
                 loadedBase = base
                 loadedURL = nil
             }
@@ -283,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         activeMoviePreviewDirectory = nil
         moviePreviewWindow?.close()
         moviePreviewWindow = nil
+        twoDAnimationWindow?.stopForTermination()
         mcpBridge?.stop()
         mcpBridge = nil
         NotificationCenter.default.removeObserver(self)
@@ -296,22 +281,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         true
     }
 
-    /// Prompts when the scene has unsaved changes.
+    /// Prompts when the 3D scene or 2D animation has unsaved changes.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard isDirty else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Save changes before quitting?"
-        alert.informativeText = "Your scene or project has unsaved changes."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Don't Save")
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            return saveCurrentDocument(forceDialog: false) ? .terminateNow : .terminateCancel
+        if isDirty {
+            let alert = NSAlert()
+            alert.messageText = "Save changes before quitting?"
+            alert.informativeText = "Your scene or project has unsaved changes."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Don't Save")
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                guard saveCurrentDocument(forceDialog: false) else { return .terminateCancel }
+            } else if response == .alertSecondButtonReturn {
+                return .terminateCancel
+            }
         }
-        if response == .alertSecondButtonReturn {
-            return .terminateCancel
+        if let editor = twoDAnimationWindow, editor.hasUnsavedChanges {
+            let alert = NSAlert()
+            alert.messageText = "Save changes to the 2D animation before quitting?"
+            alert.informativeText = "Your 2D drawing and timeline edits have not been saved."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Don't Save")
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                return editor.saveForTermination() ? .terminateNow : .terminateCancel
+            }
+            if response == .alertSecondButtonReturn {
+                return .terminateCancel
+            }
         }
         return .terminateNow
     }
@@ -537,17 +538,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         case "studio_select_shot":
             let id = try requiredMCPUUID("shot_id", arguments)
             guard let project = episodeProject,
-                  let shot = project.shots.first(where: { $0.id == id }),
-                  let projectURL = currentSceneURL else {
+                  let shot = project.shots.first(where: { $0.id == id }) else {
                 throw StudioControlError("The requested shot does not exist in the active project.")
             }
             _ = storeActiveShotInProject()
             guard let currentProject = episodeProject else {
                 throw StudioControlError("The active project is unavailable.")
             }
-            let base = try currentProject.loadBaseScene(forShot: id, relativeTo: projectURL)
+            let base: Scene
+            if let projectURL = currentSceneURL {
+                base = try currentProject.loadBaseScene(forShot: id, relativeTo: projectURL)
+            } else if let currentBase = baseScene {
+                base = currentBase
+            } else {
+                throw StudioControlError("No scene is currently open.")
+            }
             activeShotID = id
-            applyDocument(shot.sceneDocument, base: base, url: projectURL)
+            applyDocument(shot.sceneDocument, base: base, url: currentSceneURL)
             isDirty = true
             updateTitle()
             return ["selected_shot_id": id.uuidString, "name": shot.name]
@@ -584,9 +591,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 let name = episodeProject?.shots.first(where: { $0.id == activeShotID })?.name ?? document.name
                 shots = [RenderQueueShot(name: name, document: document, sourceURL: currentSceneURL)]
             } else if scope == "project" {
-                guard episodeProject != nil, currentSceneURL != nil, storeActiveShotInProject(),
+                guard episodeProject != nil, storeActiveShotInProject(),
                       let project = self.episodeProject else {
-                    throw StudioControlError("Open an episode project before rendering all shots.")
+                    throw StudioControlError("Open or create an episode project before rendering all shots.")
                 }
                 shots = project.shots.map {
                     RenderQueueShot(name: $0.name, document: $0.sceneDocument, sourceURL: currentSceneURL)
@@ -699,16 +706,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
             let id = try requiredMCPUUID("shot_id", arguments)
             guard project.shots.count > 1,
-                  let index = project.shots.firstIndex(where: { $0.id == id }),
-                  let projectURL = currentSceneURL else {
+                  let index = project.shots.firstIndex(where: { $0.id == id }) else {
                 throw StudioControlError("The shot does not exist, or it is the project's last shot.")
             }
             let replacement = project.shots[index == 0 ? 1 : index - 1]
-            let base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+            let base: Scene
+            if let projectURL = currentSceneURL {
+                base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+            } else if let currentBase = baseScene {
+                base = currentBase
+            } else {
+                throw StudioControlError("No scene is currently open.")
+            }
             _ = project.removeShot(id)
             episodeProject = project
             activeShotID = replacement.id
-            applyDocument(replacement.sceneDocument, base: base, url: projectURL)
+            applyDocument(replacement.sceneDocument, base: base, url: currentSceneURL)
         default:
             throw StudioControlError("Unsupported shot action: \(action)")
         }
@@ -828,6 +841,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         mainMenu.addItem(fileItem)
         let fileMenu = NSMenu(title: "File")
         fileItem.submenu = fileMenu
+
+        let startNewProject = NSMenuItem(
+            title: "New Project…",
+            action: #selector(startNewProjectAction),
+            keyEquivalent: "n"
+        )
+        startNewProject.target = self
+        fileMenu.addItem(startNewProject)
+
+        fileMenu.addItem(.separator())
 
         let open = NSMenuItem(title: "Open Scene…", action: #selector(openScene), keyEquivalent: "o")
         open.target = self
@@ -1105,6 +1128,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return line
         }
 
+        let newProjectButton = NSButton(title: "New Project", target: self, action: #selector(startNewProjectAction))
+        newProjectButton.image = NSImage(systemSymbolName: "plus.square.on.square", accessibilityDescription: "Start New Project")
+        newProjectButton.imagePosition = .imageLeading
+        newProjectButton.bezelStyle = .rounded
+        newProjectButton.controlSize = .small
+        newProjectButton.toolTip = "Start a new 2D or 3D production"
+
         let openButton = toolButton("Open Scene", symbol: "folder", #selector(openScene))
         let saveButton = toolButton("Save", symbol: "square.and.arrow.down", #selector(saveScene))
 
@@ -1165,6 +1195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         versionLabel.toolTip = "\(ToonStudioVersion.name) \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))"
         self.versionLabel = versionLabel
 
+        toolbar.addArrangedSubview(newProjectButton)
         toolbar.addArrangedSubview(openButton)
         toolbar.addArrangedSubview(saveButton)
         toolbar.addArrangedSubview(divider())
@@ -1695,6 +1726,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
+    @objc private func startNewProjectAction() {
+        let alert = NSAlert()
+        alert.messageText = "Start a New Project"
+        alert.informativeText = "Choose the type of production to start."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "2D Production")
+        alert.addButton(withTitle: "3D Production")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            new2DAnimationAction()
+        case .alertSecondButtonReturn:
+            startNew3DProject()
+        default:
+            break
+        }
+    }
+
+    private func startNew3DProject() {
+        guard confirmDiscardIfNeeded() else { return }
+        do {
+            let url = resolveInitialGLBURL(options.glbPath)
+            let base = try GLBLoader.load(contentsOf: url)
+            let doc = makeDefaultSceneDocument(from: base)
+            let shot = EpisodeShot(name: "Shot 01", sceneDocument: doc)
+            let project = EpisodeProject(name: "Untitled 3D Production", shots: [shot])
+            episodeProject = project
+            activeShotID = shot.id
+            applyDocument(doc, base: base, url: nil)
+            isDirty = true
+            updateTitle()
+            statusMessage("Started a new 3D production")
+        } catch {
+            presentError("Could not start 3D production", error.localizedDescription)
+        }
+    }
+
+    private func makeDefaultSceneDocument(from base: Scene) -> SceneDocument {
+        let settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
+        var doc = SceneDocument(
+            importing: base,
+            name: base.name,
+            glbPath: options.glbPath,
+            settings: settings
+        )
+        doc.fps = options.fps
+        doc.startFrame = options.startFrame
+        doc.endFrame = options.endFrame
+        doc.stepSize = options.stepSize
+        doc.stepOffset = options.stepOffset
+        doc.animationEnabled = options.animationEnabled
+        doc.dofEnabled = options.dofEnabled
+        doc.fstop = options.fstop
+        doc.width = options.width
+        doc.height = options.height
+        return doc
+    }
+
+    @objc private func new2DAnimationAction() {
+        if let twoDAnimationWindow {
+            twoDAnimationWindow.startNewDocument()
+            twoDAnimationWindow.show()
+            return
+        }
+        let editor = TwoDAnimationWindow()
+        editor.onClose = { [weak self] in self?.twoDAnimationWindow = nil }
+        twoDAnimationWindow = editor
+        editor.show()
+    }
+
     @objc private func openProject() {
         guard confirmDiscardIfNeeded() else { return }
         let panel = NSOpenPanel()
@@ -1820,24 +1921,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func switchToShot(_ shotID: UUID) {
         guard shotID != activeShotID,
               let project = episodeProject,
-              let projectURL = currentSceneURL,
               let shot = project.shots.first(where: { $0.id == shotID }) else {
             return
         }
         _ = storeActiveShotInProject()
         guard let updatedProject = episodeProject else { return }
-        do {
-            let base = try updatedProject.loadBaseScene(forShot: shotID, relativeTo: projectURL)
-            activeShotID = shotID
-            applyDocument(shot.sceneDocument, base: base, url: projectURL)
-            isDirty = true
-            updateTitle()
-            statusMessage("Switched to shot '\(shot.name)'")
-        } catch {
-            isDirty = true
-            updateTitle()
-            presentError("Could not open shot", error.localizedDescription)
+        let base: Scene
+        if let projectURL = currentSceneURL {
+            do {
+                base = try updatedProject.loadBaseScene(forShot: shotID, relativeTo: projectURL)
+            } catch {
+                presentError("Could not open shot", error.localizedDescription)
+                return
+            }
+        } else if let currentBase = baseScene {
+            base = currentBase
+        } else {
+            return
         }
+        activeShotID = shotID
+        applyDocument(shot.sceneDocument, base: base, url: currentSceneURL)
+        isDirty = true
+        updateTitle()
+        statusMessage("Switched to shot '\(shot.name)'")
     }
 
     @objc private func addCurrentShot() {
@@ -1980,19 +2086,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let replacementIndex = index == 0 ? 1 : index - 1
         let replacement = project.shots[replacementIndex]
-        guard let projectURL = currentSceneURL else { return }
         let base: Scene
-        do {
-            base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
-        } catch {
-            presentError("Could not open replacement shot", error.localizedDescription)
+        if let projectURL = currentSceneURL {
+            do {
+                base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
+            } catch {
+                presentError("Could not open replacement shot", error.localizedDescription)
+                return
+            }
+        } else if let currentBase = baseScene {
+            base = currentBase
+        } else {
             return
         }
 
         _ = project.removeShot(activeShotID)
         episodeProject = project
         self.activeShotID = replacement.id
-        applyDocument(replacement.sceneDocument, base: base, url: projectURL)
+        applyDocument(replacement.sceneDocument, base: base, url: currentSceneURL)
         isDirty = true
         updateTitle()
         statusMessage("Deleted shot; now viewing '\(replacement.name)'")
@@ -2866,9 +2977,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func openMovieAssembly() {
         guard storeActiveShotInProject(),
-              let project = episodeProject,
-              currentSceneURL != nil else {
-            statusMessage("Save or open an episode project before assembling a movie.", isError: true)
+              let project = episodeProject else {
+            statusMessage("Open or create an episode project before assembling a movie.", isError: true)
             return
         }
         let movieTimeline = project.movieTimeline ?? MovieTimeline(project: project)
@@ -2943,11 +3053,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard movieExportCancellation == nil,
               renderQueueCancellation == nil,
               !timeline.clips.isEmpty,
-              var project = episodeProject,
-              currentSceneURL != nil else {
+              var project = episodeProject else {
             let action = isPreview ? "preview" : "export"
             statusMessage(
-                "Open a saved episode project, add movie clips, and finish any current render before starting a movie \(action).",
+                "Open or create an episode project, add movie clips, and finish any current render before starting a movie \(action).",
                 isError: true
             )
             return
@@ -3284,7 +3393,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func renderAllProjectShots() {
         guard episodeProject != nil,
-              currentSceneURL != nil,
               storeActiveShotInProject(),
               let project = episodeProject else {
             statusMessage("Open or create an episode project to render all shots.", isError: true)

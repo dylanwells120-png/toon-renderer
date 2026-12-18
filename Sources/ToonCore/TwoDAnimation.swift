@@ -1,0 +1,465 @@
+import Foundation
+
+public struct TwoDPoint: Codable, Equatable, Sendable {
+    public var x: Float
+    public var y: Float
+
+    public init(_ x: Float = 0, _ y: Float = 0) {
+        self.x = x
+        self.y = y
+    }
+
+    public static let zero = TwoDPoint()
+}
+
+public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var points: [TwoDPoint]
+    public var color: Vec4
+    public var width: Float
+
+    public init(
+        id: UUID = UUID(),
+        points: [TwoDPoint],
+        color: Vec4 = Vec4(0, 0, 0, 1),
+        width: Float = 4
+    ) {
+        self.id = id
+        self.points = points
+        self.color = color
+        self.width = width
+    }
+
+    public var isValid: Bool {
+        width.isFinite && width > 0
+            && (0...1).contains(color.x) && (0...1).contains(color.y)
+            && (0...1).contains(color.z) && (0...1).contains(color.w)
+            && points.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+    }
+}
+
+/// A drawing exposure begins at `frame` and holds until the next cel.
+public struct TwoDCel: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var frame: Int
+    public var strokes: [TwoDStroke]
+
+    public init(id: UUID = UUID(), frame: Int, strokes: [TwoDStroke] = []) {
+        self.id = id
+        self.frame = frame
+        self.strokes = strokes
+    }
+}
+
+public enum TwoDLayerKind: String, Codable, Sendable, CaseIterable {
+    case drawing
+    case cutout
+
+    public var displayName: String {
+        switch self {
+        case .drawing: "Drawing"
+        case .cutout: "Cutout"
+        }
+    }
+}
+
+public struct TwoDTransform: Codable, Equatable, Sendable {
+    public var position: TwoDPoint
+    public var rotationDegrees: Float
+    public var scale: TwoDPoint
+    public var pivot: TwoDPoint
+
+    public init(
+        position: TwoDPoint = .zero,
+        rotationDegrees: Float = 0,
+        scale: TwoDPoint = TwoDPoint(1, 1),
+        pivot: TwoDPoint = .zero
+    ) {
+        self.position = position
+        self.rotationDegrees = rotationDegrees
+        self.scale = scale
+        self.pivot = pivot
+    }
+
+    public static let identity = TwoDTransform()
+
+    public func applying(to point: TwoDPoint) -> TwoDPoint {
+        let dx = (point.x - pivot.x) * scale.x
+        let dy = (point.y - pivot.y) * scale.y
+        let radians = rotationDegrees * .pi / 180
+        return TwoDPoint(
+            dx * cos(radians) - dy * sin(radians) + pivot.x + position.x,
+            dx * sin(radians) + dy * cos(radians) + pivot.y + position.y
+        )
+    }
+
+    public func removing(from point: TwoDPoint) -> TwoDPoint? {
+        guard scale.x.isFinite, scale.y.isFinite, abs(scale.x) > 1e-6, abs(scale.y) > 1e-6 else {
+            return nil
+        }
+        let translatedX = point.x - position.x - pivot.x
+        let translatedY = point.y - position.y - pivot.y
+        let radians = -rotationDegrees * .pi / 180
+        let rotatedX = translatedX * cos(radians) - translatedY * sin(radians)
+        let rotatedY = translatedX * sin(radians) + translatedY * cos(radians)
+        return TwoDPoint(rotatedX / scale.x + pivot.x, rotatedY / scale.y + pivot.y)
+    }
+}
+
+public struct TwoDTransformKeyframe: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var frame: Int
+    public var interpolation: KeyInterpolation
+    public var transform: TwoDTransform
+
+    public init(
+        id: UUID = UUID(),
+        frame: Int,
+        interpolation: KeyInterpolation = .constant,
+        transform: TwoDTransform
+    ) {
+        self.id = id
+        self.frame = frame
+        self.interpolation = interpolation
+        self.transform = transform
+    }
+}
+
+public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var kind: TwoDLayerKind
+    public var parentID: UUID?
+    public var isVisible: Bool
+    public var opacity: Float
+    public var cels: [TwoDCel]
+    public var transformKeyframes: [TwoDTransformKeyframe]
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        kind: TwoDLayerKind,
+        parentID: UUID? = nil,
+        isVisible: Bool = true,
+        opacity: Float = 1,
+        cels: [TwoDCel] = [],
+        transformKeyframes: [TwoDTransformKeyframe] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.parentID = parentID
+        self.isVisible = isVisible
+        self.opacity = opacity
+        self.cels = cels
+        self.transformKeyframes = transformKeyframes
+    }
+
+    public func exposedCel(atFrame frame: Int) -> TwoDCel? {
+        cels.filter { $0.frame <= frame }.max { $0.frame < $1.frame }
+    }
+
+    public func cel(exactlyAtFrame frame: Int) -> TwoDCel? {
+        cels.first { $0.frame == frame }
+    }
+
+    public func transform(atFrame frame: Int) -> TwoDTransform {
+        let keys = transformKeyframes.sorted { $0.frame < $1.frame }
+        guard let first = keys.first, let last = keys.last else { return .identity }
+        if frame <= first.frame { return first.transform }
+        if frame >= last.frame { return last.transform }
+
+        for index in 0..<(keys.count - 1) {
+            let start = keys[index]
+            let end = keys[index + 1]
+            guard frame >= start.frame, frame <= end.frame else { continue }
+            if frame == end.frame || end.frame == start.frame { return end.transform }
+            let t = Float(frame - start.frame) / Float(end.frame - start.frame)
+            let amount: Float
+            switch start.interpolation {
+            case .constant: amount = 0
+            case .linear: amount = t
+            case .ease: amount = t * t * (3 - 2 * t)
+            }
+            return TwoDTransform(
+                position: TwoDPoint(
+                    start.transform.position.x + (end.transform.position.x - start.transform.position.x) * amount,
+                    start.transform.position.y + (end.transform.position.y - start.transform.position.y) * amount
+                ),
+                rotationDegrees: start.transform.rotationDegrees
+                    + (end.transform.rotationDegrees - start.transform.rotationDegrees) * amount,
+                scale: TwoDPoint(
+                    start.transform.scale.x + (end.transform.scale.x - start.transform.scale.x) * amount,
+                    start.transform.scale.y + (end.transform.scale.y - start.transform.scale.y) * amount
+                ),
+                pivot: TwoDPoint(
+                    start.transform.pivot.x + (end.transform.pivot.x - start.transform.pivot.x) * amount,
+                    start.transform.pivot.y + (end.transform.pivot.y - start.transform.pivot.y) * amount
+                )
+            )
+        }
+        return last.transform
+    }
+}
+
+public enum TwoDAnimationDocumentError: Error, Equatable, LocalizedError {
+    case invalidDocument(String)
+    case readFailed(String)
+    case writeFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDocument(let reason): "Invalid 2D animation document: \(reason)"
+        case .readFailed(let reason): "Could not read 2D animation document: \(reason)"
+        case .writeFailed(let reason): "Could not write 2D animation document: \(reason)"
+        }
+    }
+}
+
+/// A standalone 2D stage. Drawing layers hold hand-drawn cels; cutout layers
+/// use the same artwork data with hierarchical transform keyframes.
+public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+
+    public var version: Int
+    public var name: String
+    public var width: Int
+    public var height: Int
+    public var fps: Double
+    public var startFrame: Int
+    public var endFrame: Int
+    public var backgroundColor: Vec4
+    public var layers: [TwoDLayer]
+
+    public init(
+        version: Int = TwoDAnimationDocument.currentVersion,
+        name: String = "Untitled 2D Animation",
+        width: Int = 1920,
+        height: Int = 1080,
+        fps: Double = 24,
+        startFrame: Int = 0,
+        endFrame: Int = 47,
+        backgroundColor: Vec4 = Vec4(1, 1, 1, 1),
+        layers: [TwoDLayer] = []
+    ) {
+        self.version = version
+        self.name = name
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.startFrame = startFrame
+        self.endFrame = endFrame
+        self.backgroundColor = backgroundColor
+        self.layers = layers
+    }
+
+    public mutating func addLayer(
+        name: String,
+        kind: TwoDLayerKind,
+        parentID: UUID? = nil
+    ) -> UUID? {
+        guard parentID == nil || layers.contains(where: { $0.id == parentID }) else { return nil }
+        let layer = TwoDLayer(name: name, kind: kind, parentID: parentID)
+        layers.append(layer)
+        return layer.id
+    }
+
+    @discardableResult
+    public mutating func removeLeafLayer(_ id: UUID) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }),
+              !layers.contains(where: { $0.parentID == id }) else {
+            return false
+        }
+        layers.remove(at: index)
+        return true
+    }
+
+    public mutating func setCel(_ cel: TwoDCel, forLayer id: UUID) -> Bool {
+        guard (startFrame...endFrame).contains(cel.frame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              cel.strokes.allSatisfy(\.isValid) else {
+            return false
+        }
+        if let index = layers[layerIndex].cels.firstIndex(where: { $0.frame == cel.frame }) {
+            layers[layerIndex].cels[index] = cel
+        } else {
+            layers[layerIndex].cels.append(cel)
+        }
+        layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        return true
+    }
+
+    public mutating func appendStroke(
+        _ stroke: TwoDStroke,
+        toLayer id: UUID,
+        atFrame frame: Int
+    ) -> Bool {
+        guard stroke.isValid, (startFrame...endFrame).contains(frame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
+            layers[layerIndex].cels[celIndex].strokes.append(stroke)
+        } else {
+            layers[layerIndex].cels.append(TwoDCel(frame: frame, strokes: [stroke]))
+            layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        }
+        return true
+    }
+
+    public mutating func setTransformKey(
+        _ transform: TwoDTransform,
+        forLayer id: UUID,
+        atFrame frame: Int,
+        interpolation: KeyInterpolation = .constant
+    ) -> Bool {
+        guard (startFrame...endFrame).contains(frame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              Self.isValid(transform) else {
+            return false
+        }
+        let key = TwoDTransformKeyframe(frame: frame, interpolation: interpolation, transform: transform)
+        if let keyIndex = layers[layerIndex].transformKeyframes.firstIndex(where: { $0.frame == frame }) {
+            layers[layerIndex].transformKeyframes[keyIndex] = key
+        } else {
+            layers[layerIndex].transformKeyframes.append(key)
+        }
+        layers[layerIndex].transformKeyframes.sort { $0.frame < $1.frame }
+        return true
+    }
+
+    public func worldPoint(
+        _ point: TwoDPoint,
+        onLayer id: UUID,
+        atFrame frame: Int
+    ) -> TwoDPoint? {
+        guard let layer = layers.first(where: { $0.id == id }) else { return nil }
+        let transformed = layer.transform(atFrame: frame).applying(to: point)
+        guard let parentID = layer.parentID else { return transformed }
+        return worldPoint(transformed, onLayer: parentID, atFrame: frame)
+    }
+
+    public func localPoint(
+        _ point: TwoDPoint,
+        fromLayer id: UUID,
+        atFrame frame: Int
+    ) -> TwoDPoint? {
+        guard let layer = layers.first(where: { $0.id == id }) else { return nil }
+        let parentSpacePoint: TwoDPoint
+        if let parentID = layer.parentID {
+            guard let parentPoint = localPoint(point, fromLayer: parentID, atFrame: frame) else { return nil }
+            parentSpacePoint = parentPoint
+        } else {
+            parentSpacePoint = point
+        }
+        return layer.transform(atFrame: frame).removing(from: parentSpacePoint)
+    }
+
+    public var flattenedLayers: [(layer: TwoDLayer, depth: Int)] {
+        var result: [(layer: TwoDLayer, depth: Int)] = []
+        var visited = Set<UUID>()
+        func appendChildren(of parentID: UUID?, depth: Int) {
+            for layer in layers where layer.parentID == parentID && !visited.contains(layer.id) {
+                visited.insert(layer.id)
+                result.append((layer, depth))
+                appendChildren(of: layer.id, depth: depth + 1)
+            }
+        }
+        appendChildren(of: nil, depth: 0)
+        for layer in layers where !visited.contains(layer.id) {
+            result.append((layer, 0))
+        }
+        return result
+    }
+
+    public func validate() throws {
+        guard version == Self.currentVersion else {
+            throw TwoDAnimationDocumentError.invalidDocument("unsupported version \(version)")
+        }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TwoDAnimationDocumentError.invalidDocument("name cannot be empty")
+        }
+        guard (1...16_384).contains(width), (1...16_384).contains(height) else {
+            throw TwoDAnimationDocumentError.invalidDocument("canvas dimensions must be between 1 and 16384")
+        }
+        guard fps.isFinite, fps > 0, fps <= 120 else {
+            throw TwoDAnimationDocumentError.invalidDocument("fps must be greater than 0 and no greater than 120")
+        }
+        guard startFrame >= 0, endFrame >= startFrame, endFrame - startFrame <= 1_000_000 else {
+            throw TwoDAnimationDocumentError.invalidDocument("frame range is invalid")
+        }
+        guard (0...1).contains(backgroundColor.x), (0...1).contains(backgroundColor.y),
+              (0...1).contains(backgroundColor.z), (0...1).contains(backgroundColor.w) else {
+            throw TwoDAnimationDocumentError.invalidDocument("background color components must be between 0 and 1")
+        }
+        guard Set(layers.map(\.id)).count == layers.count else {
+            throw TwoDAnimationDocumentError.invalidDocument("layer IDs must be unique")
+        }
+        let ids = Set(layers.map(\.id))
+        for layer in layers {
+            guard layer.parentID.map(ids.contains) ?? true, layer.parentID != layer.id else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer parent is missing or self-referential")
+            }
+            guard layer.opacity.isFinite, (0...1).contains(layer.opacity) else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer opacity must be between 0 and 1")
+            }
+            guard Set(layer.cels.map(\.frame)).count == layer.cels.count,
+                  layer.cels.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
+                  layer.cels.allSatisfy({ $0.strokes.allSatisfy(\.isValid) }) else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames or strokes")
+            }
+            guard Set(layer.transformKeyframes.map(\.frame)).count == layer.transformKeyframes.count,
+                  layer.transformKeyframes.allSatisfy({ (startFrame...endFrame).contains($0.frame) }),
+                  layer.transformKeyframes.allSatisfy({ Self.isValid($0.transform) }) else {
+                throw TwoDAnimationDocumentError.invalidDocument("layer transform keys are invalid")
+            }
+            var ancestor = layer.parentID
+            var seen = Set<UUID>([layer.id])
+            while let id = ancestor {
+                guard seen.insert(id).inserted,
+                      let parent = layers.first(where: { $0.id == id }) else {
+                    throw TwoDAnimationDocumentError.invalidDocument("layer hierarchy contains a cycle")
+                }
+                ancestor = parent.parentID
+            }
+        }
+    }
+
+    public func save(to url: URL) throws {
+        do {
+            try validate()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(self)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: url, options: .atomic)
+        } catch let error as TwoDAnimationDocumentError {
+            throw error
+        } catch {
+            throw TwoDAnimationDocumentError.writeFailed(error.localizedDescription)
+        }
+    }
+
+    public static func load(from url: URL) throws -> TwoDAnimationDocument {
+        do {
+            let document = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+            try document.validate()
+            return document
+        } catch let error as TwoDAnimationDocumentError {
+            throw error
+        } catch {
+            throw TwoDAnimationDocumentError.readFailed(error.localizedDescription)
+        }
+    }
+
+    private static func isValid(_ transform: TwoDTransform) -> Bool {
+        transform.position.x.isFinite && transform.position.y.isFinite
+            && transform.rotationDegrees.isFinite
+            && transform.scale.x.isFinite && transform.scale.y.isFinite
+            && abs(transform.scale.x) > 1e-6 && abs(transform.scale.y) > 1e-6
+            && transform.pivot.x.isFinite && transform.pivot.y.isFinite
+    }
+}

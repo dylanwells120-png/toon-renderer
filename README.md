@@ -1,7 +1,9 @@
 # ToonRenderer
 
 A small stylized 3D renderer for animated-show scenes on the Mac (Apple
-Silicon, Metal). Models and sculpts come from Blender as `.glb` files.
+Silicon, Metal). Models and sculpts come from Blender as `.glb` files. A
+separate 2D stage supports hand-drawn vector cels and hierarchical cutout
+layers in `.toon2d` documents.
 
 It now targets **SAKERTON**, Dylan's 30-minute claymation short film, and
 keeps the original toon/cel look as a switchable style mode:
@@ -19,6 +21,15 @@ keeps the original toon/cel look as a switchable style mode:
 - The same Metal pipelines draw the window and the PNG, so they look the same.
 
 It is not a game and not a web app.
+
+Click **New Project** in the toolbar (or **File > New Project…**, Cmd+N) and
+choose **2D Production** or **3D Production**. A 2D production opens a
+1920×1080 2D stage: add drawing layers and cels, sketch with the canvas brush,
+use onion skinning and playback, or create parented cutout layers and key
+their position, rotation, scale and pivot. Save the stage as a `.toon2d` file.
+A 3D production starts a new project with the default scene as Shot 01; save it
+as a `.toonproj` file. Raster import, paint fills, PNG/movie rendering, and
+integration of 2D stages into episode projects are not implemented yet.
 
 Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
 
@@ -61,7 +72,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.4.5`) and
+The app version is shown in the window title, in the toolbar (`v0.5.0`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -120,16 +131,17 @@ swift build -c release
 | Space            | Play / pause the timeline                         |
 | Left / Right     | Step one frame back / forward                     |
 | R                | Render the current frame to `out/frame_<n>.png`   |
+| Cmd+N            | Start a new 2D or 3D production                   |
 | Cmd+R            | Render the current frame                          |
 | Cmd+Shift+R      | Render the current shot's PNG range               |
 | Cmd+Option+Shift+R | Render every project shot's PNG range            |
 | View > Reset Free View | Restore the scene's default orbit camera    |
 
-The compact toolbar has Open/Save, previous/next shot, keyframe and pose
-controls, transform mode, camera view, framing, and render shortcuts. Menus
-provide the same shot navigation and rendering actions, plus project,
-animation, and view commands. **Render > Show Output Folder** opens the
-destination in Finder.
+The compact toolbar starts with **New Project** (2D or 3D production), then
+Open/Save, previous/next shot, keyframe and pose controls, transform mode,
+camera view, framing, and render shortcuts. Menus provide the same shot
+navigation and rendering actions, plus project, animation, and view commands.
+**Render > Show Output Folder** opens the destination in Finder.
 
 ### MCP control
 
@@ -464,8 +476,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 159 tests; macOS adds four MCP tests
-and five movie tests (168 total). They cover:
+The cross-platform `ToonCore` target has 167 tests; macOS adds four MCP tests
+and five movie tests (176 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -496,6 +508,10 @@ and five movie tests (168 total). They cover:
 - `MovieRenderLimitsTests`: preview and full-export frame limits (3,600 preview
   frames, 1,000,000 full frames) and output sizing (960 px preview limit, even
   dimensions, no upscaling).
+- `TwoDAnimationTests`: held cel exposure, cutout parent-child transforms and
+  inverse point mapping, constant/linear/ease key interpolation, `.toon2d`
+  save/load round trip, layer removal, frame range checks and validation of
+  cyclic or missing parents.
 - `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
   request/response and owner locking, headless project creation safeguards,
   and document replacement confirmation.
@@ -527,21 +543,29 @@ and builds do not verify runtime shader compilation or sustained performance):
     audio clip, press **Preview**, and verify playback and scrubbing before
     exporting a `.mov`. Check image, audio placement, and duration in QuickTime
     Player.
-10. Optional: run the Blender script and load the exported `.glb`.
-11. For MCP, run a client with the live app open, then try `studio_get_state`
+10. Click **New Project**, choose **2D Production**, add a drawing layer and a
+    stroke, save the `.toon2d` file, then reopen it. Click **New Project**,
+    choose **3D Production**, and check that the title shows
+    **Untitled 3D Production — Shot 01** and that Save asks for a `.toonproj`
+    path.
+11. Optional: run the Blender script and load the exported `.glb`.
+12. For MCP, run a client with the live app open, then try `studio_get_state`
     and `studio_list_shots`; or launch the server with `--headless` and
     inspect its state with `studio_get_state`.
 
 ## What was verified, and what was not
 
-In the current macOS environment, `swift test` passes all 155 tests and
+In the current macOS environment, `swift test` passes all 176 tests and
 `swift build` succeeds. These checks do not launch the app or exercise runtime
 Metal shader compilation. MCP initialization, tool discovery, a headless
 state call and clean stdin-close exit have been smoke-tested. Live GUI bridge
 behavior, the app's visual output, Blender scripts, and sustained performance
 on the target MacBook Air M2 still need the manual checks above. The movie
 encoder and audio muxer have automated smoke coverage; full scene rendering
-through the Movie Assembly window still needs a manual check.
+through the Movie Assembly window still needs a manual check. The 2D stage
+model has automated tests, but its window was not clicked through. The
+**New Project** picker and the new 3D production flow are not covered by
+automated tests.
 
 ## Known limits (on purpose, for now)
 

@@ -116,3 +116,17 @@ preview includes current audio and is removed when its player closes.
 Still to do: transitions, audio source trimming and fades, subtitle/caption
 support, and validation of full-length exports and preview performance on the
 target MacBook Air M2.
+
+## Phase 8 — 2D animation foundation (in progress)
+
+The toolbar **New Project** button (also `File > New Project…`) offers **2D
+Production** or **3D Production**. A 2D production opens a standalone `.toon2d`
+stage with a 1920×1080 canvas, freehand drawing layers and held cels, onion-skin
+previews, an exposure ruler, and timeline playback. A 3D production starts a
+new `.toonproj` project with the default scene as Shot 01. Cutout layers share the same drawing data and
+support parent-child transforms with position, rotation, scale, pivot, and
+keyframes. Documents are validated and saved as JSON.
+
+Still to do: raster/image import, fill and cleanup tools, exposure-sheet
+editing across multiple layers, reusable rig controls, PNG/movie rendering,
+and integration with `.toonproj` shot and movie assembly workflows.
