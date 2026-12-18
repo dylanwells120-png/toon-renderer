@@ -2236,10 +2236,35 @@ public struct TwoDStudioSession: Sendable {
                 data = Data(data.dropFirst().dropLast())
             }
             return try JSONDecoder().decode(type, from: data)
+        } catch let error as DecodingError {
+            throw TwoDSceneBuilderError.invalid(
+                "\(field) could not be decoded: \(Self.describeDecodingError(error))"
+            )
         } catch {
             throw TwoDSceneBuilderError.invalid(
                 "\(field) could not be decoded: \(error.localizedDescription)"
             )
+        }
+    }
+
+    /// Names the bad key path and reason for a decode failure so an AI
+    /// caller can fix the JSON instead of seeing only "data is missing".
+    private static func describeDecodingError(_ error: DecodingError) -> String {
+        func path(_ codingPath: [CodingKey]) -> String {
+            let keys = codingPath.map(\.stringValue)
+            return keys.isEmpty ? "(root)" : keys.joined(separator: ".")
+        }
+        switch error {
+        case .keyNotFound(let key, let context):
+            return "missing key \"\(key.stringValue)\" at \(path(context.codingPath))"
+        case .typeMismatch(let type, let context):
+            return "wrong type (expected \(type)) at \(path(context.codingPath)): \(context.debugDescription)"
+        case .valueNotFound(let type, let context):
+            return "missing value (expected \(type)) at \(path(context.codingPath))"
+        case .dataCorrupted(let context):
+            return "\(context.debugDescription) at \(path(context.codingPath))"
+        @unknown default:
+            return error.localizedDescription
         }
     }
 
