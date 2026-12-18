@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import CoreImage
+import CoreText
 import Foundation
 import ImageIO
 import ToonCore
@@ -1525,6 +1526,8 @@ public enum TwoDLookToolRunner {
             return try continuityCheck(arguments: arguments, session: &session)
         case "studio_2d_render_passes":
             return try renderPasses(arguments: arguments, session: &session)
+        case "studio_2d_add_text":
+            return try addText(arguments: arguments, session: &session)
         case "studio_2d_flood_fill":
             // Decode the cel's raster images (JPEG/PNG via ImageIO) so
             // headless flood fill works on imported cels at full stage
@@ -1536,6 +1539,271 @@ public enum TwoDLookToolRunner {
         }
     }
 
+
+    // MARK: Text / title cards
+
+    /// studio_2d_add_text: renders styled text (font, size, fill, outline,
+    /// drop shadow, tracking, rotation) with CoreText to a transparent PNG
+    /// under <scene>/generated/ and imports it as a raster cel on the named
+    /// layer, so titles and captions ride the normal raster/camera/export
+    /// pipeline and appear identically in the app and headless render.
+    private static func addText(
+        arguments: [String: Any], session: inout TwoDStudioSession
+    ) throws -> Any {
+        guard let document = session.document else {
+            throw TwoDSceneBuilderError.invalid(
+                "no 2D document is open; create or open a scene before adding text")
+        }
+        guard let text = string(arguments, "text"),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TwoDSceneBuilderError.invalid("text is required")
+        }
+        let layerName = string(arguments, "layer") ?? "Text"
+        let frame = int(arguments, "frame") ?? document.startFrame
+        let hold = int(arguments, "hold") ?? 12
+        guard hold >= 1 else {
+            throw TwoDSceneBuilderError.invalid("hold must be at least 1 frame")
+        }
+        let fontSize = max(4, double(arguments, "size") ?? 120)
+        let requestedFont = string(arguments, "font") ?? "AvenirNext-HeavyItalic"
+        let tracking = double(arguments, "tracking") ?? 0
+        let rotation = double(arguments, "rotation") ?? 0
+        let outlineWidth = max(0, double(arguments, "outline_width") ?? 0)
+        let opacity = double(arguments, "opacity") ?? 1
+        guard (0...1).contains(opacity) else {
+            throw TwoDSceneBuilderError.invalid("opacity must be 0...1")
+        }
+        let fill = try textColor(
+            arguments["color"], fallback: "#FFFFFF", palette: document.palette)
+        let outline = try textColor(
+            arguments["outline_color"], fallback: "#0B1114", palette: document.palette)
+        let shadow: CGColor?
+        if arguments["shadow_color"] != nil {
+            shadow = try textColor(
+                arguments["shadow_color"], fallback: "#000000CC", palette: document.palette)
+        } else { shadow = nil }
+        let shadowOffset: CGSize
+        if arguments["shadow_offset"] != nil {
+            let offset = try pointArgument(arguments, "shadow_offset")
+            shadowOffset = CGSize(width: offset.x, height: offset.y)
+        } else {
+            shadowOffset = .zero
+        }
+        let rendered = try renderTextImage(
+            text: text, fontName: requestedFont, fontSize: CGFloat(fontSize),
+            fill: fill, outline: outlineWidth > 0 ? outline : nil,
+            outlineWidth: CGFloat(outlineWidth),
+            shadow: shadow, shadowOffset: shadowOffset,
+            tracking: CGFloat(tracking), rotationDegrees: CGFloat(rotation))
+        let directory: URL
+        if let output = string(arguments, "output_directory") {
+            directory = try absoluteURL(output)
+        } else if let documentURL = session.documentURL {
+            directory = documentURL.deletingLastPathComponent()
+                .appendingPathComponent("generated", isDirectory: true)
+        } else {
+            directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("ToonStudioText", isDirectory: true)
+        }
+        let slug = String(text.lowercased().map {
+            $0.isLetter || $0.isNumber ? $0 : "-"
+        }).split(separator: "-").joined(separator: "-").prefix(28)
+        let tag = String(UInt32(truncatingIfNeeded: abs(
+            text.hashValue ^ Int(fontSize) ^ frame.hashValue ^ Int(tracking * 10))), radix: 16)
+        let fileName = "text-\(slug.isEmpty ? "title" : String(slug))-f\(String(format: "%04d", frame))-\(tag).png"
+        let fileURL = directory.appendingPathComponent(fileName)
+        try TwoDLookMedia.writePNG(rendered.image, to: fileURL)
+
+        let exists = (try? document.layerID(namedOrID: layerName)) != nil
+        if !exists {
+            var layerArgs: [String: Any] = [
+                "name": layerName, "kind": "drawing", "with_cel": false,
+            ]
+            if let parallax = double(arguments, "parallax") {
+                layerArgs["parallax"] = parallax
+            }
+            _ = try session.execute(tool: "studio_2d_add_layer", arguments: layerArgs)
+        }
+        let width = Double(rendered.image.width)
+        let height = Double(rendered.image.height)
+        let x = double(arguments, "x") ?? ((Double(document.width) - width) / 2).rounded()
+        let y = double(arguments, "y") ?? ((Double(document.height) - height) / 2).rounded()
+        let imported = try session.execute(
+            tool: "studio_2d_import_raster",
+            arguments: [
+                "layer": layerName, "path": fileURL.path, "frame": frame,
+                "hold": hold, "x": x, "y": y,
+                "width": width, "height": height, "opacity": opacity,
+            ]) as? [String: Any] ?? [:]
+        return [
+            "text": text,
+            "layer": layerName,
+            "layer_created": !exists,
+            "image_path": fileURL.path,
+            "stored_path": imported["stored_paths"] ?? NSNull(),
+            "frame": frame,
+            "hold_frames": hold,
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "font": rendered.fontName,
+            "rotation": rotation,
+            "opacity": opacity,
+            "end_frame": imported["end_frame"] ?? document.endFrame,
+        ] as [String: Any]
+    }
+
+    private struct RenderedText {
+        var image: CGImage
+        var fontName: String
+    }
+
+    private static func renderTextImage(
+        text: String, fontName: String, fontSize: CGFloat,
+        fill: CGColor, outline: CGColor?, outlineWidth: CGFloat,
+        shadow: CGColor?, shadowOffset: CGSize,
+        tracking: CGFloat, rotationDegrees: CGFloat
+    ) throws -> RenderedText {
+        let font = CTFontCreateWithName(fontName as CFString, fontSize, nil)
+        let resolvedName = CTFontCopyPostScriptName(font) as String
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): fill,
+            NSAttributedString.Key(kCTKernAttributeName as String): tracking,
+        ]
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(string: text, attributes: attributes))
+        let glyphBounds = CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
+        guard glyphBounds.width > 0, glyphBounds.height > 0 else {
+            throw TwoDSceneBuilderError.invalid("text \"\(text)\" has no drawable glyphs")
+        }
+        let pad = ceil(outlineWidth + max(abs(shadowOffset.width), abs(shadowOffset.height)) + 10)
+        let baseWidth = Int(ceil(glyphBounds.width + pad * 2))
+        let baseHeight = Int(ceil(glyphBounds.height + pad * 2))
+        guard let context = CGContext(
+            data: nil, width: baseWidth, height: baseHeight,
+            bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw TwoDLookMediaError.renderFailed("text context failed") }
+        let baseline = CGPoint(
+            x: pad - glyphBounds.origin.x, y: pad - glyphBounds.origin.y)
+        if let shadow {
+            context.saveGState()
+            // Stage y points down; CG y points up.
+            context.setShadow(
+                offset: CGSize(width: shadowOffset.width, height: -shadowOffset.height),
+                blur: max(2, outlineWidth), color: shadow)
+            context.setFillColor(fill)
+            context.textPosition = baseline
+            CTLineDraw(line, context)
+            context.restoreGState()
+        }
+        if let outline, outlineWidth > 0 {
+            // Stroke pass first, then fill on top: a thick outline must
+            // frame the glyph, not eat the fill of thin small text.
+            context.setStrokeColor(outline)
+            context.setLineWidth(outlineWidth * 2)
+            context.setLineJoin(.round)
+            context.setLineCap(.round)
+            context.setTextDrawingMode(.stroke)
+            context.textPosition = baseline
+            CTLineDraw(line, context)
+        }
+        context.setFillColor(fill)
+        context.setTextDrawingMode(.fill)
+        context.textPosition = baseline
+        CTLineDraw(line, context)
+        guard let base = context.makeImage() else {
+            throw TwoDLookMediaError.renderFailed("text image failed")
+        }
+        guard abs(rotationDegrees) > 0.01 else {
+            return RenderedText(image: base, fontName: resolvedName)
+        }
+        // Rotate clockwise (stage convention) into a box that fits the turn.
+        let radians = rotationDegrees * .pi / 180
+        let w = CGFloat(baseWidth), h = CGFloat(baseHeight)
+        let outW = Int(ceil(abs(w * cos(radians)) + abs(h * sin(radians))))
+        let outH = Int(ceil(abs(w * sin(radians)) + abs(h * cos(radians))))
+        guard let rotated = CGContext(
+            data: nil, width: outW, height: outH,
+            bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw TwoDLookMediaError.renderFailed("rotated text context failed") }
+        rotated.translateBy(x: CGFloat(outW) / 2, y: CGFloat(outH) / 2)
+        rotated.rotate(by: -radians)
+        rotated.draw(base, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
+        guard let out = rotated.makeImage() else {
+            throw TwoDLookMediaError.renderFailed("rotated text image failed")
+        }
+        return RenderedText(image: out, fontName: resolvedName)
+    }
+
+    private static func textColor(
+        _ value: Any?, fallback hex: String, palette: TwoDPalette
+    ) throws -> CGColor {
+        if value == nil {
+            return try textColor(hex, palette: palette)
+        }
+        if let string = value as? String {
+            if let named = palette.color(named: string) {
+                return try textColor(named.hex, palette: palette)
+            }
+            return try textColor(string, palette: palette)
+        }
+        if let numbers = value as? [Any], numbers.count == 3 || numbers.count == 4 {
+            let components = numbers.compactMap { ($0 as? NSNumber)?.doubleValue }
+            guard components.count == numbers.count,
+                  components.allSatisfy({ (0...1).contains($0) }) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "text color arrays must be [r, g, b] or [r, g, b, a] with components 0...1")
+            }
+            return CGColor(
+                srgbRed: components[0], green: components[1], blue: components[2],
+                alpha: components.count == 4 ? components[3] : 1)
+        }
+        throw TwoDSceneBuilderError.invalid(
+            "text color must be #RRGGBB / #RRGGBBAA, a palette name, or [r, g, b, a]")
+    }
+
+    private static func textColor(_ hex: String, palette: TwoDPalette) throws -> CGColor {
+        var text = hex.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6 || text.count == 8,
+              let value = UInt64(text, radix: 16) else {
+            throw TwoDSceneBuilderError.invalid(
+                "text color \"\(hex)\" is not #RRGGBB or #RRGGBBAA hex or a palette name")
+        }
+        let r, g, b, a: Double
+        if text.count == 8 {
+            r = Double((value >> 24) & 0xFF) / 255
+            g = Double((value >> 16) & 0xFF) / 255
+            b = Double((value >> 8) & 0xFF) / 255
+            a = Double(value & 0xFF) / 255
+        } else {
+            r = Double((value >> 16) & 0xFF) / 255
+            g = Double((value >> 8) & 0xFF) / 255
+            b = Double(value & 0xFF) / 255
+            a = 1
+        }
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: a)
+    }
+
+    private static func pointArgument(
+        _ arguments: [String: Any], _ key: String
+    ) throws -> (x: Double, y: Double) {
+        guard let raw = arguments[key] else {
+            throw TwoDSceneBuilderError.invalid("missing \(key)")
+        }
+        if let numbers = raw as? [Any], numbers.count == 2,
+           let x = (numbers[0] as? NSNumber)?.doubleValue,
+           let y = (numbers[1] as? NSNumber)?.doubleValue {
+            return (x, y)
+        }
+        throw TwoDSceneBuilderError.invalid("\(key) must be [x, y]")
+    }
 
     // MARK: Visual feedback tools
 

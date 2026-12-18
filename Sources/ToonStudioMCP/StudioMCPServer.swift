@@ -261,6 +261,32 @@ enum StudioMCPServer {
             destructive: true
         ),
         tool(
+            "studio_2d_add_text",
+            "Render styled text or a title card (font, size, fill color, outline, drop shadow, letter tracking, rotation) with system fonts to a transparent PNG under <scene>/generated/ and place it as a raster cel on a drawing layer (created if missing) at frame, held for `hold` frames. x/y are the top-left of the rendered text box in stage pixels (default: centered on the stage); width/height are the rendered box size in stage pixels. Pass parallax 0 to keep the title frame-locked during camera moves. Existing layer cels at other frames are kept; add several calls to fade a title in or out with different opacity.",
+            properties: [
+                "text": property("string", "Text to draw (single line)."),
+                "layer": property("string", "Target drawing layer name (default Text; created if missing, no cel added)."),
+                "parallax": property("number", "Parallax for a newly created layer 0...2 (default 1; use 0 for frame-locked titles)."),
+                "frame": property("integer", "Timeline frame for the text cel (default start_frame)."),
+                "hold": property("integer", "Frames the text holds (default 12)."),
+                "x": property("number", "Left edge of the text box in stage pixels (default centered)."),
+                "y": property("number", "Top edge of the text box in stage pixels (default centered)."),
+                "font": property("string", "Font name (default AvenirNext-HeavyItalic; any macOS font, e.g. Impact, Futura-CondensedExtraBold, HiraginoSans-W9)."),
+                "size": property("number", "Font size in pixels (default 120)."),
+                "color": colorProperty("Fill color: hex, palette name, or [r,g,b,a] (default #FFFFFF)."),
+                "outline_color": colorProperty("Outline color (used when outline_width > 0; default #0B1114)."),
+                "outline_width": property("number", "Outline thickness in pixels (default 0 = no outline)."),
+                "shadow_color": colorProperty("Optional drop-shadow color (default none)."),
+                "shadow_offset": arrayProperty("[dx, dy] drop-shadow offset in pixels (default [0, 0])."),
+                "tracking": property("number", "Extra letter spacing in pixels (default 0)."),
+                "rotation": property("number", "Clockwise rotation in degrees (default 0)."),
+                "opacity": property("number", "Cel opacity 0...1 (default 1)."),
+                "output_directory": property("string", "Absolute folder for the PNG (default <scene folder>/generated)."),
+            ],
+            required: ["text"],
+            destructive: true
+        ),
+        tool(
             "studio_2d_add_mirror_lag",
             "Add a mirror layer that shows the source layer's cel delay_frames later — the identical drawing and expression, only timing lags (the Glass Lung mirror rule). Re-adding a mirror with the same name/source updates its delay. Mirror layers cannot be drawn on; draw on the source.",
             properties: [

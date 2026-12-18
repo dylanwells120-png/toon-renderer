@@ -723,11 +723,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         let mediaTools = ["studio_2d_import_video", "studio_2d_import_sheet",
             "studio_2d_export_movie", "studio_2d_render_preview",
             "studio_2d_continuity_check", "studio_2d_render_passes",
-            "studio_2d_flood_fill"]
+            "studio_2d_flood_fill", "studio_2d_add_text"]
         if mediaTools.contains(tool),
            (arguments["path"] as? String) != nil
             || ["studio_2d_render_preview", "studio_2d_continuity_check",
-                "studio_2d_render_passes", "studio_2d_flood_fill"].contains(tool) {
+                "studio_2d_render_passes", "studio_2d_flood_fill",
+                "studio_2d_add_text"].contains(tool) {
             let sessionCopy = session
             let outcome = try await Task.detached {
                 var working = sessionCopy

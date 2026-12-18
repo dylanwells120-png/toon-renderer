@@ -48,6 +48,7 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_render_preview", "studio_2d_continuity_check",
         "studio_2d_references_list", "studio_2d_references_add",
         "studio_2d_render_passes", "studio_2d_set_layer_mask",
+        "studio_2d_add_text",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
