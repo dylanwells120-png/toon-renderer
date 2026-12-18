@@ -24,6 +24,8 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
     /// Brush that drew this stroke. Nil = legacy plain path stroke.
     /// When set, `width` mirrors `brush.size`.
     public var brush: TwoDBrushSettings?
+    /// Optional stage-space polygon that clips this stroke (shape masking).
+    public var clipPoints: [TwoDPoint]?
 
     public init(
         id: UUID = UUID(),
@@ -31,7 +33,8 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
         color: Vec4 = Vec4(0, 0, 0, 1),
         width: Float = 4,
         pressures: [Float] = [],
-        brush: TwoDBrushSettings? = nil
+        brush: TwoDBrushSettings? = nil,
+        clipPoints: [TwoDPoint]? = nil
     ) {
         self.id = id
         self.points = points
@@ -39,14 +42,15 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
         self.width = brush?.size ?? width
         self.pressures = pressures
         self.brush = brush
+        self.clipPoints = clipPoints
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, points, color, width, pressures, brush
+        case id, points, color, width, pressures, brush, clipPoints
     }
 
     // Custom decoding so `.toon2d` files written before brush tools
-    // (no pressures/brush keys) still load.
+    // (no pressures/brush/clip keys) still load.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -55,6 +59,7 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
         width = try container.decodeIfPresent(Float.self, forKey: .width) ?? 4
         pressures = try container.decodeIfPresent([Float].self, forKey: .pressures) ?? []
         brush = try container.decodeIfPresent(TwoDBrushSettings.self, forKey: .brush)
+        clipPoints = try container.decodeIfPresent([TwoDPoint].self, forKey: .clipPoints)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -67,6 +72,7 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
             try container.encode(pressures, forKey: .pressures)
         }
         try container.encodeIfPresent(brush, forKey: .brush)
+        try container.encodeIfPresent(clipPoints, forKey: .clipPoints)
     }
 
     public var isValid: Bool {
@@ -77,6 +83,9 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
             && (pressures.isEmpty || pressures.count == points.count)
             && pressures.allSatisfy { $0.isFinite && (0...1).contains($0) }
             && (brush?.isValid ?? true)
+            && (clipPoints.map { clip in
+                clip.count >= 3 && clip.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+            } ?? true)
     }
 }
 

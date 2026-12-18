@@ -134,9 +134,14 @@ public enum StudioGuide {
             """
         ),
         Section(
-            title: "AI Copilot: request cels, assists, director check",
+            title: "AI Copilot: generate images, request cels, assists",
             body: """
-            Click the Copilot icon (sparkles stack, top of the 2D window) or Help → AI Copilot. Honest limit first: Toon Studio has no image-generation API built in, so the copilot does not draw cels by itself. Instead it makes asking an external AI foolproof, and gives you on-device assists that need no AI.
+            Click the Copilot icon (sparkles stack, top of the 2D window) or Help → AI Copilot.
+
+            Generating images:
+            - Generate Image (AI Horde — free, top card): type a prompt (or "generate image: …") and click Generate Image. AI Horde is a free shared queue; anonymous defaults stay small (Flux.1-Schnell fp8 (Compact), 512×512, 4 steps). Status shows submitting, queue position and wait time; Cancel stops the job on the server too. On success the PNG previews in the panel, saves to <scene folder>/generated/<timestamp>_<slug>.png, and is added to the open scene centered on a Generated layer at the playhead. Endpoint, model, width, height and steps are saved for next time (sizes snap to multiples of 64); paste a registered AI Horde key in the panel to unlock bigger images and shorter queues — blank stays anonymous and free. The same flow is the MCP tool studio_2d_copilot_generate_image.
+            - Generate cels with AI: paste a Google Gemini (Nano Banana) or OpenAI (GPT Image) key (kept in Keychain) and Generate & Import draws a request package directly, then places the cels on the exposure sheet on twos.
+            - Honest limits: AI Horde is a shared volunteer queue, so anonymous jobs can wait minutes; larger sizes and faster queues need a registered key. The 2D scene accepts the PNG as a raster cel (the 3D renderer has no image textures).
 
             Asking for cels:
             - Describe the scene beat by beat, pick an action (Key cels / Inbetweens between selected keys / Background / Cleanup pass), a character lock (Kai, Mara, both, or your own), a style, and how many cels.
@@ -164,7 +169,7 @@ public enum StudioGuide {
         Section(
             title: "AI control (MCP)",
             body: """
-            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Copilot requests are studio_2d_copilot_list_requests, studio_2d_copilot_get_request and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing). Live edits apply to the open 2D window with undo.
+            Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, and look, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Shapes support linear/radial `fill_gradient` stops, `clip_polygon` masks, `smooth` Catmull-Rom curves, and `pressures` for tapered ink outlines — enough for gradient-lit, masked and calligraphic drawn cels without raster imports. Copilot tools are studio_2d_copilot_list_requests, studio_2d_copilot_get_request, studio_2d_copilot_generate (Gemini/OpenAI key), studio_2d_copilot_generate_image (free AI Horde, saves PNG under generated/ and adds a Generated layer cel), and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing). Live edits apply to the open 2D window with undo.
 
             Open App menu > MCP Server… (or the network button in the 2D toolbar) to see whether the bridge is running, copy a ready client config, reveal the MCP folder, or start/stop the server. The installed app includes the ToonStudioMCP helper.
             """

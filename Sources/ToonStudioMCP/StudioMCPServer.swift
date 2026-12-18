@@ -1,6 +1,7 @@
 import Foundation
 import MCP
 import StudioMCPBridge
+import ToonCore
 
 enum StudioMCPServer {
     static let tools: [Tool] = [
@@ -132,7 +133,12 @@ enum StudioMCPServer {
         // {type:"ellipse",center:[x,y],radius_x,radius_y},
         // {type:"circle",center:[x,y],radius};
         // each with optional color (outline), fill (true paint region),
-        // shade + shade_offset (two-tone cel shadow), line_width (4).
+        // shade + shade_offset (two-tone cel shadow), line_width (4),
+        // fill_gradient ({type:"linear",from,to,stops} or
+        // {type:"radial",center,radius,stops}), clip_polygon ([[x,y]...]
+        // clips fills and strokes), smooth (true = Catmull-Rom curve for
+        // polygon/polyline/stroke), pressures (0...1 per point tapers a
+        // plain outline or polyline into a variable-width ink ribbon).
         // Colors may be Glass Lung palette names: ink, wall-dark, wall,
         // teal-grey, slate, sickly-cyan, sodium-amber, clock-red,
         // kai-skin, kai-hair, kai-jacket, kai-pants, kai-tee,
@@ -199,7 +205,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_draw",
-            "Draw shapes and brush strokes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each takes color (hex, palette name like kai-jacket, or [r,g,b,a]), fill, shade, line_width. For painterly hand-drawn art use stroke{points:[[x,y] or [x,y,pressure]...], color, brush:{kind: ink|grease|paint|airbrush|eraser, size, density 0...1, hardness 0...1, spacing, seed}} — grease pencil and paint stamp textured dabs, eraser removes paint in its cel. Shapes may also take brush for their outline. The document end grows to cover frame+hold (hold default 2 = on twos).",
+            "Draw shapes and brush strokes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each takes color (hex, palette name like kai-jacket, or [r,g,b,a]), fill, shade, line_width. Shape fills also accept fill_gradient: linear{type:\"linear\",from:[x,y],to:[x,y],stops:[{offset:0...1,color}]} or radial{type:\"radial\",center:[x,y],radius,stops}; use gradient stops for soft lighting, sky haze and metal sheen. Any shape can take clip_polygon:[[x,y]...] to clip its fills and outlines to a shape mask, smooth:true to bend polygon/polyline/stroke control points into a Catmull-Rom curve, and pressures:[0...1 per point] on a plain outline or polyline (line_width + pressures, no brush) to taper ink from thin to thick to thin. For painterly hand-drawn art use stroke{points:[[x,y] or [x,y,pressure]...], color, brush:{kind: ink|grease|paint|airbrush|eraser, size, density 0...1, hardness 0...1, spacing, seed}} — grease pencil and paint stamp textured dabs, eraser removes paint in its cel. Shapes may also take brush for their outline. The document end grows to cover frame+hold (hold default 2 = on twos).",
             properties: [
                 "layer": property("string", "Layer exact name (or use layer_id)."),
                 "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
@@ -207,7 +213,7 @@ enum StudioMCPServer {
                 "hold": property("integer", "Frames the drawing holds (default 2)."),
                 "mode": enumeration(["append", "replace_strokes", "replace_cel"]),
                 "shapes": arrayProperty(
-                    "Shape/stroke objects to draw, in order. Examples: [{\"type\":\"ellipse\",\"center\":[960,500],\"radius_x\":90,\"radius_y\":110,\"color\":\"#0B1114\",\"fill\":\"#D9BBA6\"}] or a grease-pencil stroke [{\"type\":\"stroke\",\"color\":\"ink\",\"points\":[[700,300,0.3],[960,260,0.9],[1220,320,0.4]],\"brush\":{\"kind\":\"grease\",\"size\":16,\"density\":0.85}}]"
+                    "Shape/stroke objects to draw, in order. Examples: [{\"type\":\"ellipse\",\"center\":[960,500],\"radius_x\":90,\"radius_y\":110,\"color\":\"#0B1114\",\"fill\":\"#D9BBA6\"}] or a softened face with a gradient and clip: {\"type\":\"polygon\",\"smooth\":true,\"points\":[[800,300],[950,280],[1040,420],[860,460]],\"fill_gradient\":{\"type\":\"linear\",\"from\":[800,280],\"to\":[1040,460],\"stops\":[{\"offset\":0,\"color\":\"#F2C9B0\"},{\"offset\":1,\"color\":\"#8C4A3E\"}]},\"clip_polygon\":[[760,250],[1100,250],[1100,520],[760,520]],\"color\":\"ink\",\"line_width\":5,\"pressures\":[0.3,0.9,0.7,0.4]} or a grease-pencil stroke [{\"type\":\"stroke\",\"color\":\"ink\",\"points\":[[700,300,0.3],[960,260,0.9],[1220,320,0.4]],\"brush\":{\"kind\":\"grease\",\"size\":16,\"density\":0.85}}]"
                 ),
             ],
             required: ["shapes"],
@@ -282,7 +288,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_build_scene",
-            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, switch_keys:[{frame, child}], cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. A switch layer (kind \"switch\") has no cels: give its alternative drawings parent=<switch name> and use switch_keys to choose which child shows from each frame (first child shows before the first key). Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
+            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, switch_keys:[{frame, child}], cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Shape types: line, polyline, polygon, rectangle, ellipse, circle, stroke. Shapes accept color (outline), fill, shade + shade_offset (two-tone shadow), line_width, brush, fill_gradient ({type:\"linear\",from,to,stops} or {type:\"radial\",center,radius,stops} with stops [{offset,color}]), clip_polygon ([[x,y]...] clips that shape's fills and strokes), smooth (true = Catmull-Rom curve through polygon/polyline/stroke points) and pressures (0...1 per point to taper plain outlines/polylines into variable-width ink; stroke points may also be [x,y,pressure]). Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. A switch layer (kind \"switch\") has no cels: give its alternative drawings parent=<switch name> and use switch_keys to choose which child shows from each frame (first child shows before the first key). Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
             properties: [
                 "scene": objectProperty("The structured scene description object."),
                 "scene_json": property("string", "The scene description as a JSON string (alternative to scene)."),
@@ -370,14 +376,15 @@ enum StudioMCPServer {
             destructive: true
         ),
 
-        // MARK: AI Copilot request loop
+        // MARK: AI Copilot
         //
-        // The studio has no image-generation API. The Copilot panel
-        // writes request packages (brief.md with character locks,
-        // palette, format rules + request.json + references/) under
-        // <project>/copilot-requests/. An external AI lists/gets a
-        // request, generates the cels into its results/ folder
-        // (cel_001, cel_002, …), then fulfills to import them on twos.
+        // The Copilot panel generates cels directly with Google Gemini
+        // (Nano Banana) or OpenAI (GPT Image) using a key from the panel
+        // (macOS Keychain) or the environment, then imports them on twos.
+        // Request packages still live under <project>/copilot-requests/
+        // (brief.md + request.json + references/ + results/). MCP tools
+        // list/get requests, generate them directly with the server's
+        // GEMINI_API_KEY / OPENAI_API_KEY, or fulfill external results.
         tool(
             "studio_2d_copilot_list_requests",
             "List AI Copilot request packages in a project folder (copilot-requests/): scene, action (key-cels/inbetweens/background/cleanup), description, character lock, cel count, target layer/frame, status, and how many result images are waiting. Works with no document open; defaults to the open document's folder.",
@@ -387,11 +394,47 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_copilot_get_request",
-            "Read one Copilot request package in full, including the generation brief (character locks, Glass Lung palette, 16:9 full-frame format, no-text rule, reference list) and the references/results folder paths. Generate the requested cels into results/ as cel_001, cel_002, … then call studio_2d_copilot_fulfill.",
+            "Read one Copilot request package in full, including the generation brief (character locks, Glass Lung palette, 16:9 full-frame format, no-text rule, reference list) and the references/results folder paths. Call studio_2d_copilot_generate to make the cels in the studio with Gemini/OpenAI, or generate them yourself into results/ as cel_001, cel_002, … then call studio_2d_copilot_fulfill.",
             properties: [
                 "request_path": property("string", "Absolute path to the request package folder (or its request.json)."),
             ],
             required: ["request_path"]
+        ),
+        tool(
+            "studio_2d_copilot_generate",
+            "Generate and import the cels for a Copilot request package with an image model: reads the request, calls Google Gemini (Nano Banana) or OpenAI (GPT Image) for each cel with the package references attached, writes results/cel_001, cel_002, … into the package, then fulfills onto the target layer/frame on twos. Needs an API key in the MCP server environment (GEMINI_API_KEY or OPENAI_API_KEY) or in the api_key argument. provider is gemini or openai (default: first key found), model overrides the default (gemini-nano-banana-3 / gpt-image-2.6-flare). Extra fulfill options: scene_path, layer, layer_id, frame, hold, save.",
+            properties: [
+                "request_path": property("string", "Absolute path to the request package folder (or its request.json)."),
+                "provider": enumeration(["gemini", "openai"]),
+                "api_key": property("string", "Optional API key override (prefer GEMINI_API_KEY / OPENAI_API_KEY in the server environment)."),
+                "model": property("string", "Optional model name override."),
+                "scene_path": property("string", "Absolute .toon2d to open and fulfill into when no document is open."),
+                "layer": property("string", "Layer exact name to import onto (default: request target layer)."),
+                "layer_id": property("string", "Layer UUID to import onto."),
+                "frame": property("integer", "First timeline frame to import at (default: request target frame)."),
+                "hold": property("integer", "Frames each generated cel holds (default: request hold)."),
+                "save": property("boolean", "Headless: save the scene after import (default true)."),
+            ],
+            required: ["request_path"],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_copilot_generate_image",
+            "Generate an image with AI Horde (free, no API key needed) from a prompt, save it as PNG under <scene folder>/generated/<timestamp>_<slug>.png, and add it to the open 2D scene centered on a Generated drawing layer at the start frame (or the frame argument). Anonymous defaults stay small: Flux.1-Schnell fp8 (Compact), 512x512, 4 steps. Arguments override saved settings; env AIHORDE_ENDPOINT / AIHORDE_MODEL / AIHORDE_API_KEY / AIHORDE_WIDTH / AIHORDE_HEIGHT / AIHORDE_STEPS / AIHORDE_TIMEOUT_SECONDS also work. Blocks silently while the free shared queue runs (often minutes); returns saved path, model/seed/worker and scene import result (the Copilot panel shows live queue progress).",
+            properties: [
+                "prompt": property("string", "Image prompt. Also accepts the form \"generate image: <prompt>\"."),
+                "endpoint": property("string", "Optional AI Horde endpoint (default https://aihorde.net/api/v2)."),
+                "model": property("string", "Optional model name (default Flux.1-Schnell fp8 (Compact))."),
+                "api_key": property("string", "Optional registered AI Horde key (blank = free anonymous 0000000000)."),
+                "width": property("integer", "Optional image width in pixels, snapped to a multiple of 64 (default 512)."),
+                "height": property("integer", "Optional image height in pixels, snapped to a multiple of 64 (default 512)."),
+                "steps": property("integer", "Optional sampling steps (default 4)."),
+                "timeout_seconds": property("number", "Optional timeout in seconds (default 1200)."),
+                "layer": property("string", "Optional target layer name (default Generated; created if missing)."),
+                "frame": property("integer", "Optional timeline frame for the raster cel (default current frame, or start_frame)."),
+            ],
+            required: ["prompt"],
+            destructive: true
         ),
         tool(
             "studio_2d_copilot_fulfill",
@@ -521,13 +564,22 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
         }
         await server.withMethodHandler(CallTool.self) { parameters in
-            await executor.execute(tool: parameters.name, arguments: parameters.arguments ?? [:])
+            let arguments = parameters.arguments ?? [:]
+            if parameters.name == "studio_2d_copilot_generate" {
+                return await CopilotGenerateTool.run(
+                    arguments: arguments, executor: executor)
+            }
+            if parameters.name == "studio_2d_copilot_generate_image" {
+                return await CopilotGenerateImageTool.run(
+                    arguments: arguments, executor: executor)
+            }
+            return await executor.execute(tool: parameters.name, arguments: arguments)
         }
         return server
     }
@@ -601,6 +653,366 @@ enum StudioMCPServer {
 
 protocol StudioMCPToolExecutor: Sendable {
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result
+}
+
+private struct CopilotToolError: LocalizedError {
+    var message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var errorDescription: String? { message }
+}
+
+/// Handles studio_2d_copilot_generate: calls the image provider with an
+/// API key from the server environment (or api_key argument), writes
+/// results into the request package, then hands off to the normal COPILOT
+/// fulfill path so live and headless import behave identically.
+enum CopilotGenerateTool {
+    static func run(
+        arguments: [String: Value],
+        executor: any StudioMCPToolExecutor
+    ) async -> CallTool.Result {
+        do {
+            guard let rawPath = arguments["request_path"]?.stringValue,
+                  rawPath.hasPrefix("/") else {
+                throw CopilotToolError("request_path must be an absolute path to a request package.")
+            }
+            var folder = URL(fileURLWithPath: rawPath).standardizedFileURL
+            if folder.lastPathComponent == CopilotPackage.requestFileName {
+                folder = folder.deletingLastPathComponent()
+            }
+            let request = try CopilotPackage.load(at: folder)
+            var preferredProvider: CopilotImageProvider?
+            if let rawProvider = arguments["provider"]?.stringValue,
+               !rawProvider.isEmpty {
+                guard let provider = CopilotImageProvider(rawValue: rawProvider.lowercased()) else {
+                    throw CopilotToolError("provider must be gemini or openai.")
+                }
+                preferredProvider = provider
+            }
+            let modelOverride = arguments["model"]?.stringValue ?? ""
+            let argumentKey = arguments["api_key"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var config: CopilotImageConfig
+            if !argumentKey.isEmpty {
+                config = CopilotImageConfig(
+                    provider: preferredProvider ?? .gemini,
+                    apiKey: argumentKey, model: modelOverride)
+            } else if var environment = CopilotImageConfig.fromEnvironment(
+                ProcessInfo.processInfo.environment, provider: preferredProvider) {
+                if !modelOverride.isEmpty { environment.model = modelOverride }
+                config = environment
+            } else {
+                let providerName = preferredProvider?.displayName ?? "Gemini or OpenAI"
+                throw CopilotToolError(
+                    "No API key for \(providerName). Set GEMINI_API_KEY or "
+                    + "OPENAI_API_KEY in the MCP server environment, or pass api_key.")
+            }
+
+            let referencesFolder = folder.appendingPathComponent(
+                CopilotPackage.referencesFolderName, isDirectory: true)
+            let referenceContents: [URL]
+            if let listed = try? FileManager.default.contentsOfDirectory(
+                at: referencesFolder, includingPropertiesForKeys: nil
+            ) {
+                referenceContents = listed
+            } else {
+                referenceContents = []
+            }
+            let referenceURLs = referenceContents.filter {
+                CopilotPackage.imageExtensions.contains($0.pathExtension.lowercased())
+            }.sorted {
+                $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent)
+                    == .orderedAscending
+            }
+            let references = referenceURLs.compactMap { url -> CopilotReferenceImage? in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return CopilotReferenceImage(fileName: url.lastPathComponent, data: data)
+            }
+            let images = try await CopilotImageClient().generateCels(
+                for: request, config: config, references: references)
+            let resultsFolder = folder.appendingPathComponent(
+                CopilotPackage.resultsFolderName, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: resultsFolder, withIntermediateDirectories: true)
+            var written: [URL] = []
+            for (index, image) in images.enumerated() {
+                let name = String(format: "cel_%03d", index + 1)
+                    + ".\(image.fileExtension)"
+                let url = resultsFolder.appendingPathComponent(name)
+                try image.data.write(to: url, options: .atomic)
+                written.append(url)
+            }
+            var fulfillArguments: [String: Value] = [
+                "request_path": .string(folder.path),
+            ]
+            for key in ["scene_path", "layer", "layer_id", "frame", "hold", "save"] {
+                if let value = arguments[key] { fulfillArguments[key] = value }
+            }
+            let fulfillResult = await executor.execute(
+                tool: "studio_2d_copilot_fulfill", arguments: fulfillArguments)
+            if fulfillResult.isError == true { return fulfillResult }
+            let message = "Generated \(written.count) cel(s) with "
+                + "\(config.provider.displayName) (\(config.resolvedModel)) "
+                + "and fulfilled \(folder.lastPathComponent)."
+            return .init(
+                content: [.text(text: message, annotations: nil, _meta: nil)],
+                isError: false)
+        } catch {
+            return .init(
+                content: [.text(text: error.localizedDescription, annotations: nil, _meta: nil)],
+                isError: true)
+        }
+    }
+}
+
+/// Handles studio_2d_copilot_generate_image: calls AI Horde, saves
+/// the PNG under <scene folder>/generated/, then adds it to the open 2D
+/// scene on a Generated layer through the normal MCP tools so live and
+/// headless import behave the same.
+enum CopilotGenerateImageTool {
+    static func text(of result: CallTool.Result) -> String {
+        for content in result.content {
+            if case .text(let text, _, _) = content { return text }
+        }
+        return ""
+    }
+
+    private static func jsonObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private static func intArgument(_ arguments: [String: Value], _ key: String) -> Int? {
+        guard let value = arguments[key] else { return nil }
+        if let number = value.intValue { return number }
+        if let number = value.doubleValue { return Int(number) }
+        if let string = value.stringValue { return Int(string) }
+        return nil
+    }
+
+    private static func doubleArgument(_ arguments: [String: Value], _ key: String) -> Double? {
+        guard let value = arguments[key] else { return nil }
+        if let number = value.doubleValue { return number }
+        if let number = value.intValue { return Double(number) }
+        if let string = value.stringValue { return Double(string) }
+        return nil
+    }
+
+    private static func fallbackScenesFolder() -> URL {
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["TOON_STUDIO_FOLDER"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+                .appendingPathComponent("Scenes", isDirectory: true)
+        }
+        let fileManager = FileManager.default
+        let markers = ["Projects", "Scenes", "Assets", "Renders", "Read Me.txt"]
+        // Walk up from the helper bundle to find a Toon Studio workspace
+        // (e.g. /Applications/Toon Studio beside the installed app).
+        var candidate = Bundle.main.bundleURL.standardizedFileURL
+        for _ in 0..<6 {
+            if !candidate.path.hasPrefix("/Volumes/"),
+               markers.contains(where: {
+                   fileManager.fileExists(
+                       atPath: candidate.appendingPathComponent($0).path)
+               }) {
+                return candidate.appendingPathComponent("Scenes", isDirectory: true)
+            }
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == candidate.path || parent.path == "/" { break }
+            candidate = parent
+        }
+        let installed = URL(fileURLWithPath: "/Applications/Toon Studio/Scenes",
+                            isDirectory: true)
+        if fileManager.fileExists(atPath: installed.path) { return installed }
+        return fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Toon Studio/Scenes", isDirectory: true)
+    }
+
+    static func run(
+        arguments: [String: Value],
+        executor: any StudioMCPToolExecutor
+    ) async -> CallTool.Result {
+        do {
+            guard var prompt = arguments["prompt"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty else {
+                throw CopilotToolError("prompt is required, for example \"a foggy harbor at dusk\".")
+            }
+            let prefix = "generate image:"
+            if prompt.lowercased().hasPrefix(prefix) {
+                prompt = String(prompt.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !prompt.isEmpty else {
+                throw CopilotToolError("prompt is empty after \"generate image:\".")
+            }
+
+            let environment = ProcessInfo.processInfo.environment
+            var settings = AIHordeSettings.fromEnvironment(environment)
+            // Merge saved panel settings when no environment override exists.
+            let saved = AIHordeSettings.load()
+            func environmentValue(_ key: String) -> String? {
+                let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return value.isEmpty ? nil : value
+            }
+            if environmentValue("AIHORDE_ENDPOINT") == nil { settings.endpoint = saved.endpoint }
+            if environmentValue("AIHORDE_MODEL") == nil { settings.model = saved.model }
+            if environmentValue("AIHORDE_API_KEY") == nil { settings.apiKey = saved.apiKey }
+            if environmentValue("AIHORDE_WIDTH") == nil { settings.width = saved.width }
+            if environmentValue("AIHORDE_HEIGHT") == nil { settings.height = saved.height }
+            if environmentValue("AIHORDE_STEPS") == nil { settings.steps = saved.steps }
+            if environmentValue("AIHORDE_TIMEOUT_SECONDS") == nil {
+                settings.timeoutSeconds = saved.timeoutSeconds
+            }
+
+            if let endpoint = arguments["endpoint"]?.stringValue,
+               !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.endpoint = endpoint
+            }
+            if let model = arguments["model"]?.stringValue,
+               !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.model = model
+            }
+            if let key = arguments["api_key"]?.stringValue,
+               !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.apiKey = key
+            }
+            if let width = intArgument(arguments, "width") { settings.width = width }
+            if let height = intArgument(arguments, "height") { settings.height = height }
+            if let steps = intArgument(arguments, "steps") { settings.steps = steps }
+            if let timeout = doubleArgument(arguments, "timeout_seconds") {
+                settings.timeoutSeconds = timeout
+            }
+            settings.width = settings.snappedWidth
+            settings.height = settings.snappedHeight
+            settings.steps = settings.clampedSteps
+
+            let stateResult = await executor.execute(
+                tool: "studio_2d_get_state", arguments: [:])
+            let state = stateResult.isError == true ? nil : jsonObject(text(of: stateResult))
+            let isOpen = (state?["open"] as? NSNumber)?.boolValue ?? (state?["open"] as? Bool) ?? false
+            let sceneFolder: URL
+            if let path = state?["path"] as? String, !path.isEmpty {
+                sceneFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
+            } else {
+                sceneFolder = fallbackScenesFolder()
+            }
+
+            let client = AIHordeClient()
+            let result = try await client.generateImage(prompt: prompt, settings: settings)
+            guard let png = AIHordeImageConverter.pngData(
+                from: result.data, mimeType: result.mimeType
+            ) else {
+                throw AIHordeError.invalidImageData
+            }
+            let savedURL = try AIHordeOutput.savePNG(
+                png, prompt: prompt, sceneFolder: sceneFolder)
+
+            var response: [String: Any] = [
+                "saved_path": savedURL.path,
+                "prompt": prompt,
+                "request_id": result.requestID,
+                "endpoint": settings.resolvedEndpoint,
+                "model": result.model ?? settings.resolvedModel,
+                "width": settings.width,
+                "height": settings.height,
+                "steps": settings.steps,
+                "added_to_scene": false,
+            ]
+            if let seed = result.seed { response["seed"] = seed }
+            if let worker = result.workerName { response["worker"] = worker }
+            if result.censored { response["censored"] = true }
+
+            if isOpen, let state {
+                let requested = arguments["layer"]?.stringValue?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let layerName = requested.isEmpty ? "Generated" : requested
+                let layers = state["layers"] as? [[String: Any]] ?? []
+                var chosenLayerName = layerName
+                var layerID = layers.first(where: {
+                    ($0["name"] as? String) == layerName
+                        && (($0["kind"] as? String) == "drawing"
+                            || ($0["kind"] as? String) == "cutout")
+                })?["id"] as? String
+                if layerID == nil {
+                    var candidate = layerName
+                    var suffix = 2
+                    while layers.contains(where: { ($0["name"] as? String) == candidate }) {
+                        candidate = "\(layerName) \(suffix)"
+                        suffix += 1
+                    }
+                    chosenLayerName = candidate
+                    let addResult = await executor.execute(
+                        tool: "studio_2d_add_layer",
+                        arguments: [
+                            "name": .string(candidate),
+                            "kind": .string("drawing"),
+                        ])
+                    if addResult.isError != true,
+                       let added = jsonObject(text(of: addResult)) {
+                        layerID = added["layer_id"] as? String
+                    } else {
+                        response["scene_import_error"] = text(of: addResult)
+                    }
+                }
+                if let layerID {
+                    let stageWidth = (state["width"] as? NSNumber)?.doubleValue ?? 1920
+                    let stageHeight = (state["height"] as? NSNumber)?.doubleValue ?? 1080
+                    let imageWidth = Double(settings.width)
+                    let imageHeight = Double(settings.height)
+                    let scale = min(
+                        1,
+                        stageWidth / max(imageWidth, 1),
+                        stageHeight / max(imageHeight, 1))
+                    let displayWidth = imageWidth * scale
+                    let displayHeight = imageHeight * scale
+                    let x = (stageWidth - displayWidth) / 2
+                    let y = (stageHeight - displayHeight) / 2
+                    let frame = intArgument(arguments, "frame")
+                        ?? (state["start_frame"] as? NSNumber)?.intValue ?? 1
+                    let importResult = await executor.execute(
+                        tool: "studio_2d_import_raster",
+                        arguments: [
+                            "layer_id": .string(layerID),
+                            "path": .string(savedURL.path),
+                            "frame": .int(frame),
+                            "x": .double(x),
+                            "y": .double(y),
+                            "width": .double(displayWidth),
+                            "height": .double(displayHeight),
+                        ])
+                    if importResult.isError == true {
+                        response["scene_import_error"] = text(of: importResult)
+                    } else {
+                        response["added_to_scene"] = true
+                        response["layer"] = chosenLayerName
+                        response["layer_id"] = layerID
+                        response["frame"] = frame
+                        if let imported = jsonObject(text(of: importResult)) {
+                            response["import"] = imported
+                        }
+                    }
+                }
+            }
+
+            let data = try JSONSerialization.data(
+                withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+            return .init(
+                content: [.text(
+                    text: String(decoding: data, as: UTF8.self),
+                    annotations: nil, _meta: nil)],
+                isError: false)
+        } catch {
+            return .init(
+                content: [.text(
+                    text: error.localizedDescription,
+                    annotations: nil, _meta: nil)],
+                isError: true)
+        }
+    }
 }
 
 struct LiveStudioExecutor: StudioMCPToolExecutor {

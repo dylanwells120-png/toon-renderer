@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import ImageIO
+import Security
 import ToonCore
 import ToonMetal
 import UniformTypeIdentifiers
@@ -16,11 +17,12 @@ struct CopilotContext {
     var currentFrame: Int
 }
 
-/// The AI Copilot panel. Honest by design: the studio has no image
-/// generation API, so this panel (a) prepares perfect request packages
-/// for an external AI (Muse via MCP) and imports the results as cels,
-/// and (b) runs on-device assists — blend inbetween, palette cleanup,
-/// director check — that need no API at all.
+/// The AI Copilot panel. It generates cels directly with Google Gemini
+/// (Nano Banana) or OpenAI (GPT Image) using a key from the panel
+/// (stored in the macOS Keychain) or the environment, writes the images
+/// into the project's request package, and imports them on twos right
+/// away. Request-package export and manual import stay as fallbacks, and
+/// on-device assists (blend, palette cleanup, director check) need no AI.
 @MainActor
 final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     var contextProvider: (() -> CopilotContext?)?
@@ -33,8 +35,32 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     private let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let customLockField = NSTextField(string: "")
     private let celCountField = NSTextField(string: "4")
+    private let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let apiKeyField = NSSecureTextField(string: "")
+    private let modelField = NSTextField(string: "")
+    private var generateButton: NSButton?
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let directorView = NSTextView()
+    private let keychainService = "ToonStudio.Copilot"
+    private var displayedProvider: CopilotImageProvider = .gemini
+    private var isGenerating = false
+
+    // AI Horde (free image generation)
+    private let hordePromptView = NSTextView()
+    private let hordeEndpointField = NSTextField(string: "")
+    private let hordeModelField = NSTextField(string: "")
+    private let hordeWidthField = NSTextField(string: "512")
+    private let hordeHeightField = NSTextField(string: "512")
+    private let hordeStepsField = NSTextField(string: "4")
+    private let hordeKeyField = NSSecureTextField(string: "")
+    private var hordeGenerateButton: NSButton?
+    private var hordeCancelButton: NSButton?
+    private let hordeStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let hordeImageView = NSImageView()
+    private let hordeLogView = NSTextView()
+    private var hordeTask: Task<Void, Never>?
+    private var isHordeGenerating = false
+    private var lastHordeProgressSummary = ""
 
     func show() {
         if window == nil { buildWindow() }
@@ -44,6 +70,9 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        hordeTask?.cancel()
+        persistCurrentSettings()
+        saveHordeSettings()
         window = nil
     }
 
@@ -51,23 +80,24 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 980),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false)
         window.title = "AI Copilot"
         StudioTheme.apply(to: window)
-        window.minSize = NSSize(width: 460, height: 560)
+        window.minSize = NSSize(width: 500, height: 700)
         window.delegate = self
         window.isReleasedWhenClosed = false
         self.window = window
 
         let intro = NSTextField(wrappingLabelWithString:
-            "Describe the cels you need. Prepare Request writes a brief "
-            + "with character locks, palette and format rules into "
-            + "copilot-requests/ in your project folder — hand it to "
-            + "Muse (or any image AI), then Import Results brings the "
-            + "finished cels back onto the exposure sheet. The assists "
-            + "below run on this Mac, no AI needed.")
+            "Generate an image with AI Horde for free — no API key "
+            + "needed. Type a prompt (or \"generate image: …\") and "
+            + "click Generate Image. The PNG is saved under the scene "
+            + "folder's generated/ folder and added to the scene on a "
+            + "Generated layer. The cel generator below can also draw "
+            + "with Gemini or OpenAI if you add a key. The assists run "
+            + "on this Mac, no AI needed.")
         intro.font = StudioTheme.bodyFont
         intro.textColor = StudioTheme.textSecondary
 
@@ -86,16 +116,141 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             (actionPopup, CopilotAction.allCases.map(\.displayName)),
             (characterPopup, CopilotCharacter.allCases.map(\.displayName)),
             (stylePopup, CopilotStyle.allCases.map(\.displayName)),
+            (providerPopup, CopilotImageProvider.allCases.map(\.displayName)),
         ] {
             popup.addItems(withTitles: titles)
             StudioTheme.stylePopup(popup)
         }
+        providerPopup.target = self
+        providerPopup.action = #selector(providerChanged)
         customLockField.placeholderString = "Custom lock (only for Custom lock…)"
         StudioTheme.styleField(customLockField)
         customLockField.alignment = .left
         StudioTheme.styleField(celCountField)
         celCountField.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        apiKeyField.placeholderString = "Paste API key (saved in Keychain)"
+        StudioTheme.styleField(apiKeyField)
+        apiKeyField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        modelField.placeholderString = "Default: \(displayedProvider.defaultModel)"
+        StudioTheme.styleField(modelField)
+        modelField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        let savedProvider = UserDefaults.standard.string(forKey: "copilot.provider")
+            .flatMap(CopilotImageProvider.init(rawValue:)) ?? .gemini
+        displayedProvider = savedProvider
+        if let index = CopilotImageProvider.allCases.firstIndex(of: savedProvider) {
+            providerPopup.selectItem(at: index)
+        }
+        apiKeyField.stringValue = readAPIKey(for: savedProvider) ?? ""
+        modelField.stringValue = UserDefaults.standard.string(
+            forKey: "copilot.model.\(savedProvider.rawValue)") ?? ""
+        modelField.placeholderString = "Default: \(savedProvider.defaultModel)"
+
+        // AI Horde section: free anonymous image generation with
+        // configurable endpoint/model/size/steps and optional key.
+        hordePromptView.font = StudioTheme.bodyFont
+        hordePromptView.textColor = StudioTheme.textPrimary
+        hordePromptView.backgroundColor = StudioTheme.raised
+        hordePromptView.isRichText = false
+        hordePromptView.textContainerInset = NSSize(width: 8, height: 8)
+        let hordePromptScroll = NSScrollView()
+        hordePromptScroll.documentView = hordePromptView
+        hordePromptScroll.hasVerticalScroller = true
+        hordePromptScroll.borderType = .noBorder
+        hordePromptScroll.heightAnchor.constraint(equalToConstant: 64).isActive = true
+
+        for field in [hordeEndpointField, hordeModelField, hordeKeyField] {
+            StudioTheme.styleField(field)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        hordeEndpointField.placeholderString = AIHordeSettings.defaultEndpoint
+        hordeModelField.placeholderString = AIHordeSettings.defaultModel
+        hordeKeyField.placeholderString = "Optional API key (blank = free anonymous)"
+        for field in [hordeWidthField, hordeHeightField, hordeStepsField] {
+            StudioTheme.styleField(field)
+            field.alignment = .right
+            field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        }
+        let hordeSettings = AIHordeSettings.load()
+        hordeEndpointField.stringValue = hordeSettings.endpoint
+        hordeModelField.stringValue = hordeSettings.model
+        hordeWidthField.stringValue = "\(hordeSettings.width)"
+        hordeHeightField.stringValue = "\(hordeSettings.height)"
+        hordeStepsField.stringValue = "\(hordeSettings.steps)"
+        hordeKeyField.stringValue = readKeychainValue(account: "copilot.aiHordeKey") ?? ""
+
+        let hordeSizeRow = NSStackView(views: [
+            StudioTheme.fieldLabel("Width"), hordeWidthField,
+            StudioTheme.fieldLabel("Height"), hordeHeightField,
+            StudioTheme.fieldLabel("Steps"), hordeStepsField,
+        ])
+        hordeSizeRow.orientation = .horizontal
+        hordeSizeRow.alignment = .centerY
+        hordeSizeRow.spacing = StudioTheme.spacingS
+
+        let hordeGenerate = makeButton("Generate Image", symbol: "photo.badge.plus",
+                                       #selector(generateHordeImage), primary: true)
+        hordeGenerateButton = hordeGenerate
+        let hordeCancel = makeButton("Cancel", symbol: "xmark.circle",
+                                     #selector(cancelHordeImage))
+        hordeCancel.isEnabled = false
+        hordeCancelButton = hordeCancel
+
+        hordeStatusLabel.font = StudioTheme.smallFont
+        hordeStatusLabel.textColor = StudioTheme.accent
+        hordeStatusLabel.stringValue = "Ready. AI Horde is free and anonymous by default."
+
+        hordeImageView.imageScaling = .scaleProportionallyUpOrDown
+        hordeImageView.imageAlignment = .alignCenter
+        hordeImageView.wantsLayer = true
+        hordeImageView.layer?.backgroundColor = StudioTheme.panel.cgColor
+        hordeImageView.layer?.cornerRadius = 6
+        hordeImageView.layer?.masksToBounds = true
+        hordeImageView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+
+        hordeLogView.font = StudioTheme.smallFont
+        hordeLogView.textColor = StudioTheme.textSecondary
+        hordeLogView.backgroundColor = StudioTheme.panel
+        hordeLogView.isEditable = false
+        hordeLogView.isSelectable = true
+        hordeLogView.textContainerInset = NSSize(width: 8, height: 8)
+        let hordeLogScroll = NSScrollView()
+        hordeLogScroll.documentView = hordeLogView
+        hordeLogScroll.hasVerticalScroller = true
+        hordeLogScroll.borderType = .noBorder
+        hordeLogScroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
+
+        let hordeIntro = NSTextField(wrappingLabelWithString:
+            "Free shared queue: Flux.1-Schnell fp8 (Compact), 512×512, 4 steps. "
+            + "Add a registered AI Horde key later for bigger images and shorter queues. "
+            + "Endpoint, model, size and steps are saved for next time.")
+        hordeIntro.font = StudioTheme.bodyFont
+        hordeIntro.textColor = StudioTheme.textSecondary
+
+        let hordeStack = NSStackView(views: [
+            hordeIntro,
+            StudioTheme.fieldLabel("Prompt — or \"generate image: …\""),
+            hordePromptScroll,
+            labeled("Endpoint", hordeEndpointField),
+            labeled("Model", hordeModelField),
+            labeled("API key (optional)", hordeKeyField),
+            hordeSizeRow,
+            buttonRow([hordeGenerate, hordeCancel]),
+            hordeStatusLabel,
+            hordeImageView,
+            StudioTheme.fieldLabel("Copilot output"),
+            hordeLogScroll,
+        ])
+        hordeStack.orientation = .vertical
+        hordeStack.alignment = .leading
+        hordeStack.spacing = StudioTheme.spacingS
+        for view in hordeStack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: hordeStack.widthAnchor).isActive = true
+        }
+
+        let generate = makeButton("Generate & Import", symbol: "sparkles",
+                                  #selector(generateCels), primary: true)
+        generateButton = generate
         let requestStack = NSStackView(views: [
             intro,
             StudioTheme.fieldLabel("Scene description — what happens, beat by beat"),
@@ -105,9 +260,13 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             customLockField,
             labeled("Style", stylePopup),
             labeled("Cels to generate", celCountField),
+            labeled("Image AI", providerPopup),
+            labeled("API key", apiKeyField),
+            labeled("Model (optional)", modelField),
             buttonRow([
-                makeButton("Prepare Request", symbol: "wand.and.stars",
-                           #selector(prepareRequest), primary: true),
+                generate,
+                makeButton("Export Request", symbol: "wand.and.stars",
+                           #selector(prepareRequest)),
                 makeButton("Import Results…", symbol: "tray.and.arrow.down",
                            #selector(importResults)),
             ]),
@@ -162,7 +321,8 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         statusLabel.textColor = StudioTheme.accent
 
         let content = NSStackView(views: [
-            StudioTheme.sectionCard(title: "Ask an AI for cels", content: requestStack),
+            StudioTheme.sectionCard(title: "Generate image (AI Horde — free)", content: hordeStack),
+            StudioTheme.sectionCard(title: "Generate cels with AI", content: requestStack),
             StudioTheme.sectionCard(title: "On-device assists", content: assistsStack),
             StudioTheme.sectionCard(title: "Director check", content: directorScroll),
             statusLabel,
@@ -230,6 +390,90 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         statusLabel.stringValue = text
     }
 
+    // MARK: Settings + Keychain
+
+    private func selectedProvider() -> CopilotImageProvider {
+        let index = providerPopup.indexOfSelectedItem
+        guard index >= 0, index < CopilotImageProvider.allCases.count else { return .gemini }
+        return CopilotImageProvider.allCases[index]
+    }
+
+    private func readKeychainValue(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func saveKeychainValue(_ value: String, account: String, label: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrLabel as String] = label
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    private func deleteKeychainValue(account: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+    }
+
+    private func readAPIKey(for provider: CopilotImageProvider) -> String? {
+        readKeychainValue(account: provider.keychainAccount)
+    }
+
+    private func saveAPIKey(_ key: String, for provider: CopilotImageProvider) {
+        saveKeychainValue(
+            key, account: provider.keychainAccount,
+            label: "Toon Studio Copilot (\(provider.rawValue))")
+    }
+
+    private func persistKeyAndModel(for provider: CopilotImageProvider) {
+        let key = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { saveAPIKey(key, for: provider) }
+        let model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(model, forKey: "copilot.model.\(provider.rawValue)")
+    }
+
+    private func persistCurrentSettings() {
+        guard window != nil else { return }
+        UserDefaults.standard.set(displayedProvider.rawValue, forKey: "copilot.provider")
+        persistKeyAndModel(for: displayedProvider)
+    }
+
+    @objc private func providerChanged() {
+        persistKeyAndModel(for: displayedProvider)
+        displayedProvider = selectedProvider()
+        UserDefaults.standard.set(displayedProvider.rawValue, forKey: "copilot.provider")
+        apiKeyField.stringValue = readAPIKey(for: displayedProvider) ?? ""
+        modelField.stringValue = UserDefaults.standard.string(
+            forKey: "copilot.model.\(displayedProvider.rawValue)") ?? ""
+        modelField.placeholderString = "Default: \(displayedProvider.defaultModel)"
+        if CopilotImageConfig.apiKey(for: displayedProvider) != nil {
+            setStatus("Using \(displayedProvider.displayName) with "
+                + "\(displayedProvider.apiKeyEnvName) from the environment.")
+        } else {
+            setStatus("Now using \(displayedProvider.displayName). Paste an API key to "
+                + "generate cels in the studio.")
+        }
+    }
+
     private func refreshStatus() {
         guard let context = contextProvider?() else {
             setStatus("Open a 2D scene first, then ask the copilot.")
@@ -250,21 +494,34 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
                 return
             }
         }
+        let provider = selectedProvider()
+        let hasKey = !apiKeyField.stringValue.trimmingCharacters(
+            in: .whitespacesAndNewlines).isEmpty
+            || CopilotImageConfig.apiKey(for: provider) != nil
+        if !hasKey {
+            setStatus("Scene \"\(context.document.name)\" · frame \(context.currentFrame). "
+                + "Add a \(provider.displayName) API key above to generate cels in the studio.")
+            return
+        }
         setStatus("Scene \"\(context.document.name)\" · frame \(context.currentFrame). "
-            + "Describe the beat and Prepare Request.")
+            + "Describe the beat and click Generate & Import.")
     }
 
     // MARK: Request loop
 
-    @objc private func prepareRequest() {
-        guard let context = contextProvider?() else {
-            setStatus("Open a 2D scene first."); return
-        }
-        let action = CopilotAction.allCases[actionPopup.indexOfSelectedItem]
-        let character = CopilotCharacter.allCases[characterPopup.indexOfSelectedItem]
-        let style = CopilotStyle.allCases[stylePopup.indexOfSelectedItem]
+    /// Builds the request and reference data from the panel fields.
+    private func buildRequest(
+        context: CopilotContext
+    ) -> (request: CopilotRequest, references: [(fileName: String, data: Data)]) {
+        let actionIndex = max(0, actionPopup.indexOfSelectedItem)
+        let characterIndex = max(0, characterPopup.indexOfSelectedItem)
+        let styleIndex = max(0, stylePopup.indexOfSelectedItem)
+        let action = CopilotAction.allCases[min(actionIndex, CopilotAction.allCases.count - 1)]
+        let character = CopilotCharacter.allCases[
+            min(characterIndex, CopilotCharacter.allCases.count - 1)]
+        let style = CopilotStyle.allCases[min(styleIndex, CopilotStyle.allCases.count - 1)]
         let layerName = context.selectedLayerID.flatMap { id in
-            context.document.layers.first { $0.id == id }?.name
+            context.document.layers.first { $0.id == id && $0.kind != .switchGroup }?.name
         }
         let references = referenceImages(for: action, context: context)
         let request = CopilotRequest(
@@ -281,30 +538,164 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             targetLayerName: layerName ?? "Cels",
             targetFrame: context.currentFrame,
             referenceFiles: references.map(\.fileName))
+        return (request, references)
+    }
 
-        let projectFolder: URL
+    /// Project folder for copilot-requests/: beside the saved scene, or a
+    /// chosen folder when the scene has not been saved yet.
+    private func requestProjectFolder(context: CopilotContext) -> URL? {
         if let url = context.documentURL {
-            projectFolder = url.deletingLastPathComponent()
-        } else {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.prompt = "Choose Project Folder"
-            panel.message = "Where should copilot-requests/ live? "
-                + "(Save the scene first to skip this next time.)"
-            StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
-            guard panel.runModal() == .OK, let chosen = panel.url else { return }
-            projectFolder = chosen
+            return url.deletingLastPathComponent()
         }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Choose Project Folder"
+        panel.message = "Where should copilot-requests/ live? "
+            + "(Save the scene first to skip this next time.)"
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
+        guard panel.runModal() == .OK, let chosen = panel.url else { return nil }
+        return chosen
+    }
+
+    @objc private func prepareRequest() {
+        guard let context = contextProvider?() else {
+            setStatus("Open a 2D scene first."); return
+        }
+        let built = buildRequest(context: context)
+        guard let projectFolder = requestProjectFolder(context: context) else { return }
         do {
             let folder = try CopilotPackage.write(
-                request, inProjectFolder: projectFolder, references: references)
-            setStatus("Request ready: \(folder.path)\n"
-                + "Give brief.md to Muse (or let Muse find it via "
-                + "studio_2d_copilot_list_requests), then Import Results.")
+                built.request, inProjectFolder: projectFolder, references: built.references)
+            setStatus("Request package exported: \(folder.path)\n"
+                + "Use Export Request with any external tool, or click "
+                + "Generate & Import to draw the cels inside the studio.")
             NSWorkspace.shared.activateFileViewerSelecting([folder])
         } catch {
             setStatus("Could not write request: \(error.localizedDescription)")
+        }
+    }
+
+    /// Direct Copilot generation: calls the selected image model, writes
+    /// every cel into the request package's results/ folder, then imports
+    /// them onto the exposure sheet on twos — no external step to wait for.
+    @objc private func generateCels() {
+        guard !isGenerating else { return }
+        guard let context = contextProvider?() else {
+            setStatus("Open a 2D scene first."); return
+        }
+        let provider = selectedProvider()
+        let typedKey = apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let environmentKey = CopilotImageConfig.apiKey(for: provider) ?? ""
+        let apiKey = typedKey.isEmpty ? environmentKey : typedKey
+        guard !apiKey.isEmpty else {
+            setStatus("Add a \(provider.displayName) API key above, or set "
+                + "\(provider.apiKeyEnvName) in your environment. Get a key at "
+                + "\(provider.keyURL).")
+            window?.makeFirstResponder(apiKeyField)
+            return
+        }
+        if !typedKey.isEmpty { saveAPIKey(typedKey, for: provider) }
+        persistCurrentSettings()
+
+        let built = buildRequest(context: context)
+        let request = built.request
+        let references = built.references
+        let layerName = request.targetLayerName ?? "Cels"
+        let targetLayer = context.document.layers.first {
+            $0.id == context.selectedLayerID && $0.kind != .switchGroup
+        } ?? context.document.layers.first {
+            $0.name == layerName && $0.kind != .switchGroup
+        } ?? context.document.layers.last {
+            $0.kind != .switchGroup
+        }
+        guard let targetLayer else {
+            setStatus("No drawing layer to import onto. Add a drawing layer first.")
+            return
+        }
+        let layerID = targetLayer.id
+        let frame = request.targetFrame
+        let hold = request.holdFrames
+        let config = CopilotImageConfig(
+            provider: provider, apiKey: apiKey, model: modelField.stringValue)
+        let apiReferences = references.map {
+            CopilotReferenceImage(fileName: $0.fileName, data: $0.data)
+        }
+        guard let projectFolder = requestProjectFolder(context: context) else { return }
+        let folder: URL
+        do {
+            folder = try CopilotPackage.write(
+                request, inProjectFolder: projectFolder, references: references)
+        } catch {
+            setStatus("Could not prepare request: \(error.localizedDescription)")
+            return
+        }
+
+        isGenerating = true
+        generateButton?.isEnabled = false
+        setStatus("Generating cel 1 of \(request.celCount) with "
+            + "\(provider.displayName)…")
+        Task { @MainActor in
+            defer {
+                self.isGenerating = false
+                self.generateButton?.isEnabled = true
+            }
+            do {
+                let resultsFolder = folder.appendingPathComponent(
+                    CopilotPackage.resultsFolderName, isDirectory: true)
+                let client = CopilotImageClient()
+                var outputURLs: [URL] = []
+                for index in 1...request.celCount {
+                    self.setStatus("Generating cel \(index) of \(request.celCount) "
+                        + "with \(provider.displayName)… this can take up to a "
+                        + "minute per cel.")
+                    let image = try await client.generateCel(
+                        for: request, config: config, references: apiReferences,
+                        celIndex: index, total: request.celCount)
+                    let name = String(format: "cel_%03d", index)
+                        + ".\(image.fileExtension)"
+                    let url = resultsFolder.appendingPathComponent(name)
+                    try image.data.write(to: url, options: .atomic)
+                    outputURLs.append(url)
+                }
+                self.setStatus("Importing \(outputURLs.count) generated cel(s)…")
+                guard let latestContext = self.contextProvider?() else {
+                    self.setStatus("Generated \(outputURLs.count) cel(s) into "
+                        + "\(folder.path), but no scene is open to import into.")
+                    return
+                }
+                var document = latestContext.document
+                let resolvedLayerID = document.layers.first { $0.id == layerID }?.id
+                    ?? document.layers.first {
+                        $0.name == layerName && $0.kind != .switchGroup
+                    }?.id
+                guard let resolvedLayerID else {
+                    self.setStatus("Generated \(outputURLs.count) cel(s) into "
+                        + "\(folder.path), but layer \"\(layerName)\" is gone.")
+                    return
+                }
+                let stored = outputURLs.map {
+                    self.storedPath(for: $0, context: latestContext)
+                }
+                guard document.importRasterSequence(
+                    filePaths: stored, toLayer: resolvedLayerID,
+                    startingAtFrame: frame, holdFrames: hold
+                ) else {
+                    self.setStatus("Generated the cels, but import failed at frame "
+                        + "\(frame). Use Import Results on \(folder.lastPathComponent).")
+                    return
+                }
+                self.applyDocument?(document)
+                var updated = request
+                updated.status = .fulfilled
+                updated.resultFiles = outputURLs.map(\.lastPathComponent)
+                try? CopilotPackage.save(updated, inPackage: folder)
+                self.setStatus("Generated and imported \(outputURLs.count) cel(s) "
+                    + "onto \"\(layerName)\" at frame \(frame), on twos. "
+                    + "Press Play, then retime on the exposure sheet.")
+            } catch {
+                self.setStatus("Generation failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -389,6 +780,227 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         }
         setStatus("Imported \(images.count) cel(s) on twos at frame \(frame). "
             + "Press Play, then retime on the exposure sheet.")
+    }
+
+    // MARK: AI Horde image generation
+
+    private func setHordeStatus(_ text: String) {
+        hordeStatusLabel.stringValue = text
+    }
+
+    private func appendHordeLog(_ line: String) {
+        let existing = hordeLogView.string
+        hordeLogView.string = existing.isEmpty ? line : existing + "\n" + line
+        hordeLogView.scrollToEndOfDocument(nil)
+    }
+
+    private func hordeSettingsFromFields() -> AIHordeSettings {
+        var settings = AIHordeSettings.load()
+        let endpoint = hordeEndpointField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.endpoint = endpoint.isEmpty ? AIHordeSettings.defaultEndpoint : endpoint
+        let model = hordeModelField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.model = model.isEmpty ? AIHordeSettings.defaultModel : model
+        settings.width = Int(hordeWidthField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? settings.width
+        settings.height = Int(hordeHeightField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? settings.height
+        settings.steps = Int(hordeStepsField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? settings.steps
+        settings.apiKey = ""
+        return settings
+    }
+
+    private func saveHordeSettings() {
+        var settings = hordeSettingsFromFields()
+        settings.width = settings.snappedWidth
+        settings.height = settings.snappedHeight
+        settings.steps = settings.clampedSteps
+        settings.save()
+    }
+
+    @objc private func cancelHordeImage() {
+        guard isHordeGenerating else { return }
+        setHordeStatus("Cancelling…")
+        appendHordeLog("Cancel requested.")
+        hordeTask?.cancel()
+    }
+
+    @objc private func generateHordeImage() {
+        guard !isHordeGenerating else { return }
+        let rawPrompt = hordePromptView.string
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "generate image:"
+        let prompt: String
+        if rawPrompt.lowercased().hasPrefix(prefix) {
+            prompt = String(rawPrompt.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            prompt = rawPrompt
+        }
+        guard !prompt.isEmpty else {
+            setHordeStatus("Type a prompt for the image first.")
+            window?.makeFirstResponder(hordePromptView)
+            return
+        }
+
+        var settings = hordeSettingsFromFields()
+        let typedKey = hordeKeyField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typedKey.isEmpty {
+            saveKeychainValue(
+                typedKey, account: "copilot.aiHordeKey",
+                label: "Toon Studio AI Horde key")
+        } else {
+            // Clearing the field returns to free anonymous mode and
+            // forgets the saved key.
+            deleteKeychainValue(account: "copilot.aiHordeKey")
+        }
+        let environmentKey = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        settings.apiKey = !typedKey.isEmpty ? typedKey : environmentKey
+        settings.width = settings.snappedWidth
+        settings.height = settings.snappedHeight
+        settings.steps = settings.clampedSteps
+        guard let endpointURL = URL(string: settings.resolvedEndpoint),
+              let scheme = endpointURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            setHordeStatus("Endpoint must be a valid http:// or https:// URL.")
+            return
+        }
+        // Persist the snapped/clamped values shown in the fields.
+        hordeWidthField.stringValue = "\(settings.width)"
+        hordeHeightField.stringValue = "\(settings.height)"
+        hordeStepsField.stringValue = "\(settings.steps)"
+        saveHordeSettings()
+
+        let context = contextProvider?()
+        let sceneFolder = context?.documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        let started = Date()
+        isHordeGenerating = true
+        lastHordeProgressSummary = ""
+        hordeGenerateButton?.isEnabled = false
+        hordeCancelButton?.isEnabled = true
+        setHordeStatus("Submitting to AI Horde…")
+        appendHordeLog("> generate image: \(prompt)")
+        appendHordeLog("Submitting to \(settings.resolvedEndpoint) · "
+            + "\(settings.resolvedModel) · \(settings.width)x\(settings.height) · "
+            + "\(settings.steps) steps")
+
+        hordeTask = Task { @MainActor in
+            defer {
+                self.isHordeGenerating = false
+                self.hordeGenerateButton?.isEnabled = true
+                self.hordeCancelButton?.isEnabled = false
+                self.hordeTask = nil
+            }
+            do {
+                let client = AIHordeClient()
+                let result = try await client.generateImage(
+                    prompt: prompt, settings: settings
+                ) { progress in
+                    Task { @MainActor in
+                        guard self.isHordeGenerating else { return }
+                        let summary = progress.summary
+                        guard summary != self.lastHordeProgressSummary else { return }
+                        self.lastHordeProgressSummary = summary
+                        self.setHordeStatus(summary)
+                        self.appendHordeLog(summary)
+                    }
+                }
+                guard let png = AIHordeImageConverter.pngData(
+                    from: result.data, mimeType: result.mimeType
+                ) else {
+                    throw AIHordeError.invalidImageData
+                }
+                let savedURL = try AIHordeOutput.savePNG(
+                    png, prompt: prompt, sceneFolder: sceneFolder)
+                self.hordeImageView.image = NSImage(data: png)
+                let elapsed = Date().timeIntervalSince(started)
+                self.setHordeStatus("Done in \(String(format: "%.1f", elapsed))s · "
+                    + "saved \(savedURL.lastPathComponent)")
+                self.appendHordeLog("Saved PNG: \(savedURL.path)")
+                var details: [String] = []
+                if let seed = result.seed { details.append("seed \(seed)") }
+                if let model = result.model { details.append("model \(model)") }
+                if let worker = result.workerName { details.append("worker \(worker)") }
+                if result.censored { details.append("censored by worker") }
+                if !details.isEmpty {
+                    self.appendHordeLog("Done in \(String(format: "%.1f", elapsed))s · "
+                        + details.joined(separator: " · "))
+                }
+
+                // Add to the open 2D scene on a Generated layer at the
+                // current frame, centered and fit inside the stage.
+                if let latest = self.contextProvider?() {
+                    var document = latest.document
+                    let layerName = "Generated"
+                    let targetLayerName: String
+                    let layerID: UUID?
+                    if let existing = document.layers.first(where: {
+                        $0.name == layerName
+                            && ($0.kind == .drawing || $0.kind == .cutout)
+                    }) {
+                        layerID = existing.id
+                        targetLayerName = existing.name
+                    } else {
+                        var candidate = layerName
+                        var suffix = 2
+                        while document.layers.contains(where: { $0.name == candidate }) {
+                            candidate = "\(layerName) \(suffix)"
+                            suffix += 1
+                        }
+                        layerID = document.addLayer(name: candidate, kind: .drawing)
+                        targetLayerName = candidate
+                    }
+                    if let layerID {
+                        let stageWidth = Float(document.width)
+                        let stageHeight = Float(document.height)
+                        let imageWidth = Float(settings.width)
+                        let imageHeight = Float(settings.height)
+                        let scale = min(
+                            1,
+                            stageWidth / max(imageWidth, 1),
+                            stageHeight / max(imageHeight, 1))
+                        let displayWidth = imageWidth * scale
+                        let displayHeight = imageHeight * scale
+                        let position = TwoDPoint(
+                            (stageWidth - displayWidth) / 2,
+                            (stageHeight - displayHeight) / 2)
+                        let stored = self.storedPath(for: savedURL, context: latest)
+                        if document.importRasterImage(
+                            TwoDRasterImage(
+                                filePath: stored, position: position,
+                                size: TwoDPoint(displayWidth, displayHeight)),
+                            toLayer: layerID,
+                            atFrame: latest.currentFrame
+                        ) {
+                            self.applyDocument?(document)
+                            self.appendHordeLog(
+                                "Added to scene on layer \"\(targetLayerName)\" at frame "
+                                + "\(latest.currentFrame).")
+                        } else {
+                            self.appendHordeLog(
+                                "Saved to disk, but could not add it to the scene.")
+                        }
+                    } else {
+                        self.appendHordeLog(
+                            "Saved to disk, but could not make a Generated layer.")
+                    }
+                } else {
+                    self.appendHordeLog(
+                        "Saved to disk. Open a 2D scene to add images to the timeline.")
+                }
+            } catch is CancellationError {
+                self.setHordeStatus("Cancelled.")
+                self.appendHordeLog("Cancelled.")
+            } catch {
+                self.setHordeStatus("AI Horde error: \(error.localizedDescription)")
+                self.appendHordeLog("Error: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: On-device assists

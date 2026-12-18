@@ -558,3 +558,30 @@ without internal scroll when many custom tracks exceed the panel,
 sidebar fade sliders cap at 96 frames, lip sync is spectral-band
 classification (not phonemes), and microphone/playback/export
 listening need Mac verification. Version 0.22.0 -> 0.23.0 build 32.
+
+## AI Horde Copilot image generation (0.24.0, 2026-12-18)
+
+Free image generation inside the Copilot panel. A new `AIHordeClient`
+(submit `POST /api/v2/generate/async`, poll `GET /generate/check/{id}`,
+fetch `GET /generate/status/{id}`, cancel `DELETE /generate/status/{id}`)
+uses the anonymous AI Horde key `0000000000` and a `Client-Agent` header.
+Defaults stay small so anonymous requests are accepted: model
+`Flux.1-Schnell fp8 (Compact)`, 512×512, 4 steps, `k_euler`, cfg 1,
+nsfw off, R2 download. Endpoint, model, width, height, steps, optional
+registered API key (Keychain in the panel), poll interval and timeout are
+configurable; environment `AIHORDE_*` overrides work for MCP. WebP/PNG
+base64 or R2 URLs are decoded and converted to PNG with macOS ImageIO.
+The panel's **Generate Image** card accepts a prompt or `generate image:
+<prompt>`, shows queue position and wait time, logs errors/timeouts,
+cancels remotely on Cancel/close, previews the image, saves it to
+`<scene folder>/generated/<timestamp>_<slug>.png`, and imports it into the
+open 2D scene centered on a `Generated` drawing layer at the playhead
+(fit inside the stage). MCP registers `studio_2d_copilot_generate_image`
+for the same flow headlessly or live. Tests use a real localhost fake
+HTTP server covering request JSON/headers, submit/check/status parsing,
+queue polling progress, base64 and R2 URL images, timeouts, remote
+cancel, HTTP/fault errors, WebP→PNG conversion and file naming. Honest
+limits: the shared anonymous queue can take minutes; 3D scenes have no
+image textures so scene integration is a 2D raster cel; live GUI layout
+and a real queued render need Mac verification. Version 0.23.0 -> 0.24.0
+build 33.

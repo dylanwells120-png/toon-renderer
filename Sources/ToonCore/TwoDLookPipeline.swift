@@ -65,6 +65,74 @@ public enum GlassLungPalette {
 /// A true filled polygon region on a cel — flat cel paint, optionally
 /// with a two-tone shade copy offset behind it (the hard cel shadow).
 /// Renderers fill the polygon path directly; no scanline strokes.
+/// One color stop of a fill gradient. `offset` runs 0...1 from the start
+/// (linear) or center (radial) to the end.
+public struct TwoDGradientStop: Codable, Equatable, Sendable {
+    public var offset: Float
+    public var color: Vec4
+
+    public init(offset: Float, color: Vec4) {
+        self.offset = offset
+        self.color = color
+    }
+
+    public var isValid: Bool {
+        offset.isFinite && (0...1).contains(offset)
+            && [color.x, color.y, color.z, color.w].allSatisfy {
+                $0.isFinite && (0...1).contains($0)
+            }
+    }
+}
+
+public enum TwoDGradientKind: String, Codable, Equatable, Sendable {
+    case linear
+    case radial
+}
+
+/// Gradient paint for one fill region. Linear gradients run `start` to
+/// `end`; radial gradients center at `start` with radius = distance from
+/// `start` to `end`.
+public struct TwoDFillGradient: Codable, Equatable, Sendable {
+    public var kind: TwoDGradientKind
+    public var start: TwoDPoint
+    public var end: TwoDPoint
+    public var stops: [TwoDGradientStop]
+
+    public init(
+        kind: TwoDGradientKind,
+        start: TwoDPoint,
+        end: TwoDPoint,
+        stops: [TwoDGradientStop]
+    ) {
+        self.kind = kind
+        self.start = start
+        self.end = end
+        self.stops = stops
+    }
+
+    public var radius: Float {
+        hypot(end.x - start.x, end.y - start.y)
+    }
+
+    public var isValid: Bool {
+        guard start.x.isFinite, start.y.isFinite,
+              end.x.isFinite, end.y.isFinite,
+              stops.count >= 2,
+              stops.allSatisfy(\.isValid) else { return false }
+        var previous: Float = -1
+        for stop in stops {
+            guard stop.offset >= previous else { return false }
+            previous = stop.offset
+        }
+        switch kind {
+        case .linear:
+            return start != end
+        case .radial:
+            return radius > 1e-6
+        }
+    }
+}
+
 public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var points: [TwoDPoint]
@@ -73,23 +141,32 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
     public var shadeColor: Vec4?
     /// Offset of the shade copy in stage pixels (default down-right).
     public var shadeOffset: TwoDPoint
+    /// Optional gradient paint drawn inside the fill polygon (overrides
+    /// the solid `color` when present).
+    public var gradient: TwoDFillGradient?
+    /// Optional stage-space polygon that clips this fill (shape masking).
+    public var clipPoints: [TwoDPoint]?
 
     public init(
         id: UUID = UUID(),
         points: [TwoDPoint],
         color: Vec4,
         shadeColor: Vec4? = nil,
-        shadeOffset: TwoDPoint = TwoDPoint(14, 18)
+        shadeOffset: TwoDPoint = TwoDPoint(14, 18),
+        gradient: TwoDFillGradient? = nil,
+        clipPoints: [TwoDPoint]? = nil
     ) {
         self.id = id
         self.points = points
         self.color = color
         self.shadeColor = shadeColor
         self.shadeOffset = shadeOffset
+        self.gradient = gradient
+        self.clipPoints = clipPoints
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, points, color, shadeColor, shadeOffset
+        case id, points, color, shadeColor, shadeOffset, gradient, clipPoints
     }
 
     public init(from decoder: Decoder) throws {
@@ -100,6 +177,19 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
         shadeColor = try container.decodeIfPresent(Vec4.self, forKey: .shadeColor)
         shadeOffset = try container.decodeIfPresent(TwoDPoint.self, forKey: .shadeOffset)
             ?? TwoDPoint(14, 18)
+        gradient = try container.decodeIfPresent(TwoDFillGradient.self, forKey: .gradient)
+        clipPoints = try container.decodeIfPresent([TwoDPoint].self, forKey: .clipPoints)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(points, forKey: .points)
+        try container.encode(color, forKey: .color)
+        try container.encodeIfPresent(shadeColor, forKey: .shadeColor)
+        try container.encode(shadeOffset, forKey: .shadeOffset)
+        try container.encodeIfPresent(gradient, forKey: .gradient)
+        try container.encodeIfPresent(clipPoints, forKey: .clipPoints)
     }
 
     public var isValid: Bool {
@@ -108,6 +198,10 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
             && Self.isValidColor(color)
             && (shadeColor.map(Self.isValidColor) ?? true)
             && shadeOffset.x.isFinite && shadeOffset.y.isFinite
+            && (gradient?.isValid ?? true)
+            && (clipPoints.map { clip in
+                clip.count >= 3 && clip.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+            } ?? true)
     }
 
     static func isValidColor(_ color: Vec4) -> Bool {

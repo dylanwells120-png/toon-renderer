@@ -3635,11 +3635,14 @@ private final class TwoDCanvasView: NSView {
                         TwoDPoint($0.x + fill.shadeOffset.x, $0.y + fill.shadeOffset.y)
                     },
                     color: tint ?? document.look.graded(shade),
+                    clipPoints: fill.clipPoints,
                     layer: layer, frame: frame, opacity: opacity)
             }
             drawFill(
                 fill.points,
                 color: tint ?? document.look.graded(fill.color),
+                gradient: tint == nil ? fill.gradient : nil,
+                clipPoints: fill.clipPoints,
                 layer: layer, frame: frame, opacity: opacity)
         }
         if tint == nil {
@@ -3858,21 +3861,85 @@ private final class TwoDCanvasView: NSView {
             x: center.x - 4, y: center.y - 4, width: 8, height: 8)).fill()
     }
 
-    private func drawFill(
-        _ points: [TwoDPoint], color: Vec4,
-        layer: TwoDLayer, frame: Int, opacity: Float
-    ) {
-        guard points.count >= 3 else { return }
-        NSColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
-                blue: CGFloat(color.z), alpha: CGFloat(color.w * opacity)).setFill()
+    /// Builds a view-space path for stage points on one layer at one frame.
+    private func mappedPath(
+        _ points: [TwoDPoint], layer: TwoDLayer, frame: Int
+    ) -> NSBezierPath {
         let path = NSBezierPath()
-        for (index, point) in points.enumerated() {
+        var started = false
+        for point in points {
             guard let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame)
             else { continue }
             let mapped = viewPoint(world: world, layer: layer, frame: frame)
-            if index == 0 { path.move(to: mapped) } else { path.line(to: mapped) }
+            if started {
+                path.line(to: mapped)
+            } else {
+                path.move(to: mapped)
+                started = true
+            }
         }
+        return path
+    }
+
+    private func drawFill(
+        _ points: [TwoDPoint], color: Vec4,
+        gradient: TwoDFillGradient? = nil,
+        clipPoints: [TwoDPoint]? = nil,
+        layer: TwoDLayer, frame: Int, opacity: Float
+    ) {
+        guard points.count >= 3 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if let clipPoints, clipPoints.count >= 3 {
+            let clipPath = mappedPath(clipPoints, layer: layer, frame: frame)
+            clipPath.close()
+            clipPath.addClip()
+        }
+        let path = mappedPath(points, layer: layer, frame: frame)
         path.close()
+        if let gradient, let cg = NSGraphicsContext.current?.cgContext {
+            let stops = gradient.stops.map {
+                (offset: CGFloat($0.offset), color: document.look.graded($0.color))
+            }
+            let colors = stops.map {
+                CGColor(
+                    red: CGFloat($0.color.x), green: CGFloat($0.color.y),
+                    blue: CGFloat($0.color.z),
+                    alpha: CGFloat($0.color.w * color.w * opacity))
+            }
+            guard let cgGradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors as CFArray,
+                locations: stops.map(\.offset)
+            ) else { return }
+            path.addClip()
+            guard let startWorld = document.worldPoint(
+                gradient.start, onLayer: layer.id, atFrame: frame) else { return }
+            let start = viewPoint(world: startWorld, layer: layer, frame: frame)
+            switch gradient.kind {
+            case .linear:
+                guard let endWorld = document.worldPoint(
+                    gradient.end, onLayer: layer.id, atFrame: frame) else { return }
+                let end = viewPoint(world: endWorld, layer: layer, frame: frame)
+                cg.drawLinearGradient(
+                    cgGradient, start: start, end: end,
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            case .radial:
+                let rimStage = TwoDPoint(
+                    gradient.start.x + gradient.radius, gradient.start.y)
+                guard let rimWorld = document.worldPoint(
+                    rimStage, onLayer: layer.id, atFrame: frame) else { return }
+                let rim = viewPoint(world: rimWorld, layer: layer, frame: frame)
+                let radius = max(hypot(rim.x - start.x, rim.y - start.y), 0.5)
+                cg.drawRadialGradient(
+                    cgGradient, startCenter: start, startRadius: 0,
+                    endCenter: start, endRadius: radius,
+                    options: [.drawsAfterEndLocation])
+            }
+            return
+        }
+        NSColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                blue: CGFloat(color.z), alpha: CGFloat(color.w * opacity)).setFill()
         path.fill()
     }
 
@@ -3926,11 +3993,30 @@ private final class TwoDCanvasView: NSView {
     ) {
         guard !stroke.points.isEmpty else { return }
         let rect = artboardRect
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if let clipPoints = stroke.clipPoints, clipPoints.count >= 3 {
+            let clipPath = mappedPath(clipPoints, layer: layer, frame: frame)
+            clipPath.close()
+            clipPath.addClip()
+        }
         if stroke.brush != nil {
             drawBrushStroke(stroke, layer: layer, frame: frame, tint: tint, opacity: opacity)
             return
         }
         let color = tint ?? document.look.graded(stroke.color)
+        if let ribbon = stroke.variableWidthPolygon() {
+            let ribbonPath = mappedPath(ribbon, layer: layer, frame: frame)
+            ribbonPath.close()
+            NSColor(
+                srgbRed: CGFloat(color.x),
+                green: CGFloat(color.y),
+                blue: CGFloat(color.z),
+                alpha: CGFloat(color.w * opacity)
+            ).setFill()
+            ribbonPath.fill()
+            return
+        }
         NSColor(
             srgbRed: CGFloat(color.x),
             green: CGFloat(color.y),
@@ -3951,12 +4037,14 @@ private final class TwoDCanvasView: NSView {
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
         var firstPoint: NSPoint?
-        for (index, point) in stroke.points.enumerated() {
+        var started = false
+        for point in stroke.points {
             guard let world = document.worldPoint(point, onLayer: layer.id, atFrame: frame) else { continue }
             let mapped = viewPoint(world: world, layer: layer, frame: frame)
-            if index == 0 {
+            if !started {
                 firstPoint = mapped
                 path.move(to: mapped)
+                started = true
             } else {
                 path.line(to: mapped)
             }

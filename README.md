@@ -266,8 +266,9 @@ classification, not phonemes.
 
 **AI Copilot (0.11.0):** the Copilot icon at the top of the 2D window
 (or **Help ▸ AI Copilot**) opens a panel for asking an external AI for
-cels and for on-device assists. Honest constraint: the app bundles no
-image-generation API/key, so it never fakes generation. **Prepare
+cels and for on-device assists. The panel can generate images itself —
+free with AI Horde (no key) or with your own Gemini/OpenAI key, see
+the next paragraph — and it never fakes generation. **Prepare
 Request** writes a package to `copilot-requests/<timestamp>/` in the
 project folder — `brief.md` (action, scene description, character
 locks, Glass Lung palette with hex values, 16:9 full-frame format,
@@ -287,6 +288,29 @@ deepening) onto a new Cleanup layer, and **Director Check** lists
 plain-language notes on holds, camera, look, empty layers, audio and
 drawing count. Core: `Sources/ToonCore/TwoDCopilot.swift`; panel:
 `Sources/ToonRenderer/CopilotPanelWindow.swift`.
+
+**AI Copilot image generation (0.24.0):** the Copilot panel now
+generates images itself. **Generate Image** (AI Horde, top card) is
+free and needs no API key: it submits the prompt (or `generate image:
+…`) to AI Horde's shared queue with anonymous defaults — Flux.1-Schnell
+fp8 (Compact), 512×512, 4 steps — polls with queue position and wait
+time, shows errors/timeouts, lets you Cancel (which also cancels the
+remote request), and converts the returned WebP/PNG to a real PNG. The
+endpoint, model, width, height, steps and an optional registered AI
+Horde key (kept in the macOS Keychain) are configurable in the card and
+saved for next time for bigger images and shorter queues. The PNG saves
+to `<scene folder>/generated/<timestamp>_<slug>.png`, appears in the
+panel, and is added to the open 2D scene centered on a `Generated`
+drawing layer at the playhead (the 3D renderer has no image textures,
+so raster cel import is the scene integration). The same flow is the MCP
+tool `studio_2d_copilot_generate_image` (arguments and `AIHORDE_*` env
+vars override the saved settings). The **Generate cels with AI** card
+can also draw request packages directly with Google Gemini (Nano
+Banana) or OpenAI (GPT Image) when you paste a key. Honest limits: AI
+Horde is a shared volunteer queue, so anonymous jobs can wait minutes
+and larger sizes need a registered key; WebP decoding uses macOS
+ImageIO. Core: `Sources/ToonCore/AIHordeClient.swift` and
+`TwoDCopilotGenerator.swift`.
 
 **Cel scenes (the real art):** every scene that exists ships as an
 openable cel scene. The 7 finished clips are also set up from scratch as
@@ -614,7 +638,14 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `fill` (true paint region under the outline, optional `shade` +
   `shade_offset` two-tone shadow; omit `color` for fill-only) and
   `line_width` (default 4). Colors also accept Glass Lung palette
-  names (`teal-grey`, `sodium-amber`, `kai-hair`, …). For painterly
+  names (`teal-grey`, `sodium-amber`, `kai-hair`, …). For richer
+  illustration, fills take `fill_gradient` (`{type:"linear",from,to,stops}`
+  or `{type:"radial",center,radius,stops}` with `stops:[{offset,color}]`),
+  shapes take `clip_polygon:[[x,y],...]` to mask fills and outlines,
+  `smooth:true` bends polygon/polyline/stroke points into a Catmull-Rom
+  curve, and `pressures:[0...1,...]` on a plain outline or polyline
+  tapers ink width from thin to thick to thin (rendered as a ribbon with
+  round caps in both export and preview). For painterly
   hand-drawn art, `stroke` shapes paint textured brush dabs:
   `{"type":"stroke","color":"ink","points":[[700,300,0.3],[960,260,0.9],
   [1220,320,0.4]],"brush":{"kind":"grease","size":16,"density":0.85}}`
@@ -1307,13 +1338,27 @@ and builds do not verify runtime shader compilation or sustained performance):
     a cut for dips, level and sync. Reopen an old scene with a
     soundtrack: it arrives as a Music clip.
 
+28. AI Horde image generation (0.24.0): open a cel scene, click the
+    Copilot icon, type `generate image: a foggy harbor at dusk`, and
+    click **Generate Image**. Status shows Submitting, then queue
+    position / wait time (the free anonymous queue can take minutes;
+    **Cancel** stops cleanly and sends DELETE). On success the preview
+    appears, `<scene folder>/generated/<timestamp>_a-foggy-harbor-at-dusk.png`
+    exists, and a Generated layer holds the centered raster cel at the
+    playhead. Change Endpoint/Model/Width/Height/Steps in the card
+    (sizes snap to multiples of 64) and reopen the panel to confirm
+    they persist; paste a registered key to test shorter queues. From
+    MCP: `studio_2d_copilot_generate_image` with prompt (optional
+    endpoint/model/width/height/steps/api_key arguments).
+
 ## What was verified, and what was not
 
-The 313 cross-platform `ToonCore` tests pass (including 23 audio
-timeline/mix/lip-sync/MCP tests), and the macOS run adds 3 MCP
-tests, 6 Metal tests and 2 bridge tests (324 total). They cover the 2D
-scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
-look-pipeline core math — palette, flood fill, camera/parallax,
+The 331 cross-platform `ToonCore` tests pass (including 23 audio
+timeline/mix/lip-sync/MCP tests, 16 direct/request Copilot tests and 12
+AI Horde tests against a localhost fake HTTP server), and the macOS run
+adds 3 MCP tests, 6 Metal tests and 2 bridge tests (342 total). They
+cover the 2D scene-builder, `studio_2d_*` session logic, switch layers,
+lip sync, and look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The
 AVFoundation/CoreGraphics media path (`TwoDLookMedia`) still needs the
 manual import/export checks above. These checks do not launch the app or

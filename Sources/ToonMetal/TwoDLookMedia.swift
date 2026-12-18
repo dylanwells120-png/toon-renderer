@@ -289,7 +289,8 @@ public enum TwoDLookMedia {
                 context.restoreGState()
             }
 
-            // True paint fills: shade copy offset first, then main fill.
+            // True paint fills: shade copy offset first, then main fill
+            // (solid colour or gradient), clipped to clipPoints if set.
             for fill in cel.fills {
                 if let shade = fill.shadeColor {
                     drawPolygon(
@@ -298,11 +299,18 @@ public enum TwoDLookMedia {
                                       $0.y + fill.shadeOffset.y)
                         },
                         color: look.graded(shade), opacity: opacity,
+                        clip: fill.clipPoints, map: map, context: context)
+                }
+                if let gradient = fill.gradient {
+                    drawGradient(
+                        points: fill.points, gradient: gradient, opacity: opacity,
+                        clip: fill.clipPoints, look: look, map: map, context: context)
+                } else {
+                    drawPolygon(
+                        fill.points, color: look.graded(fill.color),
+                        opacity: opacity, clip: fill.clipPoints,
                         map: map, context: context)
                 }
-                drawPolygon(
-                    fill.points, color: look.graded(fill.color),
-                    opacity: opacity, map: map, context: context)
             }
 
             // Flood-fill mask regions (bucket), shade copy first.
@@ -324,10 +332,16 @@ public enum TwoDLookMedia {
 
             // Ink strokes on top. Brush strokes stamp the same dabs
             // the canvas draws (shared core math in TwoDBrush.swift).
+            // Plain strokes with per-point pressures become tapered
+            // ribbon polygons. Stroke clipPoints clips every stroke type.
             for stroke in cel.strokes where !stroke.points.isEmpty {
                 let color = look.graded(stroke.color)
+                context.saveGState()
+                if let clip = stroke.clipPoints {
+                    addPolygonPath(clip, map: map, context: context)
+                    context.clip()
+                }
                 if stroke.brush != nil {
-                    context.saveGState()
                     if stroke.isEraser {
                         context.setBlendMode(.destinationOut)
                     }
@@ -353,6 +367,16 @@ public enum TwoDLookMedia {
                     context.restoreGState()
                     continue
                 }
+                if let ribbon = stroke.variableWidthPolygon() {
+                    context.setFillColor(
+                        red: CGFloat(color.x), green: CGFloat(color.y),
+                        blue: CGFloat(color.z),
+                        alpha: CGFloat(color.w) * opacity)
+                    addPolygonPath(ribbon, map: map, context: context)
+                    context.fillPath()
+                    context.restoreGState()
+                    continue
+                }
                 context.setStrokeColor(
                     red: CGFloat(color.x), green: CGFloat(color.y),
                     blue: CGFloat(color.z),
@@ -368,6 +392,7 @@ public enum TwoDLookMedia {
                     }
                 }
                 context.strokePath()
+                context.restoreGState()
             }
             context.endTransparencyLayer()
         }
@@ -538,22 +563,85 @@ public enum TwoDLookMedia {
         }
     }
 
+    private static func addPolygonPath(
+        _ points: [TwoDPoint],
+        map: (TwoDPoint) -> CGPoint,
+        context: CGContext
+    ) {
+        guard let first = points.first else { return }
+        context.beginPath()
+        context.move(to: map(first))
+        for point in points.dropFirst() { context.addLine(to: map(point)) }
+        context.closePath()
+    }
+
     private static func drawPolygon(
         _ points: [TwoDPoint],
         color: Vec4,
         opacity: CGFloat,
+        clip: [TwoDPoint]? = nil,
         map: (TwoDPoint) -> CGPoint,
         context: CGContext
     ) {
         guard points.count >= 3 else { return }
+        context.saveGState()
+        if let clip {
+            addPolygonPath(clip, map: map, context: context)
+            context.clip()
+        }
         context.setFillColor(
             red: CGFloat(color.x), green: CGFloat(color.y),
             blue: CGFloat(color.z), alpha: CGFloat(color.w) * opacity)
-        context.beginPath()
-        context.move(to: map(points[0]))
-        for point in points.dropFirst() { context.addLine(to: map(point)) }
-        context.closePath()
+        addPolygonPath(points, map: map, context: context)
         context.fillPath()
+        context.restoreGState()
+    }
+
+    private static func drawGradient(
+        points: [TwoDPoint],
+        gradient: TwoDFillGradient,
+        opacity: CGFloat,
+        clip: [TwoDPoint]?,
+        look: TwoDFilmLook,
+        map: (TwoDPoint) -> CGPoint,
+        context: CGContext
+    ) {
+        guard points.count >= 3, gradient.stops.count >= 2 else { return }
+        let stops = gradient.stops.map { (offset: CGFloat($0.offset), color: look.graded($0.color)) }
+        let colors = stops.map {
+            CGColor(
+                red: CGFloat($0.color.x), green: CGFloat($0.color.y),
+                blue: CGFloat($0.color.z), alpha: CGFloat($0.color.w) * opacity)
+        }
+        guard let gradientRef = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: colors as CFArray,
+            locations: stops.map(\.offset)
+        ) else { return }
+        context.saveGState()
+        if let clip {
+            addPolygonPath(clip, map: map, context: context)
+            context.clip()
+        }
+        addPolygonPath(points, map: map, context: context)
+        context.clip()
+        switch gradient.kind {
+        case .linear:
+            context.drawLinearGradient(
+                gradientRef, start: map(gradient.start), end: map(gradient.end),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        case .radial:
+            let center = map(gradient.start)
+            let rimPoint = TwoDPoint(
+                gradient.start.x + gradient.radius, gradient.start.y)
+            let rim = map(rimPoint)
+            let radius = max(hypot(rim.x - center.x, rim.y - center.y), 0.5)
+            context.drawRadialGradient(
+                gradientRef, startCenter: center, startRadius: 0,
+                endCenter: center, endRadius: radius,
+                options: [.drawsAfterEndLocation])
+        }
+        context.restoreGState()
     }
 
     private static func loadImage(

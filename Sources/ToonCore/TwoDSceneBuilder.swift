@@ -134,6 +134,96 @@ public struct TwoDBrushSpec: Codable, Equatable, Sendable {
     }
 }
 
+/// One color stop in a shape gradient, e.g. `{"offset": 0, "color": "#203040"}`.
+public struct TwoDGradientStopSpec: Codable, Equatable, Sendable {
+    public var offset: Float
+    public var color: TwoDColorValue
+}
+
+/// Gradient paint for a shape fill. `type` is "linear" (from → to)
+/// or "radial" (center + radius). `stops` need at least two offsets
+/// from 0 to 1.
+public struct TwoDGradientSpec: Codable, Equatable, Sendable {
+    public var type: String?
+    public var from: [Float]?
+    public var to: [Float]?
+    public var center: [Float]?
+    public var radius: Float?
+    public var stops: [TwoDGradientStopSpec]
+
+    public init(
+        type: String? = "linear",
+        from: [Float]? = nil,
+        to: [Float]? = nil,
+        center: [Float]? = nil,
+        radius: Float? = nil,
+        stops: [TwoDGradientStopSpec]
+    ) {
+        self.type = type
+        self.from = from
+        self.to = to
+        self.center = center
+        self.radius = radius
+        self.stops = stops
+    }
+
+    public func gradient() throws -> TwoDFillGradient {
+        let kindName = (type ?? "linear").lowercased()
+        let kind: TwoDGradientKind
+        switch kindName {
+        case "linear": kind = .linear
+        case "radial": kind = .radial
+        default:
+            throw TwoDSceneBuilderError.invalid(
+                "fill_gradient type must be \"linear\" or \"radial\"")
+        }
+        guard stops.count >= 2 else {
+            throw TwoDSceneBuilderError.invalid(
+                "fill_gradient needs at least two stops")
+        }
+        var resolvedStops: [TwoDGradientStop] = []
+        for stop in stops {
+            guard stop.offset.isFinite, (0...1).contains(stop.offset) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "fill_gradient stop offsets must be 0...1")
+            }
+            resolvedStops.append(TwoDGradientStop(
+                offset: stop.offset, color: try stop.color.vec4()))
+        }
+        let result: TwoDFillGradient
+        switch kind {
+        case .linear:
+            guard let from, from.count == 2, from.allSatisfy(\.isFinite),
+                  let to, to.count == 2, to.allSatisfy(\.isFinite) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "linear fill_gradient needs from and to [x, y] points")
+            }
+            result = TwoDFillGradient(
+                kind: .linear,
+                start: TwoDPoint(from[0], from[1]),
+                end: TwoDPoint(to[0], to[1]),
+                stops: resolvedStops)
+        case .radial:
+            guard let center, center.count == 2, center.allSatisfy(\.isFinite),
+                  let radius, radius.isFinite, radius > 0 else {
+                throw TwoDSceneBuilderError.invalid(
+                    "radial fill_gradient needs center [x, y] and positive radius")
+            }
+            let origin = TwoDPoint(center[0], center[1])
+            result = TwoDFillGradient(
+                kind: .radial,
+                start: origin,
+                end: TwoDPoint(origin.x + radius, origin.y),
+                stops: resolvedStops)
+        }
+        guard result.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "fill_gradient is invalid (check stop order and geometry)")
+        }
+        return result
+    }
+}
+
 /// One drawable shape. Which fields apply depends on `type`:
 /// - stroke: `points` as [x, y] or [x, y, pressure] pairs, painted
 ///   with `brush` settings (ink/grease/paint/airbrush/eraser)
@@ -144,6 +234,10 @@ public struct TwoDBrushSpec: Codable, Equatable, Sendable {
 /// - circle: `center`, `radius`
 /// Points are [x, y] stage-pixel pairs. `color` is the outline; omit it
 /// (with a `fill`) for fill-only. `line_width` defaults to 4.
+/// `fill_gradient` paints a linear/radial gradient inside area shapes,
+/// `clip_polygon` clips the shape's fills and strokes to that polygon,
+/// `smooth` bends polygon/polyline/stroke points into a smooth curve, and
+/// `pressures` on a plain outline or polyline tapers its width.
 public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     public var type: String
     public var points: [[Float]]?
@@ -170,6 +264,12 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     public var brush: TwoDBrushSpec?
     /// Per-point pressures for stroke shapes (or use [x, y, pressure]).
     public var pressures: [Float]?
+    /// Gradient paint for area fills (linear or radial).
+    public var fillGradient: TwoDGradientSpec?
+    /// Polygon that clips this shape's fill and outline in stage pixels.
+    public var clipPolygon: [[Float]]?
+    /// Smooth the control points with a Catmull-Rom curve.
+    public var smooth: Bool?
 
     public init(
         type: String,
@@ -193,7 +293,10 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         lineWidth: Float? = nil,
         fillSpacing: Float? = nil,
         brush: TwoDBrushSpec? = nil,
-        pressures: [Float]? = nil
+        pressures: [Float]? = nil,
+        fillGradient: TwoDGradientSpec? = nil,
+        clipPolygon: [[Float]]? = nil,
+        smooth: Bool? = nil
     ) {
         self.type = type
         self.points = points
@@ -217,6 +320,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         self.fillSpacing = fillSpacing
         self.brush = brush
         self.pressures = pressures
+        self.fillGradient = fillGradient
+        self.clipPolygon = clipPolygon
+        self.smooth = smooth
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -228,7 +334,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         case lineWidth = "line_width"
         case strokeWidth = "stroke_width"
         case fillSpacing = "fill_spacing"
-        case brush, pressures
+        case brush, pressures, smooth
+        case fillGradient = "fill_gradient"
+        case clipPolygon = "clip_polygon"
     }
 
     public init(from decoder: Decoder) throws {
@@ -256,6 +364,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         fillSpacing = try container.decodeIfPresent(Float.self, forKey: .fillSpacing)
         brush = try container.decodeIfPresent(TwoDBrushSpec.self, forKey: .brush)
         pressures = try container.decodeIfPresent([Float].self, forKey: .pressures)
+        fillGradient = try container.decodeIfPresent(TwoDGradientSpec.self, forKey: .fillGradient)
+        clipPolygon = try container.decodeIfPresent([[Float]].self, forKey: .clipPolygon)
+        smooth = try container.decodeIfPresent(Bool.self, forKey: .smooth)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -282,6 +393,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         try container.encodeIfPresent(fillSpacing, forKey: .fillSpacing)
         try container.encodeIfPresent(brush, forKey: .brush)
         try container.encodeIfPresent(pressures, forKey: .pressures)
+        try container.encodeIfPresent(fillGradient, forKey: .fillGradient)
+        try container.encodeIfPresent(clipPolygon, forKey: .clipPolygon)
+        try container.encodeIfPresent(smooth, forKey: .smooth)
     }
 
     /// The outline polygon for area shapes (rectangle/ellipse/circle/polygon),
@@ -294,7 +408,11 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             guard let points, points.count >= 2 else {
                 throw TwoDSceneBuilderError.invalid("\(type) needs at least 2 points")
             }
-            return try points.map { try point($0, field: "points") }
+            let raw = try points.map { try point($0, field: "points") }
+            if smooth == true, raw.count >= 3 {
+                return Self.smoothCurve(raw, closed: type.lowercased() == "polygon")
+            }
+            return raw
         case "rectangle", "rect":
             guard let x, let y, let width, let height,
                   x.isFinite, y.isFinite, width > 0, height > 0 else {
@@ -341,6 +459,67 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         }
     }
 
+    /// Catmull-Rom curve through the control points. Closed curves sample
+    /// every segment; open curves sample n-1 segments plus the last point.
+    static func smoothCurve(_ pts: [TwoDPoint], closed: Bool, steps: Int = 8) -> [TwoDPoint] {
+        guard pts.count >= 3, steps >= 2 else { return pts }
+        let count = pts.count
+        let segments = closed ? count : count - 1
+        var result: [TwoDPoint] = []
+        result.reserveCapacity(segments * steps + (closed ? 0 : 1))
+        for segment in 0..<segments {
+            let p0 = closed ? pts[(segment - 1 + count) % count] : pts[max(segment - 1, 0)]
+            let p1 = pts[segment % count]
+            let p2 = pts[(segment + 1) % count]
+            let p3 = closed ? pts[(segment + 2) % count] : pts[min(segment + 2, count - 1)]
+            for step in 0..<steps {
+                let t = Float(step) / Float(steps)
+                let t2 = t * t
+                let t3 = t2 * t
+                let x = 0.5 * ((2 * p1.x)
+                    + (-p0.x + p2.x) * t
+                    + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2
+                    + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3)
+                let y = 0.5 * ((2 * p1.y)
+                    + (-p0.y + p2.y) * t
+                    + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2
+                    + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)
+                result.append(TwoDPoint(x, y))
+            }
+        }
+        if !closed { result.append(pts[count - 1]) }
+        return result
+    }
+
+    /// Interpolates per-control-point pressures to match `smoothCurve`.
+    static func expandPressures(_ pressures: [Float], closed: Bool, steps: Int = 8) -> [Float] {
+        guard pressures.count >= 2, steps >= 2 else { return pressures }
+        let count = pressures.count
+        let segments = closed ? count : count - 1
+        var result: [Float] = []
+        result.reserveCapacity(segments * steps + (closed ? 0 : 1))
+        for segment in 0..<segments {
+            let p1 = pressures[segment % count]
+            let p2 = pressures[(segment + 1) % count]
+            for step in 0..<steps {
+                let t = Float(step) / Float(steps)
+                result.append(p1 + (p2 - p1) * t)
+            }
+        }
+        if !closed { result.append(pressures[count - 1]) }
+        return result
+    }
+
+    /// Validated stage-space clipping polygon, if any.
+    func resolvedClip() throws -> [TwoDPoint]? {
+        guard let clipPolygon else { return nil }
+        guard clipPolygon.count >= 3 else {
+            throw TwoDSceneBuilderError.invalid(
+                "clip_polygon needs at least 3 [x, y] points")
+        }
+        return try clipPolygon.map { try point($0, field: "clip_polygon") }
+    }
+
     var isAreaShape: Bool {
         ["polygon", "rectangle", "rect", "ellipse", "circle"].contains(type.lowercased())
     }
@@ -359,19 +538,26 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
         }
         var result: [TwoDStroke] = []
-        if let fill {
+        let gradient = try fillGradient?.gradient()
+        if fill != nil || gradient != nil {
             guard isAreaShape else {
                 throw TwoDSceneBuilderError.invalid(
-                    "fill only applies to polygon, rectangle, ellipse and circle shapes"
+                    "fill and fill_gradient only apply to polygon, rectangle, ellipse and circle shapes"
                 )
+            }
+            let fillColor: Vec4
+            if let fill {
+                fillColor = try fill.vec4()
+            } else {
+                fillColor = gradient?.stops.first?.color ?? Vec4(0, 0, 0, 1)
             }
             result += Self.fillStrokes(
                 polygon: outline,
-                color: try fill.vec4(),
+                color: fillColor,
                 spacing: fillSpacing ?? 8
             )
         }
-        if color != nil || fill == nil {
+        if color != nil || (fill == nil && gradient == nil) {
             var points = outline
             if isClosed, let first = points.first, points.last != first {
                 points.append(first)
@@ -379,7 +565,8 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             result.append(TwoDStroke(
                 points: points,
                 color: try (color ?? .hex("#000000")).vec4(),
-                width: width
+                width: width,
+                clipPoints: try resolvedClip()
             ))
         }
         guard result.allSatisfy(\.isValid) else {
@@ -393,7 +580,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     /// the scene builder and MCP draw store in the document.
     public func artwork() throws -> (fills: [TwoDFill], strokes: [TwoDStroke]) {
         if type.lowercased() == "stroke" {
-            guard fill == nil, shade == nil else {
+            guard fill == nil, shade == nil, fillGradient == nil else {
                 throw TwoDSceneBuilderError.invalid("stroke shapes take brush, not fill/shade")
             }
             guard let points, !points.isEmpty else {
@@ -423,11 +610,19 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             let settings = try (brush ?? TwoDBrushSpec())
                 .settings(defaultSize: lineWidth ?? 6)
+            if smooth == true, path.count >= 3 {
+                let hadPressures = !pointPressures.isEmpty
+                path = Self.smoothCurve(path, closed: false)
+                if hadPressures {
+                    pointPressures = Self.expandPressures(pointPressures, closed: false)
+                }
+            }
             let stroke = TwoDStroke(
                 points: path,
                 color: try (color ?? .hex("#000000")).vec4(),
                 pressures: pointPressures,
-                brush: settings)
+                brush: settings,
+                clipPoints: try resolvedClip())
             guard stroke.isValid else {
                 throw TwoDSceneBuilderError.invalid(
                     "stroke produced an invalid stroke (pressures must be 0...1)")
@@ -439,12 +634,20 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         guard width.isFinite, width > 0, width <= 1000 else {
             throw TwoDSceneBuilderError.invalid("line_width must be between 0 and 1000")
         }
+        let clip = try resolvedClip()
+        let gradient = try fillGradient?.gradient()
         var fills: [TwoDFill] = []
-        if let fill {
+        if fill != nil || gradient != nil {
             guard isAreaShape else {
                 throw TwoDSceneBuilderError.invalid(
-                    "fill only applies to polygon, rectangle, ellipse and circle shapes"
+                    "fill and fill_gradient only apply to polygon, rectangle, ellipse and circle shapes"
                 )
+            }
+            let fillColor: Vec4
+            if let fill {
+                fillColor = try fill.vec4()
+            } else {
+                fillColor = gradient?.stops.first?.color ?? Vec4(0, 0, 0, 1)
             }
             var offset = TwoDPoint(14, 18)
             if let shadeOffset {
@@ -452,9 +655,11 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             }
             let region = TwoDFill(
                 points: outline,
-                color: try fill.vec4(),
+                color: fillColor,
                 shadeColor: try shade?.vec4(),
-                shadeOffset: offset
+                shadeOffset: offset,
+                gradient: gradient,
+                clipPoints: clip
             )
             guard region.isValid else {
                 throw TwoDSceneBuilderError.invalid("shape produced an invalid fill")
@@ -464,16 +669,37 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
             throw TwoDSceneBuilderError.invalid("shade requires a fill")
         }
         var strokes: [TwoDStroke] = []
-        if color != nil || fill == nil {
+        if color != nil || (fill == nil && gradient == nil) {
             var points = outline
+            var strokePressures: [Float] = []
+            if let pressures {
+                let lower = type.lowercased()
+                if smooth == true, lower == "polyline" || lower == "polygon",
+                   let controlPoints = self.points,
+                   pressures.count == controlPoints.count {
+                    strokePressures = Self.expandPressures(
+                        pressures, closed: lower == "polygon")
+                } else {
+                    strokePressures = pressures
+                }
+            }
             if isClosed, let first = points.first, points.last != first {
                 points.append(first)
+                if let firstPressure = strokePressures.first {
+                    strokePressures.append(firstPressure)
+                }
+            }
+            if !strokePressures.isEmpty, strokePressures.count != points.count {
+                throw TwoDSceneBuilderError.invalid(
+                    "pressures must match the shape point count")
             }
             strokes.append(TwoDStroke(
                 points: points,
                 color: try (color ?? .hex("#000000")).vec4(),
                 width: width,
-                brush: try brush?.settings(defaultSize: width)
+                pressures: strokePressures,
+                brush: try brush?.settings(defaultSize: width),
+                clipPoints: clip
             ))
         }
         guard strokes.allSatisfy(\.isValid) else {
