@@ -143,7 +143,7 @@ public enum GlassLungCelScenes {
     /// Every scene that exists as cel artwork, in story order: the 7
     /// finished clips converted back into editable cel scenes (frames
     /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
-    /// so timing matches the clip), then catwalk + Sheets 10-17
+    /// so timing matches the clip), then catwalk + Sheets 10-18
     /// generated cel by cel. Holds come from their timing charts
     /// (Sheets 11/12 inbetweens landed with Sheet 17).
     public static let all: [GlassLungCelScene] =
@@ -336,6 +336,24 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_008_peer_through_louvers.jpg", holdFrames: 24, isKey: true),
             ],
             // Slow push-in across the louver close-up hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
+        ),
+        GlassLungCelScene(
+            id: "louvers",
+            title: "Glass Lung EP01 - Sheet 18 Peering Through the Louvers (cels)",
+            sampleFile: "glass-lung-sheet18-cels.toon2d",
+            folder: "glass-lung-cels/sheet18",
+            cels: [
+                .init(file: "cel_001_eyes_through_louvers.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_control_room_pov.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_duplicate_monitors.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_eyes_widen_grip_slat.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_005_subject_404b_monitor.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_006_operators_alarm.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_007_listening_breath_fog.jpg", holdFrames: 16, isKey: false),
+                .init(file: "cel_008_ping_eyes_snap_wide.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the final ping reaction hold.
             pushIn: (startFrame: 92, endZoom: 1.10)
         ),
     ]

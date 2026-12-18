@@ -74,7 +74,7 @@ public enum GlassLungTemplate {
     }
 
     /// Progress summary, e.g. "7 finished clips (1:42), all with cel
-    /// versions · 9 cel scenes · 0 timing-reference scenes · 10 not
+    /// versions · 10 cel scenes · 0 timing-reference scenes · 9 not
     /// started".
     public static var progressSummary: String {
         let manifest = manifest
@@ -206,7 +206,7 @@ public enum GlassLungTemplate {
             detail: "Glass Lung is drawn on twos: 12 drawings per second "
                 + "on a 24 fps timeline. Inbetweens are the drawings "
                 + "between keys that make motion flow. You do not need a "
-                + "drawing for every frame — the catwalk and Sheets 10-17 "
+                + "drawing for every frame — the catwalk and Sheets 10-18 "
                 + "each use just 8 drawings with holds.",
             actions: [
                 "Turn on Onion Skin to ghost the neighbouring cels while you draw.",

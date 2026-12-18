@@ -261,7 +261,9 @@ Sheet 12 The Escape Attempt (8 cels, 116f), Sheet 13 Stairwell Flight
 (8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet15/`), Sheet 16
 The Vertical Climb (8 cels, 116f, JPEGs in
 `samples/glass-lung-cels/sheet16/`), Sheet 17 The Upper Mezzanine
-(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet17/`).
+(8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet17/`), Sheet 18
+Peering Through the Louvers (8 cels, 116f, JPEGs in
+`samples/glass-lung-cels/sheet18/`).
 Cel JPEGs live in
 `samples/glass-lung-cels/<scene>/` (~63MB total)
 and are referenced relative to the `.toon2d`, so keep them together.
@@ -270,7 +272,7 @@ empty **Paint / fixes** layer on top for brush work, the Glass Lung look
 on, and a gentle push-in on the catwalk discovery / Sheet 11 inspection /
 Sheet 12 slip-through hold / Sheet 14 sealed-inside hold / Sheet 15
 warm light-shaft hold / Sheet 16 half-out scanning hold / Sheet 17
-louver close-up hold.
+louver close-up hold / Sheet 18 final ping reaction hold.
 Open one, press Play, retime holds on the exposure sheet, paint over,
 then **Export ▾ → Movie…**. The shape-drawn samples below are
 timing/blocking reference only. Regenerate cel scenes with
@@ -317,10 +319,10 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips; catwalk + Sheets 10–17 as cel artwork, status
+  (7 finished clips; catwalk + Sheets 10–18 as cel artwork, status
   `cels`, sampleFiles pointing at the `*-cels.toon2d` scenes above —
   catwalk rendered video still blocked on the video limit; Sheets
-  18–27 not started;
+  19–27 not started;
   plus the Kai/Mara character locks). Regenerate the shape samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
   `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
@@ -1219,6 +1221,16 @@ and builds do not verify runtime shader compilation or sustained performance):
     Attempt and The Upper Mezzanine all show "Cel artwork complete"
     with **Open Scene**, and **Assemble Episode…** now renders 16
     scenes in story order.
+26. Sheet 18 cel scene (0.22.0): open
+    `samples/glass-lung-sheet18-cels.toon2d` — Kai peers through the
+    rusty louvers into the control room, duplicate monitors show him
+    asleep in Hab-Unit beds, the SUBJECT 404B - ITERATION 14 readout,
+    operators react to the red anomaly alarm, Kai listens with breath
+    fog, and a final ping snaps his eyes wide over 116 frames (8 cels,
+    push-in on the final hold; Glass Lung look on, Paint / fixes layer
+    on top). In the template window Peering Through the Louvers shows
+    "Cel artwork complete" with **Open Scene**, and **Assemble
+    Episode…** now renders 17 scenes in story order.
 
 ## What was verified, and what was not
 

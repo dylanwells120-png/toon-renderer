@@ -153,8 +153,10 @@
     },
     {
       "id" : "louvers",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet18-cels.toon2d (images in samples/glass-lung-cels/sheet18/): Kai peers through the rusty louvers into the control room, sees duplicate monitors of himself asleep in Hab-Unit beds and a SUBJECT 404B - ITERATION 14 readout, operators react to the red anomaly alarm, and a final ping snaps his eyes wide. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet18-cels.toon2d",
       "sheetFile" : "18_sheet_peering_through_the_louvers.png",
-      "status" : "not-started",
+      "status" : "cels",
       "title" : "Peering Through the Louvers"
     },
     {

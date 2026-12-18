@@ -521,3 +521,19 @@ scenes left); Assemble Episode renders 16 scenes in story order with
 Sheets 11/12 at their real 116f and Sheet 17 after Sheet 16.
 Guide/README updated (template lesson 3 no longer calls Sheets 11/12
 keys-only). Version 0.20.0 -> 0.21.0 build 30.
+
+## Sheet 18 Peering Through the Louvers (0.22.0, 2026-12-18)
+
+Sheet 18 Peering Through the Louvers complete: 8 cels (4 keys + 4
+inbetweens, holds 16/8/16/8/16/12/16/24 = 116f) shipped as
+`samples/glass-lung-sheet18-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet18/`, Glass Lung look, Paint / fixes
+layer, slow push-in across the final ping reaction hold. Kai peers
+through the rusty louvers into the control room: duplicate monitors
+of himself asleep in Hab-Unit beds, SUBJECT 404B - ITERATION 14
+readout, operators reacting to the red anomaly alarm, listening
+with breath fog, final ping. Template manifest marks Peering
+Through the Louvers "Cel artwork complete" with Open Scene;
+Assemble Episode renders 17 scenes in story order with Sheet 18
+after Sheet 17. Guide/README updated. Version 0.21.0 -> 0.22.0
+build 31.
