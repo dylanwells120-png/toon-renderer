@@ -647,3 +647,39 @@ Template manifest marks The Overheard Command "Cel artwork
 complete" with Open Scene; Assemble Episode renders 18 scenes in
 story order with Sheet 19 after Sheet 18. Guide/README updated.
 Version 0.26.0 -> 0.27.0 build 36.
+
+## Keyed AI Horde defaults and check-first updates (0.28.0, 2026-12-18)
+
+AI Horde Copilot settings now use a local-only file on this Mac
+(`~/Library/Application Support/Toon Studio/aihorde.json`, override with
+`AIHORDE_SETTINGS_PATH`, owner-only permissions, never committed). The
+panel lets Dylan change or clear the key; with a registered key the
+defaults are Flux.1-Schnell fp8 (Compact), 1024×576, 4 steps, while a
+blank/anonymous key uses 512×512, 4 steps. Clearing or pasting a key
+swaps the untouched defaults. The local file takes priority over legacy
+UserDefaults; the legacy Keychain key migrates once only when no local
+file exists. If a larger request is refused at submit time (HTTP 400
+or 403), `AIHordeClient.generateImage` retries once at 512×512 with the
+same key and reports actual width/height, `usedFallback` and the reason
+in the panel and MCP result; bad keys (401), rate limits, server errors
+and polling/status errors never trigger a fallback. MCP merges saved
+settings unless an env key override is set; the saved local key wins over
+the legacy Keychain, which is only a fallback. The panel shows the
+registered 1024×576 defaults for an env key too, without saving it.
+
+Updates are now check-first. `app_update.sh --check` only fetches
+GitHub `main` and compares the installed app's `BuildCommit` (nothing is
+pulled, cloned, built, swapped or relaunched; if the repo is missing it
+asks the remote with `git ls-remote`). **Check for Updates…** opens a
+sheet that shows checking, then up to date or Update available with
+**Install Update** and **Later**; closing does nothing. Only Install
+Update runs the existing update helper (after the unsaved-changes check)
+and relaunches. The launch check is quiet: a newer commit shows a small
+non-modal notice near the main window with **Install Update** and
+**Later**; closing it does nothing and it never auto-installs.
+
+Tests: five new AI Horde tests cover the local settings file
+round-trip/defaults, submit-refusal fallback to 512×512 with the same
+key, no retry for a refused 512 request, no retry for a 401 bad key, and
+no retry for a polling-stage 403. README, Studio Guide and ROADMAP
+updated. Version 0.27.0 -> 0.28.0 build 37.

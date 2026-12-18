@@ -291,7 +291,8 @@ planned, not half-built — registry-excluded), pitch/time are granular
 **AI Copilot (0.11.0):** the Copilot icon at the top of the 2D window
 (or **Help ▸ AI Copilot**) opens a panel for asking an external AI for
 cels and for on-device assists. The panel can generate images itself —
-free with AI Horde (no key) or with your own Gemini/OpenAI key, see
+free with AI Horde (saved local key on this Mac or no key) or with your own
+Gemini/OpenAI key, see
 the next paragraph — and it never fakes generation. **Prepare
 Request** writes a package to `copilot-requests/<timestamp>/` in the
 project folder — `brief.md` (action, scene description, character
@@ -313,28 +314,36 @@ plain-language notes on holds, camera, look, empty layers, audio and
 drawing count. Core: `Sources/ToonCore/TwoDCopilot.swift`; panel:
 `Sources/ToonRenderer/CopilotPanelWindow.swift`.
 
-**AI Copilot image generation (0.24.0):** the Copilot panel now
-generates images itself. **Generate Image** (AI Horde, top card) is
-free and needs no API key: it submits the prompt (or `generate image:
-…`) to AI Horde's shared queue with anonymous defaults — Flux.1-Schnell
-fp8 (Compact), 512×512, 4 steps — polls with queue position and wait
-time, shows errors/timeouts, lets you Cancel (which also cancels the
-remote request), and converts the returned WebP/PNG to a real PNG. The
-endpoint, model, width, height, steps and an optional registered AI
-Horde key (kept in the macOS Keychain) are configurable in the card and
-saved for next time for bigger images and shorter queues. The PNG saves
-to `<scene folder>/generated/<timestamp>_<slug>.png`, appears in the
-panel, and is added to the open 2D scene centered on a `Generated`
-drawing layer at the playhead (the 3D renderer has no image textures,
-so raster cel import is the scene integration). The same flow is the MCP
-tool `studio_2d_copilot_generate_image` (arguments and `AIHORDE_*` env
-vars override the saved settings). The **Generate cels with AI** card
-can also draw request packages directly with Google Gemini (Nano
-Banana) or OpenAI (GPT Image) when you paste a key. Honest limits: AI
-Horde is a shared volunteer queue, so anonymous jobs can wait minutes
-and larger sizes need a registered key; WebP decoding uses macOS
-ImageIO. Core: `Sources/ToonCore/AIHordeClient.swift` and
-`TwoDCopilotGenerator.swift`.
+**AI Copilot image generation (0.24.0; keyed local defaults 0.28.0):** the
+Copilot panel generates images itself. **Generate Image** (AI Horde, top
+card) submits the prompt (or `generate image: …`) to AI Horde's shared
+queue, polls with queue position and wait time, shows errors/timeouts,
+lets you Cancel (which also cancels the remote request), and converts
+the returned WebP/PNG to a real PNG. Key and settings live only on this
+Mac in `~/Library/Application Support/Toon Studio/aihorde.json`
+(owner-only permissions, never in the git repo; override the path with
+`AIHORDE_SETTINGS_PATH`), so the key is never committed. The panel lets
+you change or clear the key, endpoint, model, width, height and steps.
+With a registered key the defaults are Flux.1-Schnell fp8 (Compact),
+1024×576, 4 steps; a blank key uses free anonymous 512×512, 4 steps
+(switching between them swaps the untouched defaults). If a larger
+request is refused at submit time (HTTP 400 or 403), the client retries
+once at 512×512 with the same key, and the panel/MCP result reports the
+actual width/height, `used_fallback` and the reason. A legacy Keychain
+key is migrated once only when no local file exists and remains a
+fallback for MCP when the local file has no registered key. The PNG saves to
+`<scene folder>/generated/<timestamp>_<slug>.png`, appears in the panel,
+and is added to the open 2D scene centered on a `Generated` drawing
+layer at the playhead (the 3D renderer has no image textures, so raster
+cel import is the scene integration). The same flow is the MCP tool
+`studio_2d_copilot_generate_image` (arguments and `AIHORDE_*` env vars
+override the saved settings; an explicit env key uses its own defaults).
+The **Generate cels with AI** card can also draw request packages
+directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) when
+you paste a key. Honest limits: AI Horde is a shared volunteer queue,
+so jobs can wait minutes and larger sizes need a registered key; WebP
+decoding uses macOS ImageIO. Core: `Sources/ToonCore/AIHordeClient.swift`
+and `TwoDCopilotGenerator.swift`.
 
 **Cel scenes (the real art):** every scene that exists ships as an
 openable cel scene. The 7 finished clips are also set up from scratch as
@@ -491,16 +500,19 @@ used. The app works from Finder.
 
 ### Updates
 
-- **App menu > Check for Updates…** runs the bundled `update.sh` helper. It
-  pulls the latest `main` from
-  GitHub into `~/Developer/toon-renderer` (cloning it there if missing), builds
-  the release app, replaces the running app bundle (the DMG studio folder
-  under `/Applications/Toon Studio/` or `~/Applications/`) and opens the new
-  version. A small sheet shows "Updating…"; an alert shows "Already up to
-  date", success, or the error.
-- **Automatic check:** on launch Toon Studio quietly checks `main` on GitHub.
-  If there is a newer commit, it shows an "Update available" alert with
-  **Update Now** and **Later**.
+- **App menu > Check for Updates…** only checks GitHub `main` (the bundled
+  `update.sh --check` mode fetches and compares commits; it does not pull,
+  build, swap the app or relaunch). A sheet first shows "Checking for
+  updates…", then either "Toon Studio is up to date" or "Update available"
+  with **Install Update** and **Later**. Nothing happens until you press
+  **Install Update**; closing the sheet does nothing. Pressing it runs the
+  same helper to pull `main` into `~/Developer/toon-renderer` (cloning it
+  there if missing), build the release app, replace the running app bundle
+  (under `/Applications/Toon Studio/` or `~/Applications/`) and reopen the
+  new version.
+- **Launch check:** on launch Toon Studio quietly checks `main` on GitHub.
+  If there is a newer commit, a small notice appears with **Install Update**
+  and **Later**; closing it does nothing. It never installs automatically.
 - **App menu > Install Update from Folder…** installs a new app build without
   git. Choose a folder that holds `Toon Studio.app`, or choose the `.app`
   itself. It copies the new bundle over the running app location
@@ -1068,8 +1080,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 244 tests; macOS adds 3 MCP tests,
-6 Metal tests and 2 bridge tests (255 total). They cover:
+The cross-platform `ToonCore` target has 366 tests; macOS adds 3 MCP tests,
+6 Metal tests and 2 bridge tests (377 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -1411,8 +1423,9 @@ and builds do not verify runtime shader compilation or sustained performance):
     returns image content (inspect → revise → re-render),
     `studio_2d_continuity_check`, `studio_2d_render_passes`,
     `studio_2d_references_list/add`. Keys: unset env keys and
-    confirm generation uses the Keychain key; pass api_key once
-    and confirm the deprecation warning (key never echoed).
+    confirm generation uses the saved local key (or legacy Keychain
+    key); pass api_key once and confirm the deprecation warning
+    (key never echoed).
 
 31. Sheet 19 cel scene (0.27.0): open
     `samples/glass-lung-sheet19-cels.toon2d` — Kai freezes behind the
@@ -1427,12 +1440,30 @@ and builds do not verify runtime shader compilation or sustained performance):
     **Open Scene**, and **Assemble Episode…** now renders 18 scenes
     in story order.
 
+32. Keyed AI Horde defaults and check-first updates (0.28.0): open the
+    Copilot panel; it shows the saved key loaded from
+    `~/Library/Application Support/Toon Studio/aihorde.json` and defaults to
+    1024×576, 4 steps, Flux schnell. Generate Image should submit with the
+    saved key; if a larger request is refused, the log/result shows the
+    fallback to 512×512 and the PNG still imports. Clear the key field and
+    close/reopen: the panel returns to anonymous 512×512; paste the key
+    again to restore 1024×576 (change key/clear key work). In **App menu >
+    Check for Updates…**, the sheet must only check GitHub `main`: show "up
+    to date" or "Update available" with **Install Update** and **Later**;
+    closing does nothing. Only pressing Install Update may pull, build,
+    swap the app and relaunch. On launch with a newer commit on `main`, a
+    small notice with **Install Update** / **Later** appears; closing it
+    does nothing.
+
 ## What was verified, and what was not
 
-The 331 cross-platform `ToonCore` tests pass (including 23 audio
-timeline/mix/lip-sync/MCP tests, 16 direct/request Copilot tests and 12
-AI Horde tests against a localhost fake HTTP server), and the macOS run
-adds 3 MCP tests, 6 Metal tests and 2 bridge tests (342 total). They
+The 366 cross-platform `ToonCore` tests pass (including the audio
+timeline/effects, Copilot and visual-feedback suites and 17 AI Horde
+tests against a localhost fake HTTP server, covering local settings
+file round-trips/defaults, registered-key sizing, the 512×512
+submit-refusal fallback, and no fallback for bad keys or polling-stage
+errors), and the macOS run adds 3 MCP tests, 6 Metal tests and 2 bridge
+tests (377 total). They
 cover the 2D scene-builder, `studio_2d_*` session logic, switch layers,
 lip sync, and look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The

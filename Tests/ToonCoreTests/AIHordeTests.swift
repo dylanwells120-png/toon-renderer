@@ -318,6 +318,92 @@ final class AIHordeTests: XCTestCase {
         XCTAssertEqual(fromEnvironment.timeoutSeconds, 42)
     }
 
+    func testLocalSettingsFileStoresKeyAndUsesRegisteredDefaults() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("AIHordeSettings-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("aihorde.json")
+
+        var settings = AIHordeSettings()
+        XCTAssertFalse(settings.hasRegisteredKey)
+        XCTAssertEqual(settings.width, 512)
+        XCTAssertEqual(settings.height, 512)
+        settings.apiKey = "test-registered-key"
+        settings.width = AIHordeSettings.registeredDefaultWidth
+        settings.height = AIHordeSettings.registeredDefaultHeight
+        XCTAssertTrue(settings.hasRegisteredKey)
+        try settings.saveLocal(to: fileURL)
+
+        let loaded = try XCTUnwrap(AIHordeSettings.loadLocal(from: fileURL))
+        XCTAssertEqual(loaded, settings)
+        XCTAssertEqual(loaded.apiKey, "test-registered-key")
+        XCTAssertEqual(loaded.width, 1024)
+        XCTAssertEqual(loaded.height, 576)
+        XCTAssertEqual(loaded.steps, 4)
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+        // A hand-written local file with only a key gets the landscape default.
+        try Data(#"{"apiKey":"another-key"}"#.utf8).write(to: fileURL)
+        let keyOnly = try XCTUnwrap(AIHordeSettings.loadLocal(from: fileURL))
+        XCTAssertEqual(keyOnly.apiKey, "another-key")
+        XCTAssertEqual(keyOnly.width, 1024)
+        XCTAssertEqual(keyOnly.height, 576)
+        XCTAssertEqual(keyOnly.steps, 4)
+        XCTAssertEqual(keyOnly.endpoint, AIHordeSettings.defaultEndpoint)
+        XCTAssertEqual(keyOnly.model, AIHordeSettings.defaultModel)
+
+        // Blank or anonymous key decodes to the small free defaults.
+        try Data(#"{"apiKey":""}"#.utf8).write(to: fileURL)
+        let blankKey = try XCTUnwrap(AIHordeSettings.loadLocal(from: fileURL))
+        XCTAssertFalse(blankKey.hasRegisteredKey)
+        XCTAssertEqual(blankKey.width, 512)
+        XCTAssertEqual(blankKey.height, 512)
+        try Data(#"{"apiKey":"0000000000"}"#.utf8).write(to: fileURL)
+        let anonymous = try XCTUnwrap(AIHordeSettings.loadLocal(from: fileURL))
+        XCTAssertFalse(anonymous.hasRegisteredKey)
+        XCTAssertEqual(anonymous.width, 512)
+        XCTAssertEqual(anonymous.height, 512)
+
+        // load() prefers the local file over legacy UserDefaults and never
+        // writes the key into UserDefaults.
+        let defaults = UserDefaults(suiteName: "AIHordeTests-\(UUID().uuidString)")!
+        let legacy = AIHordeSettings(apiKey: "", width: 640, height: 640)
+        if let data = try? JSONEncoder().encode(legacy) {
+            defaults.set(data, forKey: AIHordeSettings.userDefaultsKey)
+        }
+        try settings.saveLocal(to: fileURL)
+        let loadedFromStore = AIHordeSettings.load(
+            from: defaults, key: AIHordeSettings.userDefaultsKey, localURL: fileURL)
+        XCTAssertEqual(loadedFromStore.apiKey, "test-registered-key")
+        XCTAssertEqual(loadedFromStore.width, 1024)
+        loadedFromStore.save(
+            to: defaults, key: AIHordeSettings.userDefaultsKey, localURL: fileURL)
+        let storedDefaults = defaults.data(forKey: AIHordeSettings.userDefaultsKey)
+            .flatMap { try? JSONDecoder().decode(AIHordeSettings.self, from: $0) }
+        XCTAssertEqual(storedDefaults?.apiKey, "")
+        XCTAssertEqual(storedDefaults?.width, 1024)
+
+        let missing = AIHordeSettings.load(
+            from: defaults, key: "missing-key",
+            localURL: directory.appendingPathComponent("missing.json"))
+        XCTAssertEqual(missing.width, 512)
+        XCTAssertFalse(missing.hasRegisteredKey)
+
+        let keyedEnvironment = AIHordeSettings.fromEnvironment([
+            "AIHORDE_API_KEY": "env-key",
+        ])
+        XCTAssertEqual(keyedEnvironment.width, 1024)
+        XCTAssertEqual(keyedEnvironment.height, 576)
+        XCTAssertEqual(keyedEnvironment.steps, 4)
+        let anonymousEnvironment = AIHordeSettings.fromEnvironment([
+            "AIHORDE_API_KEY": AIHordeSettings.anonymousAPIKey,
+        ])
+        XCTAssertEqual(anonymousEnvironment.width, 512)
+        XCTAssertEqual(anonymousEnvironment.height, 512)
+    }
+
     func testSubmitRequestUsesAnonymousDefaultsAndConfigurableValues() throws {
         let request = try AIHordeClient.submitRequest(
             prompt: "  a foggy harbor at dusk  ", settings: AIHordeSettings())
@@ -628,6 +714,10 @@ final class AIHordeTests: XCTestCase {
         XCTAssertEqual(result.requestID, requestID)
         XCTAssertEqual(result.prompt, "a foggy harbor at dusk")
         XCTAssertEqual(result.kudos, 5.5, accuracy: 0.001)
+        XCTAssertEqual(result.width, 512)
+        XCTAssertEqual(result.height, 512)
+        XCTAssertFalse(result.usedFallback)
+        XCTAssertNil(result.fallbackReason)
 
         let recorded = server.requests
         XCTAssertEqual(recorded.count, 5)
@@ -820,6 +910,171 @@ final class AIHordeTests: XCTestCase {
         }
         XCTAssertEqual(cancelInfo.value,
                        ["DELETE /api/v2/generate/status/\(requestID)"])
+    }
+
+    func testRefusedLargerRequestFallsBackTo512() async throws {
+        let requestID = "req-fallback"
+        let submitCount = LockedValue(0)
+        let server = try FakeHordeServer { request in
+            if request.method == "POST", request.path.hasSuffix("/generate/async") {
+                let call = submitCount.withValue { value -> Int in
+                    value += 1
+                    return value
+                }
+                let body = request.jsonBody ?? [:]
+                let params = body["params"] as? [String: Any] ?? [:]
+                if (params["width"] as? Int) == 1024 {
+                    return jsonResponse([
+                        "message": "Not enough kudos for this size",
+                        "rc": "KudosUpfrontRejected",
+                    ], status: 403)
+                }
+                return jsonResponse(["id": requestID, "kudos": 10], status: 202)
+            }
+            if request.method == "GET", request.path.hasSuffix("/generate/check/\(requestID)") {
+                return jsonResponse([
+                    "finished": 1, "processing": 0, "waiting": 0,
+                    "done": true, "faulted": false, "wait_time": 0,
+                    "queue_position": 0, "is_possible": true,
+                ])
+            }
+            if request.method == "GET", request.path.hasSuffix("/generate/status/\(requestID)") {
+                return jsonResponse([
+                    "finished": 1, "processing": 0, "waiting": 0,
+                    "done": true, "faulted": false, "wait_time": 0,
+                    "queue_position": 0, "is_possible": true, "shared": false,
+                    "generations": [[
+                        "img": tinyPNG.base64EncodedString(),
+                        "seed": "512",
+                        "model": AIHordeSettings.defaultModel,
+                        "worker_name": "Fallback Worker",
+                        "state": "ok",
+                    ]],
+                ])
+            }
+            return jsonResponse(["message": "unexpected"], status: 404)
+        }
+        let settings = AIHordeSettings(
+            endpoint: "http://127.0.0.1:\(server.port)/api/v2",
+            apiKey: "registered-key",
+            width: 1024, height: 576, steps: 4,
+            pollIntervalSeconds: 0.01, timeoutSeconds: 5)
+        let result = try await AIHordeClient().generateImage(
+            prompt: "landscape fallback", settings: settings)
+        XCTAssertEqual(result.data, tinyPNG)
+        XCTAssertEqual(result.width, 512)
+        XCTAssertEqual(result.height, 512)
+        XCTAssertTrue(result.usedFallback)
+        XCTAssertTrue(result.fallbackReason?.contains("Not enough kudos") == true,
+                      result.fallbackReason ?? "nil")
+        XCTAssertEqual(result.seed, "512")
+
+        let submits = server.requests.filter {
+            $0.method == "POST" && $0.path.hasSuffix("/generate/async")
+        }
+        XCTAssertEqual(submits.count, 2)
+        let firstParams = try XCTUnwrap(submits[0].jsonBody?["params"] as? [String: Any])
+        XCTAssertEqual(firstParams["width"] as? Int, 1024)
+        XCTAssertEqual(firstParams["height"] as? Int, 576)
+        XCTAssertEqual(firstParams["steps"] as? Int, 4)
+        XCTAssertEqual(submits[0].headers["apikey"], "registered-key")
+        let secondParams = try XCTUnwrap(submits[1].jsonBody?["params"] as? [String: Any])
+        XCTAssertEqual(secondParams["width"] as? Int, 512)
+        XCTAssertEqual(secondParams["height"] as? Int, 512)
+        XCTAssertEqual(submits[1].headers["apikey"], "registered-key")
+        XCTAssertEqual(submits[1].jsonBody?["models"] as? [String],
+                       [AIHordeSettings.defaultModel])
+    }
+
+    func testRefused512RequestDoesNotRetry() async throws {
+        let submitCount = LockedValue(0)
+        let server = try FakeHordeServer { request in
+            if request.method == "POST", request.path.hasSuffix("/generate/async") {
+                submitCount.withValue { $0 += 1 }
+                return jsonResponse(["message": "prompt is not allowed"], status: 400)
+            }
+            return jsonResponse(["message": "unexpected"], status: 404)
+        }
+        let settings = AIHordeSettings(
+            endpoint: "http://127.0.0.1:\(server.port)/api/v2",
+            apiKey: "", width: 512, height: 512,
+            pollIntervalSeconds: 0.01, timeoutSeconds: 2)
+        do {
+            _ = try await AIHordeClient().generateImage(
+                prompt: "bad", settings: settings)
+            XCTFail("expected refusal")
+        } catch let error as AIHordeError {
+            guard case .http(let status, let message) = error else {
+                return XCTFail("expected http error, got \(error)")
+            }
+            XCTAssertEqual(status, 400)
+            XCTAssertTrue(message.contains("prompt is not allowed"), message)
+        }
+        XCTAssertEqual(submitCount.value, 1)
+    }
+
+    func testUnauthorizedLargerRequestDoesNotFallback() async throws {
+        let submitCount = LockedValue(0)
+        let server = try FakeHordeServer { request in
+            if request.method == "POST", request.path.hasSuffix("/generate/async") {
+                submitCount.withValue { $0 += 1 }
+                return jsonResponse(["message": "Invalid API key"], status: 401)
+            }
+            return jsonResponse(["message": "unexpected"], status: 404)
+        }
+        let settings = AIHordeSettings(
+            endpoint: "http://127.0.0.1:\(server.port)/api/v2",
+            apiKey: "bad-key", width: 1024, height: 576,
+            pollIntervalSeconds: 0.01, timeoutSeconds: 2)
+        do {
+            _ = try await AIHordeClient().generateImage(
+                prompt: "unauthorized", settings: settings)
+            XCTFail("expected refusal")
+        } catch let error as AIHordeError {
+            guard case .http(let status, let message) = error else {
+                return XCTFail("expected http error, got \(error)")
+            }
+            XCTAssertEqual(status, 401)
+            XCTAssertTrue(message.contains("Invalid API key"), message)
+        }
+        XCTAssertEqual(submitCount.value, 1)
+    }
+
+    func testPollingStageForbiddenDoesNotFallback() async throws {
+        let requestID = "poll-forbidden"
+        let submitCount = LockedValue(0)
+        let server = try FakeHordeServer { request in
+            if request.method == "POST", request.path.hasSuffix("/generate/async") {
+                submitCount.withValue { $0 += 1 }
+                let body = request.jsonBody ?? [:]
+                let params = body["params"] as? [String: Any] ?? [:]
+                if (params["width"] as? Int) == 1024 {
+                    return jsonResponse(["id": requestID, "kudos": 1], status: 202)
+                }
+                return jsonResponse(["id": "fallback-request", "kudos": 1], status: 202)
+            }
+            if request.method == "GET",
+               request.path.hasSuffix("/generate/check/\(requestID)") {
+                return jsonResponse(["message": "Forbidden during check"], status: 403)
+            }
+            return jsonResponse(["message": "unexpected"], status: 404)
+        }
+        let settings = AIHordeSettings(
+            endpoint: "http://127.0.0.1:\(server.port)/api/v2",
+            apiKey: "registered-key", width: 1024, height: 576,
+            pollIntervalSeconds: 0.01, timeoutSeconds: 2)
+        do {
+            _ = try await AIHordeClient().generateImage(
+                prompt: "polling forbidden", settings: settings)
+            XCTFail("expected refusal")
+        } catch let error as AIHordeError {
+            guard case .http(let status, let message) = error else {
+                return XCTFail("expected http error, got \(error)")
+            }
+            XCTAssertEqual(status, 403)
+            XCTAssertTrue(message.contains("Forbidden during check"), message)
+        }
+        XCTAssertEqual(submitCount.value, 1)
     }
 
     func testFaultedRequestAndHTTPErrorAgainstFakeServer() async throws {

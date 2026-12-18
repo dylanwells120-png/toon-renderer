@@ -60,6 +60,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     private let hordeLogView = NSTextView()
     private var hordeTask: Task<Void, Never>?
     private var isHordeGenerating = false
+    private var hordeKeyWasRegistered = false
     private var lastHordeProgressSummary = ""
 
     func show() {
@@ -91,13 +92,14 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         self.window = window
 
         let intro = NSTextField(wrappingLabelWithString:
-            "Generate an image with AI Horde for free — no API key "
-            + "needed. Type a prompt (or \"generate image: …\") and "
-            + "click Generate Image. The PNG is saved under the scene "
-            + "folder's generated/ folder and added to the scene on a "
-            + "Generated layer. The cel generator below can also draw "
-            + "with Gemini or OpenAI if you add a key. The assists run "
-            + "on this Mac, no AI needed.")
+            "Generate an image with AI Horde. A saved key on this Mac "
+            + "defaults to 1024×576, 4 steps; a blank key uses the free "
+            + "512×512 anonymous mode, and a refused larger request retries "
+            + "at 512×512. Type a prompt (or \"generate image: …\") and "
+            + "click Generate Image. The PNG saves under the scene "
+            + "folder's generated/ folder and is added on a Generated "
+            + "layer. The cel generator below can also draw with Gemini "
+            + "or OpenAI if you add a key. The assists run on this Mac.")
         intro.font = StudioTheme.bodyFont
         intro.textColor = StudioTheme.textSecondary
 
@@ -165,19 +167,38 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         }
         hordeEndpointField.placeholderString = AIHordeSettings.defaultEndpoint
         hordeModelField.placeholderString = AIHordeSettings.defaultModel
-        hordeKeyField.placeholderString = "Optional API key (blank = free anonymous)"
+        hordeKeyField.placeholderString = "AI Horde key (local only; blank = free anonymous)"
         for field in [hordeWidthField, hordeHeightField, hordeStepsField] {
             StudioTheme.styleField(field)
             field.alignment = .right
             field.widthAnchor.constraint(equalToConstant: 64).isActive = true
         }
-        let hordeSettings = AIHordeSettings.load()
+        let localHordeSettings = AIHordeSettings.loadLocal()
+        var hordeSettings = localHordeSettings
+            ?? AIHordeSettings.load(localURL: AIHordeSettings.defaultLocalSettingsURL)
+        if localHordeSettings == nil, !hordeSettings.hasRegisteredKey,
+           let legacy = readKeychainValue(account: "copilot.aiHordeKey")?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !legacy.isEmpty {
+            hordeSettings.apiKey = legacy
+            try? hordeSettings.saveLocal()
+        }
+        let environmentHordeKey = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasEnvironmentHordeKey = !environmentHordeKey.isEmpty
+            && environmentHordeKey != AIHordeSettings.anonymousAPIKey
+        if !hordeSettings.hasRegisteredKey && hasEnvironmentHordeKey
+            && hordeSettings.width == AIHordeSettings.fallbackWidth
+            && hordeSettings.height == AIHordeSettings.fallbackHeight {
+            hordeSettings.width = AIHordeSettings.registeredDefaultWidth
+            hordeSettings.height = AIHordeSettings.registeredDefaultHeight
+        }
         hordeEndpointField.stringValue = hordeSettings.endpoint
         hordeModelField.stringValue = hordeSettings.model
         hordeWidthField.stringValue = "\(hordeSettings.width)"
         hordeHeightField.stringValue = "\(hordeSettings.height)"
         hordeStepsField.stringValue = "\(hordeSettings.steps)"
-        hordeKeyField.stringValue = readKeychainValue(account: "copilot.aiHordeKey") ?? ""
+        hordeKeyField.stringValue = hordeSettings.apiKey
+        hordeKeyWasRegistered = hordeSettings.hasRegisteredKey || hasEnvironmentHordeKey
 
         let hordeSizeRow = NSStackView(views: [
             StudioTheme.fieldLabel("Width"), hordeWidthField,
@@ -198,7 +219,11 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
 
         hordeStatusLabel.font = StudioTheme.smallFont
         hordeStatusLabel.textColor = StudioTheme.accent
-        hordeStatusLabel.stringValue = "Ready. AI Horde is free and anonymous by default."
+        hordeStatusLabel.stringValue = hordeSettings.hasRegisteredKey
+            ? "Ready. Saved AI Horde key loaded from this Mac \(hordeSettings.width)×\(hordeSettings.height)."
+            : (hasEnvironmentHordeKey
+                ? "Ready. Using AIHORDE_API_KEY from the environment (not saved), \(hordeSettings.width)×\(hordeSettings.height) default."
+                : "Ready. No saved key: free anonymous mode (512×512 default).")
 
         hordeImageView.imageScaling = .scaleProportionallyUpOrDown
         hordeImageView.imageAlignment = .alignCenter
@@ -221,9 +246,9 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         hordeLogScroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
 
         let hordeIntro = NSTextField(wrappingLabelWithString:
-            "Free shared queue: Flux.1-Schnell fp8 (Compact), 512×512, 4 steps. "
-            + "Add a registered AI Horde key later for bigger images and shorter queues. "
-            + "Endpoint, model, size and steps are saved for next time.")
+            "Flux.1-Schnell fp8 (Compact), 4 steps. Key and settings save locally "
+            + "in Application Support/Toon Studio/aihorde.json — never in the repo. "
+            + "With a key: 1024×576 default. Blank key or refused request: 512×512 fallback.")
         hordeIntro.font = StudioTheme.bodyFont
         hordeIntro.textColor = StudioTheme.textSecondary
 
@@ -233,7 +258,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             hordePromptScroll,
             labeled("Endpoint", hordeEndpointField),
             labeled("Model", hordeModelField),
-            labeled("API key (optional)", hordeKeyField),
+            labeled("API key (local only)", hordeKeyField),
             hordeSizeRow,
             buttonRow([hordeGenerate, hordeCancel]),
             hordeStatusLabel,
@@ -811,7 +836,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     }
 
     private func hordeSettingsFromFields() -> AIHordeSettings {
-        var settings = AIHordeSettings.load()
+        var settings = AIHordeSettings.load(localURL: AIHordeSettings.defaultLocalSettingsURL)
         let endpoint = hordeEndpointField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
         settings.endpoint = endpoint.isEmpty ? AIHordeSettings.defaultEndpoint : endpoint
@@ -824,7 +849,28 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             .trimmingCharacters(in: .whitespacesAndNewlines)) ?? settings.height
         settings.steps = Int(hordeStepsField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)) ?? settings.steps
-        settings.apiKey = ""
+        let typedKey = hordeKeyField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.apiKey = typedKey
+        // Switching between a registered key and a blank key swaps the
+        // untouched defaults: 1024×576 with a key, 512×512 anonymous.
+        let environmentKey = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let environmentRegistered = !environmentKey.isEmpty
+            && environmentKey != AIHordeSettings.anonymousAPIKey
+        let registered = (!typedKey.isEmpty && typedKey != AIHordeSettings.anonymousAPIKey)
+            || (typedKey.isEmpty && environmentRegistered)
+        let usesRegisteredDefaults = settings.width == AIHordeSettings.registeredDefaultWidth
+            && settings.height == AIHordeSettings.registeredDefaultHeight
+        let usesAnonymousDefaults = settings.width == AIHordeSettings.fallbackWidth
+            && settings.height == AIHordeSettings.fallbackHeight
+        if !registered && hordeKeyWasRegistered && usesRegisteredDefaults {
+            settings.width = AIHordeSettings.fallbackWidth
+            settings.height = AIHordeSettings.fallbackHeight
+        } else if registered && !hordeKeyWasRegistered && usesAnonymousDefaults {
+            settings.width = AIHordeSettings.registeredDefaultWidth
+            settings.height = AIHordeSettings.registeredDefaultHeight
+        }
         return settings
     }
 
@@ -833,7 +879,14 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         settings.width = settings.snappedWidth
         settings.height = settings.snappedHeight
         settings.steps = settings.clampedSteps
-        settings.save()
+        try? settings.saveLocal()
+        let environmentRegistered = {
+            let key = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !key.isEmpty && key != AIHordeSettings.anonymousAPIKey
+        }()
+        hordeKeyWasRegistered = settings.hasRegisteredKey
+            || (settings.apiKey.isEmpty && environmentRegistered)
     }
 
     @objc private func cancelHordeImage() {
@@ -864,18 +917,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         var settings = hordeSettingsFromFields()
         let typedKey = hordeKeyField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !typedKey.isEmpty {
-            saveKeychainValue(
-                typedKey, account: "copilot.aiHordeKey",
-                label: "Toon Studio AI Horde key")
-        } else {
-            // Clearing the field returns to free anonymous mode and
-            // forgets the saved key.
-            deleteKeychainValue(account: "copilot.aiHordeKey")
-        }
-        let environmentKey = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        settings.apiKey = !typedKey.isEmpty ? typedKey : environmentKey
+        settings.apiKey = typedKey
         settings.width = settings.snappedWidth
         settings.height = settings.snappedHeight
         settings.steps = settings.clampedSteps
@@ -885,11 +927,32 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             setHordeStatus("Endpoint must be a valid http:// or https:// URL.")
             return
         }
+        // The local settings file is the single store for the key and
+        // options (owner-only permissions, never in the git repo). A
+        // blank key clears it and returns to free anonymous mode.
+        do {
+            try settings.saveLocal()
+        } catch {
+            setHordeStatus("Could not save local AI Horde settings: \(error.localizedDescription)")
+            appendHordeLog("Error: could not save "
+                + "\(AIHordeSettings.defaultLocalSettingsURL.path): \(error.localizedDescription)")
+            return
+        }
+        deleteKeychainValue(account: "copilot.aiHordeKey")
+        var requestSettings = settings
+        let environmentKey = ProcessInfo.processInfo.environment["AIHORDE_API_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let environmentKeyRegistered = !environmentKey.isEmpty
+            && environmentKey != AIHordeSettings.anonymousAPIKey
+        hordeKeyWasRegistered = settings.hasRegisteredKey
+            || (typedKey.isEmpty && environmentKeyRegistered)
+        if typedKey.isEmpty, !environmentKey.isEmpty {
+            requestSettings.apiKey = environmentKey
+        }
         // Persist the snapped/clamped values shown in the fields.
         hordeWidthField.stringValue = "\(settings.width)"
         hordeHeightField.stringValue = "\(settings.height)"
         hordeStepsField.stringValue = "\(settings.steps)"
-        saveHordeSettings()
 
         let context = contextProvider?()
         let sceneFolder = context?.documentURL?.deletingLastPathComponent()
@@ -901,9 +964,9 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
         hordeCancelButton?.isEnabled = true
         setHordeStatus("Submitting to AI Horde…")
         appendHordeLog("> generate image: \(prompt)")
-        appendHordeLog("Submitting to \(settings.resolvedEndpoint) · "
-            + "\(settings.resolvedModel) · \(settings.width)x\(settings.height) · "
-            + "\(settings.steps) steps")
+        appendHordeLog("Submitting to \(requestSettings.resolvedEndpoint) · "
+            + "\(requestSettings.resolvedModel) · \(requestSettings.width)x\(requestSettings.height) · "
+            + "\(requestSettings.steps) steps")
 
         hordeTask = Task { @MainActor in
             defer {
@@ -915,7 +978,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             do {
                 let client = AIHordeClient()
                 let result = try await client.generateImage(
-                    prompt: prompt, settings: settings
+                    prompt: prompt, settings: requestSettings
                 ) { progress in
                     Task { @MainActor in
                         guard self.isHordeGenerating else { return }
@@ -935,8 +998,17 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
                     png, prompt: prompt, sceneFolder: sceneFolder)
                 self.hordeImageView.image = NSImage(data: png)
                 let elapsed = Date().timeIntervalSince(started)
+                if result.usedFallback {
+                    self.appendHordeLog(
+                        "Larger request was refused; used \(result.width)×\(result.height) fallback.")
+                    if let reason = result.fallbackReason {
+                        self.appendHordeLog("Refusal: \(reason)")
+                    }
+                }
+                let fallbackNote = result.usedFallback
+                    ? " · fallback \(result.width)×\(result.height)" : ""
                 self.setHordeStatus("Done in \(String(format: "%.1f", elapsed))s · "
-                    + "saved \(savedURL.lastPathComponent)")
+                    + "saved \(savedURL.lastPathComponent)\(fallbackNote)")
                 self.appendHordeLog("Saved PNG: \(savedURL.path)")
                 var details: [String] = []
                 if let seed = result.seed { details.append("seed \(seed)") }
@@ -974,8 +1046,8 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
                     if let layerID {
                         let stageWidth = Float(document.width)
                         let stageHeight = Float(document.height)
-                        let imageWidth = Float(settings.width)
-                        let imageHeight = Float(settings.height)
+                        let imageWidth = Float(result.width)
+                        let imageHeight = Float(result.height)
                         let scale = min(
                             1,
                             stageWidth / max(imageWidth, 1),

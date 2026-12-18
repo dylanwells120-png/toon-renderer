@@ -4,7 +4,9 @@
 #
 # Modes:
 #   (no args)             pull main, build release, replace the app, relaunch
-#   --check               print UP_TO_DATE or UPDATE_AVAILABLE <sha>
+#   --check               fetch GitHub main and print UP_TO_DATE or
+#                         UPDATE_AVAILABLE <sha>; never pulls, builds,
+#                         swaps the app or relaunches
 #   --install-from <path> install a local Toon Studio.app (or a folder holding it)
 #
 # Environment:
@@ -149,6 +151,48 @@ if [ "$MODE" = "install-from" ]; then
     exit 0
 fi
 
+# Commit recorded inside the installed app bundle by install_app.sh.
+app_commit="$(cat "$APP/Contents/Resources/BuildCommit" 2>/dev/null || true)"
+
+# --check only compares the installed app's BuildCommit with GitHub main
+# (origin/main). It never pulls, clones, builds, swaps the app or relaunches.
+# Commits built locally ahead of GitHub main count as up to date so local
+# test builds do not trigger an update loop. When the repo is not present
+# yet, ask the remote directly with git ls-remote (no clone).
+if [ "$MODE" = "check" ]; then
+    if [ -d "$REPO/.git" ]; then
+        if ! git -C "$REPO" fetch origin main --quiet 2>&1; then
+            echo "ERROR: could not check GitHub main from $REPO. Check your network and git login." >&2
+            exit 1
+        fi
+        remote_sha="$(git -C "$REPO" rev-parse origin/main 2>/dev/null || true)"
+        if [ -z "$remote_sha" ]; then
+            echo "ERROR: could not read origin/main in $REPO" >&2
+            exit 1
+        fi
+        if [ "$app_commit" = "$remote_sha" ]; then
+            echo "UP_TO_DATE"
+        elif [ -n "$app_commit" ] && [ "$app_commit" != "unknown" ] \
+            && git -C "$REPO" merge-base --is-ancestor "$remote_sha" "$app_commit" >/dev/null 2>&1; then
+            echo "UP_TO_DATE"
+        else
+            echo "UPDATE_AVAILABLE $(git -C "$REPO" rev-parse --short origin/main)"
+        fi
+    else
+        remote_sha="$(git ls-remote "$REMOTE_URL" refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
+        if [ -z "$remote_sha" ]; then
+            echo "ERROR: could not check GitHub main at $REMOTE_URL. Check your network and git login." >&2
+            exit 1
+        fi
+        if [ "$app_commit" = "$remote_sha" ]; then
+            echo "UP_TO_DATE"
+        else
+            echo "UPDATE_AVAILABLE $(printf '%s' "$remote_sha" | cut -c1-7)"
+        fi
+    fi
+    exit 0
+fi
+
 if ! ensure_repo; then
     exit 1
 fi
@@ -162,8 +206,6 @@ if [ -z "$local_sha" ] || [ -z "$remote_sha" ]; then
     echo "ERROR: could not read git commits in $REPO" >&2
     exit 1
 fi
-# Commit recorded inside the installed app bundle by install_app.sh.
-app_commit="$(cat "$APP/Contents/Resources/BuildCommit" 2>/dev/null || true)"
 
 # The installed app matches the repo when it was built from the current
 # local HEAD and local HEAD already contains origin/main (nothing to pull).
@@ -172,15 +214,6 @@ is_up_to_date() {
     [ "$app_commit" = "$local_sha" ] \
         && git -C "$REPO" merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1
 }
-
-if [ "$MODE" = "check" ]; then
-    if is_up_to_date; then
-        echo "UP_TO_DATE"
-    else
-        echo "UPDATE_AVAILABLE $(git -C "$REPO" rev-parse --short origin/main)"
-    fi
-    exit 0
-fi
 
 if [ "$local_sha" != "$remote_sha" ]; then
     echo "Pulling latest main..."

@@ -51,7 +51,7 @@ private final class RenderQueueCancellationToken: @unchecked Sendable {
 /// Owns the studio window: scene editor sidebar, Metal preview, timeline
 /// strip and the editable scene document.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKViewDelegate {
     private struct EditorSnapshot {
         var document: SceneDocument
         var baseScene: Scene
@@ -126,7 +126,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var versionLabel: NSTextField?
     private var updateSheet: NSWindow?
     private var updateSheetLabel: NSTextField?
+    private var updateSheetDetailLabel: NSTextField?
     private var updateSpinner: NSProgressIndicator?
+    private var updateInstallButton: NSButton?
+    private var updateCloseButton: NSButton?
+    private var updateNoticePanel: NSPanel?
+    private var updateAvailableCommit: String?
+    private var noticeUpdateCommit: String?
+    private var isInstallingUpdate = false
+    private var isCheckingForUpdates = false
     private var isUpdatingTimelineFields = false
     private var renderQueueWindow: NSPanel?
     private var renderQueueStatus: NSTextField?
@@ -3264,37 +3272,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
-    private func showUpdateSheet(_ message: String) {
-        statusMessage(message)
+    private enum UpdateCheckOutcome {
+        case upToDate
+        case available(String)
+        case failed(String)
+    }
+
+    // MARK: Update sheet
+
+    private func showUpdateSheet(
+        title: String,
+        detail: String,
+        busy: Bool,
+        showInstall: Bool,
+        closeTitle: String = "Close",
+        closeEnabled: Bool = true
+    ) {
+        statusMessage(title)
         guard let parent = window else { return }
-        if let existing = updateSheet {
-            updateSheetLabel?.stringValue = message
-            existing.display()
-            return
+        if updateSheet == nil {
+            let sheet = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 470, height: 210),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            sheet.title = "Toon Studio Update"
+            sheet.isReleasedWhenClosed = false
+            let content = NSView(frame: NSRect(x: 0, y: 0, width: 470, height: 210))
+            let titleLabel = NSTextField(labelWithString: title)
+            titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+            titleLabel.alignment = .center
+            let detailLabel = NSTextField(wrappingLabelWithString: detail)
+            detailLabel.font = NSFont.systemFont(ofSize: 12)
+            detailLabel.textColor = .secondaryLabelColor
+            detailLabel.alignment = .center
+            detailLabel.isSelectable = true
+            detailLabel.maximumNumberOfLines = 4
+            detailLabel.lineBreakMode = .byWordWrapping
+            detailLabel.translatesAutoresizingMaskIntoConstraints = false
+            detailLabel.widthAnchor.constraint(equalToConstant: 420).isActive = true
+            let spinner = NSProgressIndicator()
+            spinner.style = .spinning
+            spinner.isIndeterminate = true
+            spinner.controlSize = .small
+            spinner.translatesAutoresizingMaskIntoConstraints = false
+            let installButton = NSButton(
+                title: "Install Update", target: self,
+                action: #selector(installPendingUpdateAction))
+            installButton.bezelStyle = .rounded
+            installButton.keyEquivalent = "\r"
+            let closeButton = NSButton(
+                title: closeTitle, target: self,
+                action: #selector(closeUpdateSheetAction))
+            closeButton.bezelStyle = .rounded
+            closeButton.keyEquivalent = "\u{1b}"
+            let buttonRow = NSStackView(views: [installButton, closeButton])
+            buttonRow.orientation = .horizontal
+            buttonRow.alignment = .centerY
+            buttonRow.spacing = 10
+            let stack = NSStackView(views: [titleLabel, detailLabel, spinner, buttonRow])
+            stack.orientation = .vertical
+            stack.alignment = .centerX
+            stack.spacing = 10
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+                stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+                stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+                stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+            ])
+            sheet.contentView = content
+            updateSheet = sheet
+            updateSheetLabel = titleLabel
+            updateSheetDetailLabel = detailLabel
+            updateSpinner = spinner
+            updateInstallButton = installButton
+            updateCloseButton = closeButton
+            parent.beginSheet(sheet, completionHandler: nil)
         }
-        let sheet = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 110),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        sheet.title = "Toon Studio Update"
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 110))
-        let label = NSTextField(labelWithString: message)
-        label.frame = NSRect(x: 20, y: 66, width: 320, height: 24)
-        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        label.alignment = .center
-        let spinner = NSProgressIndicator(frame: NSRect(x: 160, y: 24, width: 40, height: 28))
-        spinner.style = .spinning
-        spinner.isIndeterminate = true
-        spinner.startAnimation(nil)
-        content.addSubview(label)
-        content.addSubview(spinner)
-        sheet.contentView = content
-        updateSheet = sheet
-        updateSheetLabel = label
-        updateSpinner = spinner
-        parent.beginSheet(sheet, completionHandler: nil)
+        configureUpdateSheet(
+            title: title, detail: detail, busy: busy, showInstall: showInstall,
+            closeTitle: closeTitle, closeEnabled: closeEnabled)
+    }
+
+    private func configureUpdateSheet(
+        title: String,
+        detail: String,
+        busy: Bool,
+        showInstall: Bool,
+        closeTitle: String,
+        closeEnabled: Bool
+    ) {
+        updateSheetLabel?.stringValue = title
+        updateSheetDetailLabel?.stringValue = detail
+        updateSpinner?.isHidden = !busy
+        if busy {
+            updateSpinner?.startAnimation(nil)
+        } else {
+            updateSpinner?.stopAnimation(nil)
+        }
+        updateInstallButton?.isHidden = !showInstall
+        updateInstallButton?.isEnabled = showInstall
+        updateCloseButton?.title = closeTitle
+        updateCloseButton?.isEnabled = closeEnabled
+        updateCloseButton?.keyEquivalent = (closeEnabled && !busy) ? "\u{1b}" : ""
+        updateSheet?.standardWindowButton(.closeButton)?.isEnabled = closeEnabled
     }
 
     private func hideUpdateSheet() {
@@ -3304,65 +3388,282 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         sheet.orderOut(nil)
         updateSheet = nil
         updateSheetLabel = nil
+        updateSheetDetailLabel = nil
         updateSpinner = nil
+        updateInstallButton = nil
+        updateCloseButton = nil
     }
 
-    /// Checks main on GitHub quietly after launch. Shows an alert only when a
-    /// newer commit exists. Network errors are ignored here.
+    @objc private func closeUpdateSheetAction() {
+        guard !isInstallingUpdate else { return }
+        hideUpdateSheet()
+        updateAvailableCommit = nil
+        statusMessage("Update window closed")
+    }
+
+    // MARK: Update check
+
+    /// Runs the bundled helper in `--check` mode. That only fetches GitHub
+    /// main and reports UP_TO_DATE or UPDATE_AVAILABLE <sha>; it never
+    /// pulls, builds, swaps the app or relaunches.
+    private func fetchUpdateCheck(
+        completion: @escaping (UpdateCheckOutcome) -> Void
+    ) {
+        runUpdateHelper(arguments: ["--check"]) { status, output in
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if status == 0 {
+                let lines = trimmed.split(separator: "\n")
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                if let line = lines.first(where: { $0.hasPrefix("UPDATE_AVAILABLE") }) {
+                    let raw = String(line.dropFirst("UPDATE_AVAILABLE".count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let sha = raw.split(separator: " ").first.map(String.init) ?? raw
+                    completion(.available(sha.isEmpty ? "new commit" : sha))
+                    return
+                }
+                if trimmed.contains("UP_TO_DATE") {
+                    completion(.upToDate)
+                    return
+                }
+            }
+            let detail = trimmed.isEmpty
+                ? "The update check exited with status \(status)."
+                : String(trimmed.suffix(600))
+            completion(.failed(detail))
+        }
+    }
+
+    /// Checks GitHub main quietly after launch. If a newer commit exists it
+    /// shows a small notice with an Install Update button. Nothing is built,
+    /// swapped or relaunched until the button is pressed; closing the notice
+    /// does nothing. Network errors are ignored here.
     private func checkForUpdatesAutomatically() {
         guard ProcessInfo.processInfo.environment["TOON_SKIP_AUTO_UPDATE"] != "1" else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self = self else { return }
-            self.runUpdateHelper(arguments: ["--check"]) { [weak self] status, output in
-                guard let self = self, status == 0 else { return }
-                guard let line = output.split(separator: "\n")
-                    .map(String.init)
-                    .first(where: { $0.hasPrefix("UPDATE_AVAILABLE") }) else { return }
-                let sha = line.replacingOccurrences(of: "UPDATE_AVAILABLE", with: "")
-                    .trimmingCharacters(in: .whitespaces)
-                let alert = NSAlert()
-                alert.messageText = "Update available"
-                alert.informativeText = "A newer version of Toon Studio is on main (commit \(sha)). Update Now pulls the latest code, builds the app and restarts it."
-                alert.addButton(withTitle: "Update Now")
-                alert.addButton(withTitle: "Later")
-                if alert.runModal() == .alertFirstButtonReturn {
-                    self.checkForUpdatesAction()
-                }
+            self.fetchUpdateCheck { [weak self] outcome in
+                guard let self = self else { return }
+                guard case .available(let commit) = outcome else { return }
+                guard self.updateSheet == nil, !self.isInstallingUpdate else { return }
+                self.showUpdateNotice(commit: commit)
             }
         }
     }
 
     @objc private func checkForUpdatesAction() {
+        guard !isInstallingUpdate, !isCheckingForUpdates else { return }
+        dismissUpdateNotice()
+        updateAvailableCommit = nil
+        isCheckingForUpdates = true
+        showUpdateSheet(
+            title: "Checking for updates…",
+            detail: "Checking GitHub main for a newer commit.",
+            busy: true, showInstall: false,
+            closeTitle: "Close", closeEnabled: true)
+        fetchUpdateCheck { [weak self] outcome in
+            guard let self = self else { return }
+            self.isCheckingForUpdates = false
+            // The sheet was closed (or another update started) while the
+            // check ran: do nothing.
+            guard self.updateSheet != nil, !self.isInstallingUpdate else { return }
+            switch outcome {
+            case .upToDate:
+                self.updateAvailableCommit = nil
+                self.configureUpdateSheet(
+                    title: "Toon Studio is up to date",
+                    detail: "Version \(ToonStudioVersion.version) (build \(ToonStudioVersion.build)) matches GitHub main.",
+                    busy: false, showInstall: false,
+                    closeTitle: "Close", closeEnabled: true)
+                self.statusMessage("Already up to date")
+            case .available(let commit):
+                self.updateAvailableCommit = commit
+                self.configureUpdateSheet(
+                    title: "Update available",
+                    detail: "GitHub main has a newer commit (\(commit)). Press Install Update to pull it, build the app, replace this app and relaunch.",
+                    busy: false, showInstall: true,
+                    closeTitle: "Later", closeEnabled: true)
+                self.statusMessage("Update available (\(commit))")
+            case .failed(let detail):
+                self.updateAvailableCommit = nil
+                self.configureUpdateSheet(
+                    title: "Could not check for updates",
+                    detail: detail,
+                    busy: false, showInstall: false,
+                    closeTitle: "Close", closeEnabled: true)
+                self.statusMessage("Update check failed", isError: true)
+            }
+        }
+    }
+
+    // MARK: Update install
+
+    @objc private func installPendingUpdateAction() {
+        guard let commit = updateAvailableCommit, !isInstallingUpdate else { return }
         guard confirmDiscardIfNeeded() else { return }
-        showUpdateSheet("Updating…")
+        startInstallingUpdate(commit: commit)
+    }
+
+    private func startInstallingUpdate(commit: String) {
+        guard !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        dismissUpdateNotice()
+        showUpdateSheet(
+            title: "Installing update…",
+            detail: "Pulling commit \(commit), building Toon Studio and replacing the app. It reopens when ready.",
+            busy: true, showInstall: false,
+            closeTitle: "Close", closeEnabled: false)
         runUpdateHelper(arguments: []) { [weak self] status, output in
             guard let self = self else { return }
-            self.hideUpdateSheet()
+            self.isInstallingUpdate = false
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            if status == 0 && trimmed.contains("ALREADY_UP_TO_DATE") {
-                self.statusMessage("Already up to date")
-                self.showAlert(title: "Already up to date", message: "Toon Studio is on the newest main (v\(ToonStudioVersion.version)).")
-                return
-            }
             if status == 0 && trimmed.contains("RELAUNCHED") {
+                self.updateAvailableCommit = nil
+                self.hideUpdateSheet()
                 self.statusMessage("Updated. Relaunching Toon Studio…")
                 // The helper already opened the new app bundle.
                 self.isDirty = false
                 NSApp.terminate(nil)
                 return
             }
+            if status == 0 && trimmed.contains("ALREADY_UP_TO_DATE") {
+                self.updateAvailableCommit = nil
+                self.configureUpdateSheet(
+                    title: "Toon Studio is up to date",
+                    detail: "GitHub main has no newer commits for this build.",
+                    busy: false, showInstall: false,
+                    closeTitle: "Close", closeEnabled: true)
+                self.statusMessage("Already up to date")
+                return
+            }
             if status == 0 && trimmed.contains("UPDATED") {
+                self.updateAvailableCommit = nil
+                self.hideUpdateSheet()
                 self.statusMessage("Updated")
                 self.showAlert(title: "Updated", message: "Toon Studio was updated. Open it again from Applications or ~/Applications.")
                 return
             }
-            let detail = trimmed.isEmpty ? "The updater exited with status \(status)." : String(trimmed.suffix(800))
+            let detail = trimmed.isEmpty
+                ? "The updater exited with status \(status)."
+                : String(trimmed.suffix(600))
+            self.updateAvailableCommit = nil
+            if self.updateSheet != nil {
+                self.configureUpdateSheet(
+                    title: "Update failed", detail: detail,
+                    busy: false, showInstall: false,
+                    closeTitle: "Close", closeEnabled: true)
+            } else {
+                self.showAlert(title: "Update failed", message: detail)
+            }
             self.statusMessage("Update failed", isError: true)
-            self.showAlert(title: "Update failed", message: detail)
         }
     }
 
+    // MARK: Launch update notice
+
+    private func showUpdateNotice(commit: String) {
+        if updateNoticePanel != nil {
+            noticeUpdateCommit = commit
+            return
+        }
+        noticeUpdateCommit = commit
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 112),
+            styleMask: [.titled, .closable, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Update Available"
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 112))
+        let title = NSTextField(labelWithString: "Toon Studio update available")
+        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let detail = NSTextField(wrappingLabelWithString:
+            "GitHub main has newer commit \(commit). Install it when you are ready.")
+        detail.font = NSFont.systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        detail.alignment = .center
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        detail.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        let install = NSButton(
+            title: "Install Update", target: self,
+            action: #selector(installNoticeUpdateAction))
+        install.bezelStyle = .rounded
+        install.keyEquivalent = "\r"
+        let later = NSButton(
+            title: "Later", target: self,
+            action: #selector(dismissUpdateNoticeAction))
+        later.bezelStyle = .rounded
+        later.keyEquivalent = "\u{1b}"
+        let buttons = NSStackView(views: [install, later])
+        buttons.orientation = .horizontal
+        buttons.alignment = .centerY
+        buttons.spacing = 8
+        let stack = NSStackView(views: [title, detail, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -12),
+        ])
+        panel.contentView = content
+        if let main = window, main.isVisible {
+            let frame = main.frame
+            let x = max(frame.minX + 8, frame.maxX - panel.frame.width - 18)
+            let y = max(frame.minY + 8, frame.maxY - panel.frame.height - 34)
+            panel.setFrameOrigin(NSPoint(x: x, y: y))
+        } else {
+            panel.center()
+        }
+        panel.orderFront(nil)
+        updateNoticePanel = panel
+    }
+
+    private func dismissUpdateNotice() {
+        guard let panel = updateNoticePanel else {
+            noticeUpdateCommit = nil
+            return
+        }
+        updateNoticePanel = nil
+        noticeUpdateCommit = nil
+        panel.delegate = nil
+        panel.close()
+    }
+
+    @objc private func dismissUpdateNoticeAction() {
+        dismissUpdateNotice()
+    }
+
+    @objc private func installNoticeUpdateAction() {
+        guard let commit = noticeUpdateCommit, !isInstallingUpdate else { return }
+        guard confirmDiscardIfNeeded() else { return }
+        dismissUpdateNotice()
+        updateAvailableCommit = commit
+        startInstallingUpdate(commit: commit)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let panel = updateNoticePanel,
+              let closing = notification.object as? NSWindow,
+              closing === panel else { return }
+        updateNoticePanel = nil
+        noticeUpdateCommit = nil
+    }
+
     @objc private func installUpdateFromFolderAction() {
+        guard !isInstallingUpdate, !isCheckingForUpdates else {
+            showAlert(
+                title: "Update in progress",
+                message: "Wait for the current update check or install to finish.")
+            return
+        }
         guard confirmDiscardIfNeeded() else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
@@ -3372,9 +3673,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         panel.message = "Choose a folder that holds Toon Studio.app, or choose a Toon Studio.app build."
         panel.prompt = "Install"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        showUpdateSheet("Installing update…")
+        isInstallingUpdate = true
+        dismissUpdateNotice()
+        showUpdateSheet(
+            title: "Installing update…",
+            detail: "Installing the chosen build and reopening Toon Studio.",
+            busy: true, showInstall: false,
+            closeTitle: "Close", closeEnabled: false)
         runUpdateHelper(arguments: ["--install-from", url.path]) { [weak self] status, output in
             guard let self = self else { return }
+            self.isInstallingUpdate = false
             self.hideUpdateSheet()
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             if status == 0 && trimmed.contains("RELAUNCHED") {

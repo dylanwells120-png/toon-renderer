@@ -156,9 +156,9 @@ public enum StudioGuide {
             Click the Copilot icon (sparkles stack, top of the 2D window) or Help → AI Copilot.
 
             Generating images:
-            - Generate Image (AI Horde — free, top card): type a prompt (or "generate image: …") and click Generate Image. AI Horde is a free shared queue; anonymous defaults stay small (Flux.1-Schnell fp8 (Compact), 512×512, 4 steps). Status shows submitting, queue position and wait time; Cancel stops the job on the server too. On success the PNG previews in the panel, saves to <scene folder>/generated/<timestamp>_<slug>.png, and is added to the open scene centered on a Generated layer at the playhead. Endpoint, model, width, height and steps are saved for next time (sizes snap to multiples of 64); paste a registered AI Horde key in the panel to unlock bigger images and shorter queues — blank stays anonymous and free. The same flow is the MCP tool studio_2d_copilot_generate_image.
+            - Generate Image (AI Horde — top card): type a prompt (or "generate image: …") and click Generate Image. The card reads the key and settings saved only on this Mac in Application Support/Toon Studio/aihorde.json (never in the repo); change or clear the key in the API key field, and closing the panel or generating saves it. With a registered key the defaults are Flux.1-Schnell fp8 (Compact), 1024×576, 4 steps; a blank key uses free anonymous 512×512, 4 steps (clearing or pasting a key swaps the untouched defaults). If a larger request is refused, it retries once at 512×512 with the same key and the log/result shows the fallback and actual size. Status shows submitting, queue position and wait time; Cancel stops the job on the server too. On success the PNG previews in the panel, saves to <scene folder>/generated/<timestamp>_<slug>.png, and is added to the open scene centered on a Generated layer at the playhead. Endpoint, model, width, height and steps are saved for next time (sizes snap to multiples of 64). The same flow is the MCP tool studio_2d_copilot_generate_image.
             - Generate cels with AI: paste a Google Gemini (Nano Banana) or OpenAI (GPT Image) key (kept in Keychain) and Generate & Import draws a request package directly, then places the cels on the exposure sheet on twos.
-            - Honest limits: AI Horde is a shared volunteer queue, so anonymous jobs can wait minutes; larger sizes and faster queues need a registered key. The 2D scene accepts the PNG as a raster cel (the 3D renderer has no image textures).
+            - Honest limits: AI Horde is a shared volunteer queue, so jobs can wait minutes; a registered key allows the 1024×576 default and shorter queues. The 2D scene accepts the PNG as a raster cel (the 3D renderer has no image textures).
 
             Asking for cels:
             - Describe the scene beat by beat, pick an action (Key cels / Inbetweens between selected keys / Background / Cleanup pass), a character lock (Kai, Mara, both, or your own), a style, and how many cels.
@@ -197,7 +197,8 @@ public enum StudioGuide {
         Section(
             title: "Updating the app",
             body: """
-            - App menu > Check for Updates… pulls the latest main from GitHub, rebuilds, replaces the running app bundle (in Applications/Toon Studio or ~/Applications), and reopens it. The app also checks quietly on launch and offers Update Now / Later.
+            - App menu > Check for Updates… only checks GitHub main. The sheet shows "Checking for updates…", then "Toon Studio is up to date" or "Update available" with Install Update and Later; closing it does nothing. Only pressing Install Update pulls the latest main, rebuilds, replaces the running app bundle (in Applications/Toon Studio or ~/Applications) and reopens it.
+            - On launch the app checks GitHub main quietly. If a newer commit exists, a small notice appears with Install Update and Later; closing it does nothing. It never installs automatically.
             - App menu > Install Update from Folder… installs a build without git.
             - Samples and the episode manifest live in the repo's samples/ folder (~/Developer/toon-renderer/samples after an update): cel scenes, cel images in glass-lung-cels/, shape/timing samples, and glass-lung-ep01-episode.json.
             """

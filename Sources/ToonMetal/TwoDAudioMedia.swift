@@ -259,8 +259,7 @@ public enum TwoDAudioMedia {
             ? Int(min(timeline.processingContextSeconds + 0.25, 4.25)
                 * sampleRate)
             : 0
-        let extended = (sampleRange.lowerBound - contextSamples)
-            ..<sampleRange.upperBound
+        let extended: Range<Int> = (sampleRange.lowerBound - contextSamples)..<sampleRange.upperBound
         let extendedCount = extended.count
         let samplesPerFrame = sampleRate / fps
 

@@ -421,14 +421,14 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_copilot_generate_image",
-            "Generate an image with AI Horde (free, no API key needed) from a prompt, save it as PNG under <scene folder>/generated/<timestamp>_<slug>.png, and add it to the open 2D scene centered on a Generated drawing layer at the start frame (or the frame argument). Anonymous defaults stay small: Flux.1-Schnell fp8 (Compact), 512x512, 4 steps. Arguments override saved settings; env AIHORDE_ENDPOINT / AIHORDE_MODEL / AIHORDE_API_KEY / AIHORDE_WIDTH / AIHORDE_HEIGHT / AIHORDE_STEPS / AIHORDE_TIMEOUT_SECONDS also work. Blocks silently while the free shared queue runs (often minutes); returns saved path, model/seed/worker and scene import result (the Copilot panel shows live queue progress).",
+            "Generate an image with AI Horde from a prompt, save it as PNG under <scene folder>/generated/<timestamp>_<slug>.png, and add it to the open 2D scene centered on a Generated drawing layer at the start frame (or the frame argument). Uses the local-only saved key/settings when present (Application Support/Toon Studio/aihorde.json; registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps); a blank key uses free anonymous Flux.1-Schnell fp8 (Compact), 512x512, 4 steps. A refused larger request retries once at 512x512. Arguments override saved settings; env AIHORDE_ENDPOINT / AIHORDE_MODEL / AIHORDE_API_KEY / AIHORDE_WIDTH / AIHORDE_HEIGHT / AIHORDE_STEPS / AIHORDE_TIMEOUT_SECONDS also work. Blocks silently while the queue runs; returns saved path, actual width/height, fallback flag, model/seed/worker and scene import result.",
             properties: [
                 "prompt": property("string", "Image prompt. Also accepts the form \"generate image: <prompt>\"."),
                 "endpoint": property("string", "Optional AI Horde endpoint (default https://aihorde.net/api/v2)."),
                 "model": property("string", "Optional model name (default Flux.1-Schnell fp8 (Compact))."),
-                "api_key": property("string", "DEPRECATED: prefer AIHORDE_API_KEY in the server environment or the Copilot panel Keychain (blank = free anonymous). Tool-call keys may be retained in client history."),
-                "width": property("integer", "Optional image width in pixels, snapped to a multiple of 64 (default 512)."),
-                "height": property("integer", "Optional image height in pixels, snapped to a multiple of 64 (default 512)."),
+                "api_key": property("string", "DEPRECATED: prefer AIHORDE_API_KEY in the server environment or the saved local key in Application Support/Toon Studio/aihorde.json (legacy Keychain is a fallback; blank = free anonymous). Tool-call keys may be retained in client history."),
+                "width": property("integer", "Optional image width in pixels, snapped to a multiple of 64 (default 1024 with a saved registered key, else 512; refused larger requests retry at 512)."),
+                "height": property("integer", "Optional image height in pixels, snapped to a multiple of 64 (default 576 with a saved registered key, else 512; refused larger requests retry at 512)."),
                 "steps": property("integer", "Optional sampling steps (default 4)."),
                 "timeout_seconds": property("number", "Optional timeout in seconds (default 1200)."),
                 "layer": property("string", "Optional target layer name (default Generated; created if missing)."),
@@ -678,7 +678,7 @@ enum StudioMCPServer {
     /// base64 moves out of the text so it is not duplicated).
     static func withImageContent(_ result: CallTool.Result) -> CallTool.Result {
         guard result.isError != true else { return result }
-        var content: [CallTool.Content] = []
+        var content: [Tool.Content] = []
         for item in result.content {
             guard case .text(let text, _, _) = item,
                   let data = text.data(using: .utf8),
@@ -727,7 +727,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height and steps are arguments or AIHORDE_* env vars (key from AIHORDE_API_KEY env or Keychain). Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -1028,25 +1028,33 @@ enum CopilotGenerateImageTool {
 
             let environment = ProcessInfo.processInfo.environment
             var settings = AIHordeSettings.fromEnvironment(environment)
-            // Merge saved panel settings when no environment override exists.
-            let saved = AIHordeSettings.load()
             func environmentValue(_ key: String) -> String? {
                 let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return value.isEmpty ? nil : value
             }
-            if environmentValue("AIHORDE_ENDPOINT") == nil { settings.endpoint = saved.endpoint }
-            if environmentValue("AIHORDE_MODEL") == nil { settings.model = saved.model }
-            // Safer keys: environment > Keychain; saved settings no
-            // longer persist a key (stripped on save).
-            if environmentValue("AIHORDE_API_KEY") == nil {
-                settings.apiKey = StudioMCPServer.keychainValue(
-                    account: "copilot.aiHordeKey") ?? ""
-            }
-            if environmentValue("AIHORDE_WIDTH") == nil { settings.width = saved.width }
-            if environmentValue("AIHORDE_HEIGHT") == nil { settings.height = saved.height }
-            if environmentValue("AIHORDE_STEPS") == nil { settings.steps = saved.steps }
-            if environmentValue("AIHORDE_TIMEOUT_SECONDS") == nil {
-                settings.timeoutSeconds = saved.timeoutSeconds
+            // Merge saved panel settings when no environment override exists.
+            // An explicit environment key uses that key's defaults instead of
+            // the saved key and saved dimensions.
+            let saved: AIHordeSettings? = environmentValue("AIHORDE_API_KEY") == nil
+                ? AIHordeSettings.load(localURL: AIHordeSettings.defaultLocalSettingsURL) : nil
+            if let saved {
+                if environmentValue("AIHORDE_ENDPOINT") == nil { settings.endpoint = saved.endpoint }
+                if environmentValue("AIHORDE_MODEL") == nil { settings.model = saved.model }
+                if environmentValue("AIHORDE_API_KEY") == nil {
+                    // Local-only saved settings file first; legacy Keychain
+                    // only when the local file has no registered key.
+                    settings.apiKey = saved.apiKey
+                    if settings.apiKey.isEmpty {
+                        settings.apiKey = StudioMCPServer.keychainValue(
+                            account: "copilot.aiHordeKey") ?? ""
+                    }
+                }
+                if environmentValue("AIHORDE_WIDTH") == nil { settings.width = saved.width }
+                if environmentValue("AIHORDE_HEIGHT") == nil { settings.height = saved.height }
+                if environmentValue("AIHORDE_STEPS") == nil { settings.steps = saved.steps }
+                if environmentValue("AIHORDE_TIMEOUT_SECONDS") == nil {
+                    settings.timeoutSeconds = saved.timeoutSeconds
+                }
             }
 
             if let endpoint = arguments["endpoint"]?.stringValue,
@@ -1101,15 +1109,19 @@ enum CopilotGenerateImageTool {
                 "request_id": result.requestID,
                 "endpoint": settings.resolvedEndpoint,
                 "model": result.model ?? settings.resolvedModel,
-                "width": settings.width,
-                "height": settings.height,
+                "requested_width": settings.width,
+                "requested_height": settings.height,
+                "width": result.width,
+                "height": result.height,
                 "steps": settings.steps,
+                "used_fallback": result.usedFallback,
                 "added_to_scene": false,
             ]
             if let seed = result.seed { response["seed"] = seed }
             if let worker = result.workerName { response["worker"] = worker }
             if result.censored { response["censored"] = true }
             if let hordeKeyWarning { response["warning"] = hordeKeyWarning }
+            if let reason = result.fallbackReason { response["fallback_reason"] = reason }
 
             if isOpen, let state {
                 let requested = arguments["layer"]?.stringValue?
@@ -1146,8 +1158,8 @@ enum CopilotGenerateImageTool {
                 if let layerID {
                     let stageWidth = (state["width"] as? NSNumber)?.doubleValue ?? 1920
                     let stageHeight = (state["height"] as? NSNumber)?.doubleValue ?? 1080
-                    let imageWidth = Double(settings.width)
-                    let imageHeight = Double(settings.height)
+                    let imageWidth = Double(result.width)
+                    let imageHeight = Double(result.height)
                     let scale = min(
                         1,
                         stageWidth / max(imageWidth, 1),

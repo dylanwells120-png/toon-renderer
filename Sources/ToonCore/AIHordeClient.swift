@@ -10,21 +10,30 @@ import ImageIO
 // MARK: - AI Horde (free, anonymous-capable image generation)
 //
 // AI Horde is a crowdsourced queue of volunteer image workers. Anonymous
-// requests use the key "0000000000" and must stay small: the default is
-// Flux.1-Schnell fp8 (Compact), 512x512, 4 steps. A registered key can
-// be supplied later for larger images and shorter queues. Endpoint,
-// model, size, steps, poll interval and timeout are all configurable.
+// requests use the key "0000000000" and must stay small: the anonymous
+// default is Flux.1-Schnell fp8 (Compact), 512x512, 4 steps. A registered
+// key unlocks bigger images and shorter queues; with a registered key the
+// default is 1024x576 (still Flux schnell, 4 steps), and a refused larger
+// request retries at the smaller 512x512 fallback. Endpoint, model, size,
+// steps, poll interval and timeout are configurable. Settings (including
+// an optional key) live in a local-only file under Application Support.
 
 public struct AIHordeSettings: Codable, Equatable, Sendable {
     public static let defaultEndpoint = "https://aihorde.net/api/v2"
     public static let defaultModel = "Flux.1-Schnell fp8 (Compact)"
     public static let anonymousAPIKey = "0000000000"
+    public static let anonymousDefaultWidth = 512
+    public static let anonymousDefaultHeight = 512
+    public static let registeredDefaultWidth = 1024
+    public static let registeredDefaultHeight = 576
+    public static let fallbackWidth = 512
+    public static let fallbackHeight = 512
     public static let defaultClientAgent =
         "ToonStudio:\(ToonStudioVersion.version):https://github.com/dylanwells120-png/toon-renderer"
 
     public var endpoint: String
     /// Blank means anonymous ("0000000000"). A registered key unlocks
-    /// bigger images and shorter queues.
+    /// bigger images and shorter queues. Kept in the local settings file.
     public var apiKey: String
     public var model: String
     public var width: Int
@@ -38,8 +47,8 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
         endpoint: String = AIHordeSettings.defaultEndpoint,
         apiKey: String = "",
         model: String = AIHordeSettings.defaultModel,
-        width: Int = 512,
-        height: Int = 512,
+        width: Int = AIHordeSettings.anonymousDefaultWidth,
+        height: Int = AIHordeSettings.anonymousDefaultHeight,
         steps: Int = 4,
         pollIntervalSeconds: Double = 2.5,
         timeoutSeconds: Double = 1200,
@@ -54,6 +63,46 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
         self.pollIntervalSeconds = pollIntervalSeconds
         self.timeoutSeconds = timeoutSeconds
         self.clientAgent = clientAgent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case endpoint, apiKey, model, width, height, steps
+        case pollIntervalSeconds, timeoutSeconds, clientAgent
+    }
+
+    /// Missing fields in a hand-edited local file fall back to sensible
+    /// defaults. A file with a registered key defaults to the larger
+    /// 1024x576 landscape size; a blank/anonymous key defaults to 512x512.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let endpoint = try container.decodeIfPresent(String.self, forKey: .endpoint)
+            ?? Self.defaultEndpoint
+        let apiKey = try container.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let registered = !trimmedKey.isEmpty && trimmedKey != Self.anonymousAPIKey
+        self.init(
+            endpoint: endpoint,
+            apiKey: apiKey,
+            model: try container.decodeIfPresent(String.self, forKey: .model)
+                ?? Self.defaultModel,
+            width: try container.decodeIfPresent(Int.self, forKey: .width)
+                ?? (registered ? Self.registeredDefaultWidth : Self.anonymousDefaultWidth),
+            height: try container.decodeIfPresent(Int.self, forKey: .height)
+                ?? (registered ? Self.registeredDefaultHeight : Self.anonymousDefaultHeight),
+            steps: try container.decodeIfPresent(Int.self, forKey: .steps) ?? 4,
+            pollIntervalSeconds: try container.decodeIfPresent(
+                Double.self, forKey: .pollIntervalSeconds) ?? 2.5,
+            timeoutSeconds: try container.decodeIfPresent(
+                Double.self, forKey: .timeoutSeconds) ?? 1200,
+            clientAgent: try container.decodeIfPresent(String.self, forKey: .clientAgent)
+                ?? Self.defaultClientAgent)
+    }
+
+    /// True when a real registered key (not blank and not the anonymous
+    /// placeholder) is configured.
+    public var hasRegisteredKey: Bool {
+        let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !value.isEmpty && value != Self.anonymousAPIKey
     }
 
     /// Endpoint with a trailing slash removed and `/api/v2` added when
@@ -114,6 +163,10 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
         if let value = environment["AIHORDE_API_KEY"]?
             .trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
             settings.apiKey = value
+            if settings.hasRegisteredKey {
+                settings.width = Self.registeredDefaultWidth
+                settings.height = Self.registeredDefaultHeight
+            }
         }
         if let value = environment["AIHORDE_WIDTH"], let number = Int(value) {
             settings.width = number
@@ -132,6 +185,48 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
 
     public static let userDefaultsKey = "copilot.aiHordeSettings"
 
+    /// Local-only settings file (never in the git repo):
+    /// `~/Library/Application Support/Toon Studio/aihorde.json`.
+    /// `AIHORDE_SETTINGS_PATH` overrides it for tests and headless runs.
+    public static var defaultLocalSettingsURL: URL {
+        if let override = ProcessInfo.processInfo.environment["AIHORDE_SETTINGS_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        let fileManager = FileManager.default
+        let base = fileManager.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first ?? fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("Toon Studio", isDirectory: true)
+            .appendingPathComponent("aihorde.json", isDirectory: false)
+    }
+
+    public static func loadLocal(
+        from url: URL = AIHordeSettings.defaultLocalSettingsURL
+    ) -> AIHordeSettings? {
+        guard let data = try? Data(contentsOf: url),
+              let settings = try? JSONDecoder().decode(AIHordeSettings.self, from: data)
+        else { return nil }
+        return settings
+    }
+
+    /// Writes the local settings file atomically with owner-only permissions.
+    public func saveLocal(
+        to url: URL = AIHordeSettings.defaultLocalSettingsURL
+    ) throws {
+        let fileManager = FileManager.default
+        let folder = url.deletingLastPathComponent()
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(self)
+        data.append(0x0A)
+        try data.write(to: url, options: .atomic)
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// Defaults-only load (legacy API and tests): reads UserDefaults.
     public static func load(
         from defaults: UserDefaults = .standard,
         key: String = AIHordeSettings.userDefaultsKey
@@ -142,17 +237,39 @@ public struct AIHordeSettings: Codable, Equatable, Sendable {
         return settings
     }
 
+    /// Loads the local-only settings file first; falls back to legacy
+    /// UserDefaults (without ever requiring a key there), then to the
+    /// small anonymous defaults.
+    public static func load(
+        from defaults: UserDefaults = .standard,
+        key: String = AIHordeSettings.userDefaultsKey,
+        localURL: URL
+    ) -> AIHordeSettings {
+        if let local = loadLocal(from: localURL) { return local }
+        return load(from: defaults, key: key)
+    }
+
+    /// Defaults-only save; never writes the API key.
     public func save(
         to defaults: UserDefaults = .standard,
         key: String = AIHordeSettings.userDefaultsKey
     ) {
-        // Never persist the API key in UserDefaults: it belongs in
-        // the macOS Keychain (Copilot panel) or the environment.
-        var stripped = self
-        stripped.apiKey = ""
-        if let data = try? JSONEncoder().encode(stripped) {
+        var sanitized = self
+        sanitized.apiKey = ""
+        if let data = try? JSONEncoder().encode(sanitized) {
             defaults.set(data, forKey: key)
         }
+    }
+
+    /// Saves to the local-only settings file (owner-only permissions) and
+    /// mirrors the non-secret legacy settings into UserDefaults.
+    public func save(
+        to defaults: UserDefaults = .standard,
+        key: String = AIHordeSettings.userDefaultsKey,
+        localURL: URL
+    ) {
+        try? saveLocal(to: localURL)
+        save(to: defaults, key: key)
     }
 }
 
@@ -239,6 +356,10 @@ public struct AIHordeImageResult: Equatable, Sendable {
     public var requestID: String
     public var prompt: String
     public var kudos: Double
+    public var width: Int
+    public var height: Int
+    public var usedFallback: Bool
+    public var fallbackReason: String?
 }
 
 public enum AIHordeError: Error, LocalizedError, Sendable {
@@ -668,7 +789,9 @@ public struct AIHordeClient {
         var payload = img
         var mime = "image/webp"
         if payload.hasPrefix("data:"), let range = payload.range(of: "base64,") {
-            let header = String(payload[payload.index(payload.startIndex, offsetBy: 5)..<range.lowerBound])
+            let rawHeader = String(payload[payload.index(payload.startIndex, offsetBy: 5)..<range.lowerBound])
+            let header = rawHeader.split(separator: ";", maxSplits: 1).first
+                .map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
             if header.hasPrefix("image/") { mime = header }
             payload = String(payload[range.upperBound...])
         }
@@ -718,9 +841,36 @@ public struct AIHordeClient {
         }.value
     }
 
+    /// Wraps an HTTP error returned by the submit call itself (not by
+    /// polling/status), so only submit refusals can trigger the fallback.
+    private struct SubmitFailure: Error {
+        let error: AIHordeError
+    }
+
+    /// A refused larger request (for example a registered key without
+    /// enough kudos, or an anonymous request above 512x512) retries once
+    /// at the 512x512 free fallback size. Only submit-stage HTTP 400/403
+    /// refusals qualify; bad keys (401), rate limits (429), server errors
+    /// and polling/status errors propagate without a second request.
+    private static func fallbackSettings(
+        for settings: AIHordeSettings, after error: AIHordeError
+    ) -> AIHordeSettings? {
+        guard case .http(let status, _) = error,
+              status == 400 || status == 403 else { return nil }
+        let width = settings.snappedWidth
+        let height = settings.snappedHeight
+        guard width > AIHordeSettings.fallbackWidth
+            || height > AIHordeSettings.fallbackHeight else { return nil }
+        var fallback = settings
+        fallback.width = AIHordeSettings.fallbackWidth
+        fallback.height = AIHordeSettings.fallbackHeight
+        return fallback
+    }
+
     /// Submits a prompt, polls `/generate/check/{id}` until done, fetches
     /// `/generate/status/{id}`, and downloads the first generated image.
-    /// Cancelling the calling task cancels the remote request.
+    /// A refused larger request retries once at 512x512 (the free
+    /// fallback). Cancelling the calling task cancels the remote request.
     public func generateImage(
         prompt: String,
         settings: AIHordeSettings = AIHordeSettings(),
@@ -728,9 +878,41 @@ public struct AIHordeClient {
     ) async throws -> AIHordeImageResult {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw AIHordeError.invalidPrompt }
+        do {
+            return try await generateImageAttempt(
+                prompt: trimmed, settings: settings,
+                usedFallback: false, fallbackReason: nil,
+                onProgress: onProgress)
+        } catch let failure as SubmitFailure {
+            guard let fallback = Self.fallbackSettings(
+                for: settings, after: failure.error) else {
+                throw failure.error
+            }
+            do {
+                return try await generateImageAttempt(
+                    prompt: trimmed, settings: fallback,
+                    usedFallback: true, fallbackReason: failure.error.localizedDescription,
+                    onProgress: onProgress)
+            } catch let second as SubmitFailure {
+                throw second.error
+            }
+        }
+    }
+
+    private func generateImageAttempt(
+        prompt trimmed: String,
+        settings: AIHordeSettings,
+        usedFallback: Bool,
+        fallbackReason: String?,
+        onProgress: ((AIHordeProgress) -> Void)?
+    ) async throws -> AIHordeImageResult {
         let submit = try Self.submitRequest(prompt: trimmed, settings: settings)
         let submitResponse = try await send(submit)
-        try requireOK(submitResponse)
+        do {
+            try requireOK(submitResponse)
+        } catch let error as AIHordeError {
+            throw SubmitFailure(error: error)
+        }
         let submitted = try Self.parseSubmitResponse(submitResponse.body)
         let requestID = submitted.id
         let deadline = Date().addingTimeInterval(settings.clampedTimeout)
@@ -781,7 +963,11 @@ public struct AIHordeClient {
                         censored: generation.censored,
                         requestID: requestID,
                         prompt: trimmed,
-                        kudos: submitted.kudos
+                        kudos: submitted.kudos,
+                        width: settings.snappedWidth,
+                        height: settings.snappedHeight,
+                        usedFallback: usedFallback,
+                        fallbackReason: fallbackReason
                     )
                 }
                 if Date() >= deadline {

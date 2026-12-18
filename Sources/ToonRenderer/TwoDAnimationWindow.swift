@@ -1604,15 +1604,17 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     /// Apply an audio edit with one undo entry.
-    private func applyAudioEdit(_ edit: (inout TwoDAnimationDocument) -> Bool) {
+    @discardableResult
+    private func applyAudioEdit(_ edit: (inout TwoDAnimationDocument) -> Bool) -> Bool {
         let previous = document
         guard edit(&document), document != previous else {
             document = previous
-            return
+            return false
         }
         document.syncLegacyAudioPath()
         recordUndo(previous)
         markChanged()
+        return true
     }
 
     private func addAudioClip(
@@ -3286,12 +3288,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             loopRecordCheckbox,
             StudioTheme.caption("AU plugins are not hosted yet (offline-render parity); the built-in rack covers EQ/dynamics/reverb/delay/denoise/mastering"),
         ])
-        let fxStack = NSStackView(views: fxViews)
-        fxStack.orientation = .vertical
-        fxStack.alignment = .leading
-        fxStack.spacing = StudioTheme.spacingS
+        let audioFxStack = NSStackView(views: fxViews)
+        audioFxStack.orientation = .vertical
+        audioFxStack.alignment = .leading
+        audioFxStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(
-            StudioTheme.sectionCard(title: "Audio Effects", content: fxStack))
+            StudioTheme.sectionCard(title: "Audio Effects", content: audioFxStack))
 
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true
