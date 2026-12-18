@@ -1,0 +1,290 @@
+{
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 92,
+      "id" : "404B0000-0000-4000-8000-02E502E30190",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1
+    },
+    {
+      "center" : {
+        "x" : 960,
+        "y" : 540
+      },
+      "frame" : 115,
+      "id" : "404B0000-0000-4000-8000-02E502E30191",
+      "interpolation" : "ease",
+      "rotationDegrees" : 0,
+      "zoom" : 1.1
+    }
+  ],
+  "endFrame" : 115,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-02E502E30064",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_001_hatch_arrival.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300C8",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 16,
+          "id" : "404B0000-0000-4000-8000-02E502E30065",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_002_grip_wheel.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300C9",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 24,
+          "id" : "404B0000-0000-4000-8000-02E502E30066",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_003_wheel_strain.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CA",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 44,
+          "id" : "404B0000-0000-4000-8000-02E502E30067",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_004_wheel_gives_steam_burst.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CB",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 52,
+          "id" : "404B0000-0000-4000-8000-02E502E30068",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_005_halfway_through_hatch.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CC",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 64,
+          "id" : "404B0000-0000-4000-8000-02E502E30069",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_006_climb_through.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CD",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 80,
+          "id" : "404B0000-0000-4000-8000-02E502E3006A",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_007_hatch_swings_shut.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CE",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        },
+        {
+          "fills" : [
+
+          ],
+          "frame" : 92,
+          "id" : "404B0000-0000-4000-8000-02E502E3006B",
+          "images" : [
+            {
+              "filePath" : "glass-lung-cels/sheet14/cel_008_sealed_inside.jpg",
+              "id" : "404B0000-0000-4000-8000-02E502E300CF",
+              "opacity" : 1,
+              "position" : {
+                "x" : 0,
+                "y" : 0
+              },
+              "size" : {
+                "x" : 1920,
+                "y" : 1080
+              }
+            }
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-02E502E30001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Cels",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "404B0000-0000-4000-8000-02E502E3012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+
+          ]
+        }
+      ],
+      "id" : "404B0000-0000-4000-8000-02E502E30002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Paint / fixes",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Glass Lung EP01 - Sheet 14 The Lower Hatch (cels)",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

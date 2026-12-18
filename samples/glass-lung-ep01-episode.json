@@ -121,10 +121,10 @@
     },
     {
       "id" : "lower-hatch",
-      "notes" : "Drawn in the studio: Kai strains on the oval hatch wheel (rust flakes, iron grinding), steam hisses as it opens onto the warm pipe tunnel, climbs through and sits inside. No rendered clip yet.",
-      "sampleFile" : "glass-lung-lower-hatch.toon2d",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet14-cels.toon2d (images in samples/glass-lung-cels/sheet14/): Kai reaches the oval SUB-UTILITY hatch, strains on the wheel until it gives in a burst of steam, climbs through, and the hatch swings shut sealing him inside. Shape sample glass-lung-lower-hatch.toon2d is timing reference only. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet14-cels.toon2d",
       "sheetFile" : "14_sheet_the_lower_hatch.png",
-      "status" : "drawn",
+      "status" : "cels",
       "title" : "The Lower Hatch"
     },
     {

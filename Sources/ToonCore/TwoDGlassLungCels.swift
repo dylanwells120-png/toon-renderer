@@ -143,8 +143,8 @@ public enum GlassLungCelScenes {
     /// Every scene that exists as cel artwork, in story order: the 7
     /// finished clips converted back into editable cel scenes (frames
     /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
-    /// so timing matches the clip), then catwalk + Sheets 10-13
-    /// generated cel by cel. Holds for catwalk/Sheet 10/13 come from
+    /// so timing matches the clip), then catwalk + Sheets 10-14
+    /// generated cel by cel. Holds for catwalk/Sheet 10/13/14 come from
     /// their timing charts; Sheets 11/12 are keys only (16f each) until
     /// their inbetweens are generated.
     public static let all: [GlassLungCelScene] =
@@ -256,6 +256,24 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_004_whirring_stop.jpg", holdFrames: 24, isKey: true),
                 .init(file: "cel_004b_creep_step.jpg", holdFrames: 16, isKey: false),
             ]
+        ),
+        GlassLungCelScene(
+            id: "lower-hatch",
+            title: "Glass Lung EP01 - Sheet 14 The Lower Hatch (cels)",
+            sampleFile: "glass-lung-sheet14-cels.toon2d",
+            folder: "glass-lung-cels/sheet14",
+            cels: [
+                .init(file: "cel_001_hatch_arrival.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_grip_wheel.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_wheel_strain.jpg", holdFrames: 20, isKey: true),
+                .init(file: "cel_004_wheel_gives_steam_burst.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_005_halfway_through_hatch.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_006_climb_through.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_007_hatch_swings_shut.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_008_sealed_inside.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the sealed-inside hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
         ),
     ]
 

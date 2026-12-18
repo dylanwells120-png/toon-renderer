@@ -411,3 +411,16 @@ the non-clay toon sample. `install_app.sh` leaves
 of the app bundle, so the DMG no longer contains the Sakerton clay scene or
 rig; the repo keeps them for tests and CLI rendering. README updated.
 Version 0.14.0 -> 0.15.0 build 23.
+
+## Sheet 14 The Lower Hatch cel scene (0.16.0, 2026-12-18)
+
+Sheet 14 inbetweens done: 8 cels (4 keys + 4 inbetweens, holds
+16/8/20/8/12/16/12/24 = 116f, 4.83s) shipped as
+`samples/glass-lung-sheet14-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet14/`, timing-chart holds, Glass Lung
+look, Paint / fixes layer, and a slow push-in across the
+sealed-inside hold. Template manifest now marks The Lower Hatch
+"Cel artwork complete" with Open Scene; Assemble Episode includes
+it in story order after Sheet 13 (shape sample
+`glass-lung-lower-hatch.toon2d` stays as timing reference only).
+Guide/README updated. Version 0.15.0 -> 0.16.0 build 24.

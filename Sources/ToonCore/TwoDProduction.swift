@@ -314,9 +314,9 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
     /// The Glass Lung Ep01 library: 7 finished clips (the 1:42
     /// cut-so-far), each ALSO set up as an editable cel scene extracted
     /// from the clip; cel artwork generated cel by cel for the catwalk
-    /// and Sheets 10-13 (keys + inbetweens for catwalk/Sheet 10/13, keys
-    /// only for 11/12; the catwalk rendered video still blocked on the
-    /// video limit), Sheets 14-15 shape-drawn as timing reference, and
+    /// and Sheets 10-14 (keys + inbetweens for catwalk/Sheet 10/13/14,
+    /// keys only for 11/12; the catwalk rendered video still blocked on
+    /// the video limit), Sheet 15 shape-drawn as timing reference, and
     /// Sheets 16-27 not yet started. Sheet filenames
     /// match Dylan's production-sheet export; clip filenames match the
     /// finished renders; sample filenames match samples/*.toon2d.
@@ -357,15 +357,15 @@ public struct EpisodeManifest: Codable, Equatable, Sendable {
             ("stairwell-flight", "The Stairwell Flight", "13_sheet_the_stairwell_flight.png",
              "glass-lung-sheet13-cels.toon2d",
              "Cel artwork complete: 4 keys + 3 inbetweens + creep-step breakdown in samples/glass-lung-sheet13-cels.toon2d (images in samples/glass-lung-cels/sheet13-stairwell-flight/): Kai runs the stairs gripping the railing, pivots on the wet grate, stops at a whirring sound. Shape sample glass-lung-stairwell-flight.toon2d is timing reference only. No rendered clip yet."),
+            ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png",
+             "glass-lung-sheet14-cels.toon2d",
+             "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet14-cels.toon2d (images in samples/glass-lung-cels/sheet14/): Kai reaches the oval SUB-UTILITY hatch, strains on the wheel until it gives in a burst of steam, climbs through, and the hatch swings shut sealing him inside. Shape sample glass-lung-lower-hatch.toon2d is timing reference only. No rendered clip yet."),
         ]
         scenes += celScenes.map {
             EpisodeScene(id: $0.0, title: $0.1, sheetFile: $0.2, sampleFile: $0.3,
                          status: .cels, notes: $0.4)
         }
         let drawn: [(String, String, String, String, String)] = [
-            ("lower-hatch", "The Lower Hatch", "14_sheet_the_lower_hatch.png",
-             "glass-lung-lower-hatch.toon2d",
-             "Drawn in the studio: Kai strains on the oval hatch wheel (rust flakes, iron grinding), steam hisses as it opens onto the warm pipe tunnel, climbs through and sits inside. No rendered clip yet."),
             ("utility-crawl", "The Utility Crawl", "15_sheet_the_utility_crawl.png",
              "glass-lung-utility-crawl.toon2d",
              "Drawn in the studio: Kai low-crawls the round utility tunnel through steam under the cable trunk, reaches for hanging cables, starts up the ladder toward the light. No rendered clip yet."),
