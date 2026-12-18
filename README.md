@@ -107,6 +107,25 @@ drawing tools and shortcuts, import, layers/onion/mirror lag, camera and
 look, export, MCP, and updating. Guide content lives in
 `Sources/ToonCore/StudioGuide.swift`.
 
+**Glass Lung template (New 2D Anime Project):** starting a new 2D anime
+project — **New Project → 2D Anime Project…**, **File ▸ New 2D Anime
+Project…** (Cmd+Option+N), the **Template** button at the top of the 2D
+window, or **Help ▸ Glass Lung Template** any time — opens the Glass Lung
+episode as a template/guide window: episode overview and format, every
+scene with an honest status chip (finished clip / cel artwork complete /
+key cels, inbetweens pending / timing reference / not started), the
+9-step sheet-to-screen workflow, character locks, and the palette.
+**Open Scene** loads a shipped cel scene (or Sheets 13–15 timing
+reference) straight into the 2D window, resolving `samples/` from the app
+bundle, `~/Developer/toon-renderer/samples`, or the working directory.
+**Start from Template** creates a fresh scene preconfigured like Glass
+Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers,
+wall-dark stage, Glass Lung Look on. Template content/model:
+`GlassLungTemplate` in `Sources/ToonCore/GlassLungTemplate.swift`
+(derived from the episode manifest, so statuses stay in sync); window:
+`Sources/ToonRenderer/GlassLungTemplateWindow.swift`. Plain 2D/3D
+production starts are unchanged.
+
 **Cel scenes (the real art):** generated cel-by-cel artwork ships as
 openable scenes — `samples/glass-lung-catwalk-cels.toon2d` (8 cels,
 keys + inbetweens, 128 frames), `samples/glass-lung-sheet10-cels.toon2d`
@@ -887,10 +906,20 @@ and builds do not verify runtime shader compilation or sustained performance):
     is amber, exposure-sheet playhead/cel bars are amber. Resize both
     windows to minimum — nothing should overlap or clip; sidebar
     scrolls instead of squashing.
+17. Glass Lung template (0.8.0): **New Project → 2D Anime Project…**
+    (also File ▸ New 2D Anime Project…, Cmd+Option+N; **Template**
+    button in the 2D window; Help ▸ Glass Lung Template) opens the
+    template window — episode overview, scene list with status chips,
+    9-step workflow, character locks, palette swatches; it scrolls and
+    text wraps on resize. **Open Scene** on Catwalk Discovery loads the
+    cel scene into the 2D window and Play runs it; **Start from
+    Template** creates a 1920×1080/24 fps scene with Background / Cels /
+    Paint-fixes layers and the Glass Lung Look on (amber toggle).
+    Unsaved work prompts before either replaces the open document.
 
 ## What was verified, and what was not
 
-The 221 cross-platform `ToonCore` tests pass on Linux (including the 2D
+The 224 cross-platform `ToonCore` tests pass on Linux (including the 2D
 scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
 palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
 plans — shared by headless and live MCP); the macOS targets still need

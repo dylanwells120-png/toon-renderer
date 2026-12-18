@@ -16,6 +16,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private var playTimer: Timer?
     var onClose: (() -> Void)?
     var onNewProject: (() -> Void)?
+    /// Opens the Glass Lung template/guide (owned by the app delegate,
+    /// which also handles opening template scenes / starting from it).
+    var onShowTemplate: (() -> Void)?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -109,6 +112,34 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     func show() {
         window.center()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Bring the existing window forward without re-centering it.
+    func bringToFront() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Replace the open document (template scene / start-from-template),
+    /// asking about unsaved changes first. Returns false on cancel.
+    @discardableResult
+    func replaceDocument(
+        _ newDocument: TwoDAnimationDocument,
+        url: URL?,
+        isDirty dirty: Bool
+    ) -> Bool {
+        guard confirmDiscardIfNeeded() else { return false }
+        stopPlayback()
+        document = newDocument
+        documentURL = url
+        selectedLayerID = Self.defaultLayerID(in: document)
+        currentFrame = document.startFrame
+        isDirty = dirty
+        undoStack.removeAll()
+        redoStack.removeAll()
+        updateViews()
+        bringToFront()
+        return true
     }
 
     @discardableResult
@@ -977,6 +1008,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 toolTip: "Export a celpack or movie"
             ),
             toolbarSpacer,
+            makeTemplateButton(),
             makeHelpButton(),
         ])
         fileRow.distribution = .fill
@@ -1389,6 +1421,25 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     @objc private func showHelpGuide() {
         HelpGuideWindow.shared.show()
+    }
+
+    private func makeTemplateButton() -> NSButton {
+        let button = makeButton("Template", #selector(showTemplate))
+        button.image = NSImage(
+            systemSymbolName: "sparkles",
+            accessibilityDescription: "Open the Glass Lung episode template"
+        )
+        button.imagePosition = .imageLeading
+        button.toolTip = "Glass Lung episode template/guide: scene list, workflow, start a new anime scene"
+        return button
+    }
+
+    @objc private func showTemplate() {
+        if let onShowTemplate {
+            onShowTemplate()
+        } else {
+            GlassLungTemplateWindow.shared.show()
+        }
     }
 
     private func makeMenuButton(

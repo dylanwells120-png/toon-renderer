@@ -305,6 +305,7 @@ final class TwoDProductionTests: XCTestCase {
             "Movie", "MP4", "PNG", "Celpack",
             "MCP", "studio_2d_open", "Check for Updates",
             "glass-lung-ep01-episode.json",
+            "New 2D Anime Project", "Glass Lung template", "Start from Template",
             "B — Brush", "G — Grease", "Cmd+Z", "Cmd+Q",
         ] {
             XCTAssertTrue(text.contains(needle), "guide missing: \(needle)")
@@ -314,6 +315,102 @@ final class TwoDProductionTests: XCTestCase {
             XCTAssertFalse(section.title.isEmpty)
             XCTAssertGreaterThan(section.body.count, 80, section.title)
         }
+    }
+
+    // MARK: Glass Lung template (New 2D Anime Project)
+
+    func testGlassLungTemplateContentsAndStatuses() throws {
+        XCTAssertTrue(GlassLungTemplate.title.contains("GLASS LUNG"))
+        XCTAssertGreaterThan(GlassLungTemplate.logline.count, 100)
+        XCTAssertTrue(GlassLungTemplate.formatSummary.contains("1920×1080"))
+        XCTAssertTrue(GlassLungTemplate.formatSummary.contains("on twos"))
+        XCTAssertEqual(GlassLungTemplate.manifest, .glassLungEp01())
+        XCTAssertEqual(GlassLungTemplate.scenes.count, 26)
+        XCTAssertTrue(GlassLungTemplate.progressSummary.contains("7 finished clips (1:42)"))
+        XCTAssertTrue(GlassLungTemplate.characterLocks.contains { $0.contains("dark black hair") })
+        XCTAssertTrue(GlassLungTemplate.characterLocks.contains { $0.contains("only lags in timing") })
+        XCTAssertEqual(GlassLungTemplate.palette, GlassLungPalette.colors)
+        XCTAssertEqual(GlassLungTemplate.look, .glassLung)
+
+        // Honest status labels.
+        func label(_ id: String) throws -> String {
+            GlassLungTemplate.statusLabel(
+                for: try XCTUnwrap(GlassLungTemplate.scenes.first { $0.id == id }))
+        }
+        XCTAssertEqual(try label("cold-open"), "Finished clip · 15s")
+        XCTAssertEqual(try label("catwalk-discovery"), "Cel artwork complete")
+        XCTAssertEqual(try label("approaching-shadow"), "Cel artwork complete")
+        XCTAssertEqual(try label("inspection"), "Key cels · inbetweens pending")
+        XCTAssertEqual(try label("escape-attempt"), "Key cels · inbetweens pending")
+        XCTAssertEqual(try label("stairwell-flight"), "Timing reference (shape blocking)")
+        XCTAssertEqual(try label("reset"), "Not started")
+
+        // Openable scenes: 4 cel scenes + 3 timing references, all shipped.
+        let samplesDirectory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("samples")
+        XCTAssertEqual(GlassLungTemplate.openableScenes.map(\.id), [
+            "catwalk-discovery", "approaching-shadow", "inspection",
+            "escape-attempt", "stairwell-flight", "lower-hatch",
+            "utility-crawl",
+        ])
+        for scene in GlassLungTemplate.openableScenes {
+            let sampleFile = try XCTUnwrap(scene.sampleFile, scene.id)
+            let url = samplesDirectory.appendingPathComponent(sampleFile)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path),
+                          "missing template scene file \(sampleFile)")
+            let document = try TwoDAnimationDocument.load(from: url)
+            XCTAssertNoThrow(try document.validate(), scene.id)
+        }
+    }
+
+    func testGlassLungTemplateWorkflowSteps() {
+        let steps = GlassLungTemplate.workflowSteps
+        XCTAssertEqual(steps.count, 9)
+        XCTAssertEqual(steps.map(\.id), Array(1...9))
+        XCTAssertEqual(steps.map(\.title), [
+            "Storyboard sheet", "Key cels", "Inbetweens",
+            "Import the sequence", "Timing on the exposure sheet",
+            "Paint fixes", "Camera and parallax", "Glass Lung Look",
+            "Export",
+        ])
+        for step in steps {
+            XCTAssertGreaterThan(step.detail.count, 60, step.title)
+            XCTAssertFalse(step.feature.isEmpty, step.title)
+        }
+        let text = steps.map { "\($0.title) \($0.detail) \($0.feature)" }
+            .joined(separator: "\n")
+        for needle in [
+            "Import ▾ → Sheet…", "keys-only", "Onion Skin",
+            "Import ▾ → Image…", "exposure sheet", "Hold −/+",
+            "Paint / fixes", "parallax", "Glass Lung Look",
+            "Export ▾ → Movie…", "Celpack",
+        ] {
+            XCTAssertTrue(text.contains(needle), "workflow missing: \(needle)")
+        }
+    }
+
+    func testGlassLungTemplateNewDocumentConfig() throws {
+        let document = GlassLungTemplate.newDocument()
+        try document.validate()
+        XCTAssertEqual(document.width, 1920)
+        XCTAssertEqual(document.height, 1080)
+        XCTAssertEqual(document.fps, 24, accuracy: 0.001)
+        XCTAssertEqual(document.startFrame, 0)
+        XCTAssertEqual(document.endFrame, GlassLungTemplate.starterEndFrame)
+        XCTAssertEqual(document.layers.map(\.name),
+                       ["Background", "Cels", "Paint / fixes"])
+        for layer in document.layers {
+            XCTAssertEqual(layer.kind, .drawing, layer.name)
+            XCTAssertEqual(layer.cels.map(\.frame), [0], layer.name)
+        }
+        XCTAssertEqual(document.look, .glassLung)
+        XCTAssertEqual(document.backgroundColor,
+                       GlassLungPalette.color(named: "wall-dark")!.vec4)
+        XCTAssertEqual(GlassLungTemplate.newDocument(name: "Sheet 13").name,
+                       "Sheet 13")
     }
 
     // MARK: .celpack export

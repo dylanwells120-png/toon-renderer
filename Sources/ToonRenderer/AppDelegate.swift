@@ -724,6 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 }
             }
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
+            editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
             twoDAnimationWindow = editor
             clear3DSceneFor2DProduction()
             editor.applyMCPDocument(
@@ -945,6 +946,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         )
         startNewProject.target = self
         fileMenu.addItem(startNewProject)
+
+        let newAnimeProject = NSMenuItem(
+            title: "New 2D Anime Project…",
+            action: #selector(showGlassLungTemplate),
+            keyEquivalent: "n"
+        )
+        newAnimeProject.keyEquivalentModifierMask = [.command, .option]
+        newAnimeProject.target = self
+        fileMenu.addItem(newAnimeProject)
 
         fileMenu.addItem(.separator())
 
@@ -1203,6 +1213,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guide.keyEquivalentModifierMask = [.command, .shift]
         guide.target = self
         helpMenu.addItem(guide)
+
+        let template = NSMenuItem(
+            title: "Glass Lung Template",
+            action: #selector(showGlassLungTemplate),
+            keyEquivalent: ""
+        )
+        template.target = self
+        helpMenu.addItem(template)
         NSApplication.shared.helpMenu = helpMenu
 
         NSApplication.shared.mainMenu = mainMenu
@@ -1872,15 +1890,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     @objc private func startNewProjectAction() {
         let alert = NSAlert()
         alert.messageText = "Start a New Project"
-        alert.informativeText = "Choose the type of production to start."
+        alert.informativeText = "Choose the type of production to start. "
+            + "2D Anime opens the Glass Lung episode template/guide."
         alert.alertStyle = .informational
+        alert.addButton(withTitle: "2D Anime Project…")
         alert.addButton(withTitle: "2D Production")
         alert.addButton(withTitle: "3D Production")
         alert.addButton(withTitle: "Cancel")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            new2DAnimationAction()
+            showGlassLungTemplate()
         case .alertSecondButtonReturn:
+            new2DAnimationAction()
+        case .alertThirdButtonReturn:
             startNew3DProject()
         default:
             break
@@ -1958,6 +1980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 }
             }
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
+            editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
             twoDAnimationWindow = editor
         }
         clear3DSceneFor2DProduction()
@@ -2955,6 +2978,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     @objc private func showHelpGuide() {
         HelpGuideWindow.shared.show()
+    }
+
+    // MARK: - Glass Lung template (New 2D Anime Project)
+
+    @objc private func showGlassLungTemplate() {
+        let template = GlassLungTemplateWindow.shared
+        template.onOpenScene = { [weak self] scene in
+            self?.openTemplateScene(scene)
+        }
+        template.onStartFromTemplate = { [weak self] in
+            self?.startFromGlassLungTemplate()
+        }
+        template.show()
+    }
+
+    /// Open one of the template's shipped scenes in the 2D window.
+    private func openTemplateScene(_ scene: EpisodeScene) {
+        guard let sampleFile = scene.sampleFile else { return }
+        guard let url = GlassLungTemplateWindow.sampleURL(for: scene) else {
+            showAlert(
+                title: "Scene file not found",
+                message: "Could not find samples/\(sampleFile) in the app "
+                    + "bundle, ~/Developer/toon-renderer/samples, or the "
+                    + "current folder. Update Toon Studio (which reinstalls "
+                    + "the samples) or open the .toon2d manually from the "
+                    + "2D window."
+            )
+            return
+        }
+        do {
+            let document = try TwoDAnimationDocument.load(from: url)
+            try document.validate()
+            presentTwoDDocument(document, url: url, isDirty: false)
+            statusMessage("Opened \(scene.title) from the Glass Lung template")
+        } catch {
+            presentError("Could not open \(scene.title)", error.localizedDescription)
+        }
+    }
+
+    /// Start a fresh scene preconfigured from the template.
+    private func startFromGlassLungTemplate() {
+        presentTwoDDocument(
+            GlassLungTemplate.newDocument(), url: nil, isDirty: false)
+        statusMessage("Started a new scene from the Glass Lung template")
+    }
+
+    /// Show a 2D document in the 2D window, creating it if needed and
+    /// protecting unsaved 3D/2D work the same way New Project does.
+    private func presentTwoDDocument(
+        _ document: TwoDAnimationDocument,
+        url: URL?,
+        isDirty: Bool
+    ) {
+        if let editor = twoDAnimationWindow {
+            _ = editor.replaceDocument(document, url: url, isDirty: isDirty)
+            return
+        }
+        guard confirmDiscardIfNeeded() else { return }
+        let editor = TwoDAnimationWindow(document: document, documentURL: url)
+        editor.onClose = { [weak self] in
+            guard let self else { return }
+            self.twoDAnimationWindow = nil
+            if !self.isClosing2DForReplacement, self.window?.isVisible != true {
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+        editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
+        editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
+        twoDAnimationWindow = editor
+        clear3DSceneFor2DProduction()
+        editor.show()
     }
 
     @objc private func showAbout() {

@@ -236,3 +236,25 @@ exposure sheet/movie windows/Help guide. No controls or shortcuts
 removed. Version bumped 0.6.0 → 0.7.0 per the every-update rule. Needs
 Mac eyeball (README check 16): layout at min size, hover/selected
 states, sidebar scrolling.
+
+## Glass Lung template / New 2D Anime Project (0.8.0, 2026-12-18)
+
+Dylan: the Glass Lung episode as a template/guide that opens when
+starting a new 2D anime project. Core model `GlassLungTemplate`
+(ToonCore, derived from `EpisodeManifest.glassLungEp01()`): title/
+logline/format, honest per-scene status labels (finished / cel complete /
+key cels inbetweens pending / timing reference / not started), progress
+summary, character locks, palette + look preset, 9-step sheet-to-screen
+workflow naming the real studio feature per step, and `newDocument()`
+(1920×1080/24fps, Background/Cels/Paint-fixes, wall-dark, look on).
+UI: themed `GlassLungTemplateWindow` (overview, scene list with status
+chips + Open Scene, workflow, locks, palette swatches, amber Start from
+Template), reached via New Project picker (2D Anime Project…), File ▸
+New 2D Anime Project… (Cmd+Option+N), Template button in the 2D window,
+Help ▸ Glass Lung Template. Open Scene resolves samples/ from the app
+bundle, ~/Developer/toon-renderer, or cwd, with a graceful not-found
+message; unsaved 3D/2D work prompts before replacing. Existing 2D/3D
+starts unchanged. Guide + README updated (manual check 17). Version
+0.7.0 → 0.8.0 per the every-update rule. Needs Mac eyeball: template
+window layout/scroll at min size, Open Scene from the installed bundle,
+Start from Template layer/look state.

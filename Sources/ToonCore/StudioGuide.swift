@@ -20,6 +20,17 @@ public enum StudioGuide {
 
     public static let sections: [Section] = [
         Section(
+            title: "New 2D Anime Project: the Glass Lung template",
+            body: """
+            Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template button at the top of the 2D window, or Help → Glass Lung Template any time.
+
+            The template window shows the episode overview, every scene with its status (finished clip, cel artwork complete, key cels with inbetweens pending, timing reference, not started), the character locks, the palette, and the 9-step workflow: storyboard sheet → key cels → inbetweens → import sequence → exposure-sheet timing → paint fixes → camera/parallax → Glass Lung Look → export.
+
+            - Open Scene beside a scene loads that shipped .toon2d (cel scenes and Sheets 13-15 timing references) straight into the 2D window.
+            - Start from Template creates a fresh scene preconfigured like Glass Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers, wall-dark stage, Glass Lung Look already on, palette card ready.
+            """
+        ),
+        Section(
             title: "Quick start: open a Glass Lung cel scene",
             body: """
             The real Glass Lung artwork ships as cel scenes in the repo's samples folder. In the 2D window, click Open… and pick one:
@@ -126,6 +137,7 @@ public enum StudioGuide {
             Cmd+Z — Undo
             Cmd+Shift+Z — Redo
             Cmd+N — New Project
+            Cmd+Option+N — New 2D Anime Project (Glass Lung template)
             Cmd+O — Open Scene
             Cmd+S — Save
             Cmd+Shift+S — Save As
