@@ -856,7 +856,6 @@ public struct TwoDStudioSession: Sendable {
             }
             look = try document.look.applying(settings: settings)
         }
-
         document.look = look
         try document.validate()
         self.document = document
@@ -2159,8 +2158,23 @@ public struct TwoDStudioSession: Sendable {
 
     private mutating func shaderUpdate(_ arguments: [String: Any]) throws -> [String: Any] {
         var document = try documentRequired()
-        let layerID = try shaderTargetLayer(arguments, document: document)
-        let stack = document.shaderStack(forLayer: layerID)
+        var layerID = try shaderTargetLayer(arguments, document: document)
+        var stack = document.shaderStack(forLayer: layerID)
+        // A layer shader id is found on its own layer when the caller does
+        // not name a target and the frame stack does not hold that id.
+        let explicitTarget = Self.string(arguments, "target")
+            ?? Self.string(arguments, "scope")
+            ?? Self.string(arguments, "apply_to")
+        if layerID == nil, explicitTarget == nil,
+           let raw = Self.string(arguments, "id") ?? Self.string(arguments, "shader_id"),
+           let id = UUID(uuidString: raw),
+           !stack.contains(where: { $0.id == id }),
+           let owner = document.flattenedLayers.first(where: {
+               $0.layer.shaders.contains { $0.id == id }
+           }) {
+            layerID = owner.layer.id
+            stack = owner.layer.shaders
+        }
         let id = try shaderEntryID(arguments, stack: stack)
         guard var entry = stack.first(where: { $0.id == id }) else {
             throw TwoDSceneBuilderError.invalid("shader not found")

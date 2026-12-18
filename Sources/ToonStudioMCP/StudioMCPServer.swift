@@ -748,7 +748,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_shader_update",
-            "Update one 2D shader in a stack: enabled, strength, threshold, density, direction, color. Address it by id or 0-based index; target=frame (default) or target=layer. Pass move_to to reorder it in the stack (e.g. move_to=0 puts it first).",
+            "Update one 2D shader in a stack: enabled, strength, threshold, density, direction, color. Address it by id or 0-based index; target=frame (default) or target=layer. A layer shader's id is found on its layer automatically when target is omitted. Pass move_to to reorder it in the stack (e.g. move_to=0 puts it first).",
             properties: [
                 "id": property("string", "Shader UUID from studio_2d_shaders_get."),
                 "index": property("integer", "0-based stack index when id is not given."),

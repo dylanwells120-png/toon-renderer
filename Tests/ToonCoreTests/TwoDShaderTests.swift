@@ -282,6 +282,56 @@ final class TwoDShaderTests: XCTestCase {
             arguments: ["kind": "outline", "target": "layer", "layer": "Nobody"]))
     }
 
+    func testShaderUpdateFindsLayerShaderByIDWithoutTarget() throws {
+        var session = TwoDStudioSession()
+        _ = try session.execute(tool: "studio_2d_create", arguments: ["name": "Shader Find"])
+        _ = try session.execute(tool: "studio_2d_add_layer", arguments: ["name": "Kai"])
+        let frameAdd = try XCTUnwrap(session.execute(
+            tool: "studio_2d_shader_add",
+            arguments: ["kind": "bloom", "strength": 0.4]) as? [String: Any])
+        let frameShaderID = try XCTUnwrap(frameAdd["added_id"] as? String)
+        let layerAdd = try XCTUnwrap(session.execute(
+            tool: "studio_2d_shader_add",
+            arguments: ["kind": "outline", "target": "layer", "layer": "Kai",
+                        "strength": 0.55]) as? [String: Any])
+        let layerShaderID = try XCTUnwrap(layerAdd["added_id"] as? String)
+
+        // A layer shader id resolves to its layer with no target argument.
+        let updated = try XCTUnwrap(session.execute(
+            tool: "studio_2d_shader_update",
+            arguments: ["id": layerShaderID, "strength": 0.25,
+                        "threshold": 0.3]) as? [String: Any])
+        XCTAssertEqual(updated["target"] as? String, "layer")
+        let stack = try XCTUnwrap(updated["stack"] as? [[String: Any]])
+        XCTAssertEqual(stack.count, 1)
+        XCTAssertEqual(stack[0]["id"] as? String, layerShaderID)
+        XCTAssertEqual(stack[0]["strength"] as? Double ?? 0, 0.25, accuracy: 0.001)
+        XCTAssertEqual(stack[0]["threshold"] as? Double ?? 0, 0.3, accuracy: 0.001)
+
+        // The frame stack is untouched, and a frame id still updates the frame.
+        let state = try XCTUnwrap(session.execute(
+            tool: "studio_2d_get_state", arguments: [:]) as? [String: Any])
+        let shaders = try XCTUnwrap(state["shaders"] as? [String: Any])
+        let frameStack = try XCTUnwrap(shaders["frame"] as? [[String: Any]])
+        XCTAssertEqual(frameStack.count, 1)
+        XCTAssertEqual(frameStack[0]["strength"] as? Double ?? 0, 0.4, accuracy: 0.001)
+        let frameUpdate = try XCTUnwrap(session.execute(
+            tool: "studio_2d_shader_update",
+            arguments: ["id": frameShaderID, "strength": 0.7]) as? [String: Any])
+        XCTAssertEqual(frameUpdate["target"] as? String, "frame")
+        XCTAssertEqual((frameUpdate["stack"] as? [[String: Any]])?.first?["strength"] as? Double ?? 0,
+                       0.7, accuracy: 0.001)
+
+        // An explicit target=frame still rejects a layer shader id.
+        XCTAssertThrowsError(try session.execute(
+            tool: "studio_2d_shader_update",
+            arguments: ["id": layerShaderID, "target": "frame", "strength": 0.2]))
+        // An unknown id is still an error.
+        XCTAssertThrowsError(try session.execute(
+            tool: "studio_2d_shader_update",
+            arguments: ["id": UUID().uuidString, "strength": 0.2]))
+    }
+
     func testShaderStackRoundTripsThroughSessionSave() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("two-d-shader-session-\(UUID().uuidString)", isDirectory: true)
