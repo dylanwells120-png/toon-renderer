@@ -251,6 +251,12 @@ public extension SceneDocument {
         if fileManager.fileExists(atPath: cwdCandidate.path) {
             return cwdCandidate
         }
+        if let resourceURL = Bundle.main.resourceURL {
+            let bundleCandidate = resourceURL.appendingPathComponent(path)
+            if fileManager.fileExists(atPath: bundleCandidate.path) {
+                return bundleCandidate
+            }
+        }
         if let sceneFileURL = sceneFileURL {
             return sceneFileURL.deletingLastPathComponent().appendingPathComponent(path)
         }
@@ -414,13 +420,22 @@ public enum PropLibrary {
     /// folder next to the scene file.
     public static func defaultFolders(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        sceneURL: URL? = nil
+        sceneURL: URL? = nil,
+        resourceFolder: URL? = nil
     ) -> [URL] {
         var folders = [homeDirectory.appendingPathComponent("Developer/toon-renderer/library", isDirectory: true)]
         if let sceneURL = sceneURL {
             let sceneFolder = sceneURL.deletingLastPathComponent().standardizedFileURL
             if !folders.contains(where: { $0.standardizedFileURL.path == sceneFolder.path }) {
                 folders.append(sceneFolder)
+            }
+        }
+        if let resourceFolder = resourceFolder {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: resourceFolder.path, isDirectory: &isDirectory),
+               isDirectory.boolValue,
+               !folders.contains(where: { $0.standardizedFileURL.path == resourceFolder.standardizedFileURL.path }) {
+                folders.append(resourceFolder)
             }
         }
         return folders

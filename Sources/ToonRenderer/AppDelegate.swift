@@ -74,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var statusLabel: NSTextField?
     private var cameraButton: NSButton?
     private var modeControl: NSSegmentedControl?
+    private var versionLabel: NSTextField?
+    private var updateSheet: NSWindow?
+    private var updateSheetLabel: NSTextField?
+    private var updateSpinner: NSProgressIndicator?
     private var isUpdatingTimelineFields = false
 
     private var playTimer: Timer?
@@ -101,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
                 loadedBase = base
                 loadedURL = url
             } else {
-                let url = URL(fileURLWithPath: options.glbPath)
+                let url = resolveInitialGLBURL(options.glbPath)
                 let base = try GLBLoader.load(contentsOf: url)
                 let settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
                 var doc = SceneDocument(
@@ -175,6 +179,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         updateTimelineView()
         renderView?.needsDisplay = true
         NSApp.activate(ignoringOtherApps: true)
+        checkForUpdatesAutomatically()
+    }
+
+    /// Finds a model relative to the launch folder or inside the app bundle
+    /// (Contents/Resources). This lets the app open from Finder.
+    private func resolveInitialGLBURL(_ path: String) -> URL {
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path)
+        }
+        let fileManager = FileManager.default
+        let cwdCandidate = URL(fileURLWithPath: fileManager.currentDirectoryPath)
+            .appendingPathComponent(path)
+        if fileManager.fileExists(atPath: cwdCandidate.path) {
+            return cwdCandidate
+        }
+        if let resourceURL = Bundle.main.resourceURL {
+            let bundleCandidate = resourceURL.appendingPathComponent(path)
+            if fileManager.fileExists(atPath: bundleCandidate.path) {
+                return bundleCandidate
+            }
+        }
+        return URL(fileURLWithPath: path)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -219,7 +245,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "About Toon Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+
+        let about = NSMenuItem(title: "About Toon Studio", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        appMenu.addItem(about)
+        appMenu.addItem(.separator())
+
+        let checkUpdates = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesAction), keyEquivalent: "u")
+        checkUpdates.target = self
+        appMenu.addItem(checkUpdates)
+
+        let installFromFolder = NSMenuItem(title: "Install Update from Folder…", action: #selector(installUpdateFromFolderAction), keyEquivalent: "")
+        installFromFolder.target = self
+        appMenu.addItem(installFromFolder)
+
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Toon Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -330,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         cameraButton.setButtonType(.pushOnPushOff)
         self.cameraButton = cameraButton
         let frameShotButton = toolButton("Frame Shot", #selector(frameShotAction))
+        let checkUpdatesButton = toolButton("Check Updates", #selector(checkForUpdatesAction))
 
         let modeControl = NSSegmentedControl(
             labels: ["Select", "Move", "Rotate"],
@@ -363,6 +403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         self.titleLabel = titleLabel
 
+        let versionLabel = NSTextField(labelWithString: "v\(ToonStudioVersion.version)")
+        versionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        versionLabel.textColor = .tertiaryLabelColor
+        versionLabel.toolTip = "\(ToonStudioVersion.name) \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))"
+        self.versionLabel = versionLabel
+
         toolbar.addArrangedSubview(openButton)
         toolbar.addArrangedSubview(saveButton)
         toolbar.addArrangedSubview(addKeyButton)
@@ -371,10 +417,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         toolbar.addArrangedSubview(clearButton)
         toolbar.addArrangedSubview(cameraButton)
         toolbar.addArrangedSubview(frameShotButton)
+        toolbar.addArrangedSubview(checkUpdatesButton)
         toolbar.addArrangedSubview(modeControl)
         toolbar.addArrangedSubview(interpolationLabel)
         toolbar.addArrangedSubview(interpolationPopup)
         toolbar.addArrangedSubview(titleLabel)
+        toolbar.addArrangedSubview(versionLabel)
 
         // Sidebar
         let panel = SceneEditorPanel()
@@ -785,9 +833,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         guard let doc = document else { return }
         let fileName = URL(fileURLWithPath: doc.glbPath).lastPathComponent
         let dirtyMark = isDirty ? " •" : ""
-        window?.title = "Toon Studio — \(doc.name) [\(doc.style.rawValue)]\(dirtyMark)"
+        window?.title = "Toon Studio \(ToonStudioVersion.version) — \(doc.name) [\(doc.style.rawValue)]\(dirtyMark)"
         window?.isDocumentEdited = isDirty
         titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects\(dirtyMark)"
+        versionLabel?.stringValue = "v\(ToonStudioVersion.version)"
     }
 
     private func selectedTargetID() -> UUID? {
@@ -1306,7 +1355,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     private func refreshLibrary() {
-        let folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL)
+        let bundledLibrary = Bundle.main.resourceURL?.appendingPathComponent("library", isDirectory: true)
+        let folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL, resourceFolder: bundledLibrary)
         let items = PropLibrary.scan(folders: folders)
         editorPanel?.setPropLibraryItems(items)
     }
@@ -1400,6 +1450,201 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         doc.setInterpolationForKeys(targetID: targetID, frame: frame, interpolation: interpolation)
         applyAnimationDocument(doc)
         statusMessage("Set keys at frame \(frame) to \(interpolation.displayName)")
+    }
+
+    // MARK: - About and updates
+
+    @objc private func showAbout() {
+        let alert = NSAlert()
+        alert.messageText = ToonStudioVersion.displayString
+        alert.informativeText = "Claymation animation studio for SAKERTON.\nVersion \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))\nhttps://github.com/dylanwells120-png/toon-renderer"
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func showAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    /// The bundled helper script, or the one in the local repo while running
+    /// from `swift run`.
+    private func updateHelperURL() -> URL? {
+        if let url = Bundle.main.resourceURL?.appendingPathComponent("update.sh"),
+           FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+        let fallback = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Developer/toon-renderer/scripts/app_update.sh")
+        if FileManager.default.fileExists(atPath: fallback.path) {
+            return fallback
+        }
+        return nil
+    }
+
+    private func runUpdateHelper(arguments: [String], completion: @escaping (Int32, String) -> Void) {
+        guard let helper = updateHelperURL() else {
+            completion(1, "ERROR: the update helper script was not found.")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [helper.path] + arguments
+            process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            var output = ""
+            var status: Int32 = 1
+            do {
+                try process.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                status = process.terminationStatus
+                output = String(decoding: data, as: UTF8.self)
+            } catch {
+                output = "ERROR: could not run the update helper: \(error.localizedDescription)"
+            }
+            let finalOutput = output
+            DispatchQueue.main.async {
+                completion(status, finalOutput)
+            }
+        }
+    }
+
+    private func showUpdateSheet(_ message: String) {
+        statusMessage(message)
+        guard let parent = window else { return }
+        if let existing = updateSheet {
+            updateSheetLabel?.stringValue = message
+            existing.display()
+            return
+        }
+        let sheet = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 110),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        sheet.title = "Toon Studio Update"
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 110))
+        let label = NSTextField(labelWithString: message)
+        label.frame = NSRect(x: 20, y: 66, width: 320, height: 24)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.alignment = .center
+        let spinner = NSProgressIndicator(frame: NSRect(x: 160, y: 24, width: 40, height: 28))
+        spinner.style = .spinning
+        spinner.isIndeterminate = true
+        spinner.startAnimation(nil)
+        content.addSubview(label)
+        content.addSubview(spinner)
+        sheet.contentView = content
+        updateSheet = sheet
+        updateSheetLabel = label
+        updateSpinner = spinner
+        parent.beginSheet(sheet, completionHandler: nil)
+    }
+
+    private func hideUpdateSheet() {
+        guard let sheet = updateSheet else { return }
+        updateSpinner?.stopAnimation(nil)
+        window?.endSheet(sheet)
+        sheet.orderOut(nil)
+        updateSheet = nil
+        updateSheetLabel = nil
+        updateSpinner = nil
+    }
+
+    /// Checks main on GitHub quietly after launch. Shows an alert only when a
+    /// newer commit exists. Network errors are ignored here.
+    private func checkForUpdatesAutomatically() {
+        guard ProcessInfo.processInfo.environment["TOON_SKIP_AUTO_UPDATE"] != "1" else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self else { return }
+            self.runUpdateHelper(arguments: ["--check"]) { [weak self] status, output in
+                guard let self = self, status == 0 else { return }
+                guard let line = output.split(separator: "\n")
+                    .map(String.init)
+                    .first(where: { $0.hasPrefix("UPDATE_AVAILABLE") }) else { return }
+                let sha = line.replacingOccurrences(of: "UPDATE_AVAILABLE", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+                let alert = NSAlert()
+                alert.messageText = "Update available"
+                alert.informativeText = "A newer version of Toon Studio is on main (commit \(sha)). Update Now pulls the latest code, builds the app and restarts it."
+                alert.addButton(withTitle: "Update Now")
+                alert.addButton(withTitle: "Later")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    self.checkForUpdatesAction()
+                }
+            }
+        }
+    }
+
+    @objc private func checkForUpdatesAction() {
+        guard confirmDiscardIfNeeded() else { return }
+        showUpdateSheet("Updating…")
+        runUpdateHelper(arguments: []) { [weak self] status, output in
+            guard let self = self else { return }
+            self.hideUpdateSheet()
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if status == 0 && trimmed.contains("ALREADY_UP_TO_DATE") {
+                self.statusMessage("Already up to date")
+                self.showAlert(title: "Already up to date", message: "Toon Studio is on the newest main (v\(ToonStudioVersion.version)).")
+                return
+            }
+            if status == 0 && trimmed.contains("RELAUNCHED") {
+                self.statusMessage("Updated. Relaunching Toon Studio…")
+                // The helper already opened the new app bundle.
+                self.isDirty = false
+                NSApp.terminate(nil)
+                return
+            }
+            if status == 0 && trimmed.contains("UPDATED") {
+                self.statusMessage("Updated")
+                self.showAlert(title: "Updated", message: "Toon Studio was updated. Open it again from ~/Applications.")
+                return
+            }
+            let detail = trimmed.isEmpty ? "The updater exited with status \(status)." : String(trimmed.suffix(800))
+            self.statusMessage("Update failed", isError: true)
+            self.showAlert(title: "Update failed", message: detail)
+        }
+    }
+
+    @objc private func installUpdateFromFolderAction() {
+        guard confirmDiscardIfNeeded() else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.message = "Choose a folder that holds Toon Studio.app, or choose a Toon Studio.app build."
+        panel.prompt = "Install"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        showUpdateSheet("Installing update…")
+        runUpdateHelper(arguments: ["--install-from", url.path]) { [weak self] status, output in
+            guard let self = self else { return }
+            self.hideUpdateSheet()
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if status == 0 && trimmed.contains("RELAUNCHED") {
+                self.statusMessage("Installed update. Relaunching Toon Studio…")
+                self.isDirty = false
+                NSApp.terminate(nil)
+                return
+            }
+            if status == 0 && trimmed.contains("INSTALLED_FROM") {
+                self.statusMessage("Update installed")
+                self.showAlert(title: "Update installed", message: "The new app is in ~/Applications. Open Toon Studio again.")
+                return
+            }
+            let detail = trimmed.isEmpty ? "The installer exited with status \(status)." : String(trimmed.suffix(800))
+            self.statusMessage("Update failed", isError: true)
+            self.showAlert(title: "Update failed", message: detail)
+        }
     }
 
     // MARK: - Transport controls

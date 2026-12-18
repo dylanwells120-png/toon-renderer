@@ -3,4 +3,5 @@
 out/
 DerivedData/
 *.xcodeproj
+build/
 .DS_Store

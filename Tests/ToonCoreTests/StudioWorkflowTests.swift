@@ -264,6 +264,30 @@ final class StudioWorkflowTests: XCTestCase {
         XCTAssertEqual(doc.keyLightID, second.id)
     }
 
+    // MARK: - Version and bundled resources
+
+    func testVersionConstantIsSet() {
+        XCTAssertEqual(ToonStudioVersion.name, "Toon Studio")
+        XCTAssertFalse(ToonStudioVersion.version.isEmpty)
+        XCTAssertTrue(ToonStudioVersion.version.contains("."))
+        XCTAssertEqual(ToonStudioVersion.displayString, "Toon Studio \(ToonStudioVersion.version)")
+    }
+
+    func testDefaultLibraryFoldersIncludeBundledResourceFolder() throws {
+        let home = URL(fileURLWithPath: "/Users/tester")
+        let scene = URL(fileURLWithPath: "/tmp/show/episode.toonscene")
+        let resources = FileManager.default.temporaryDirectory
+            .appendingPathComponent("toon-res-\(UUID().uuidString)/library", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: resources.deletingLastPathComponent()) }
+
+        let folders = PropLibrary.defaultFolders(homeDirectory: home, sceneURL: scene, resourceFolder: resources)
+        XCTAssertEqual(folders.count, 3)
+        XCTAssertEqual(folders[2].standardizedFileURL.path, resources.standardizedFileURL.path)
+        // Without the resource folder the old behavior is unchanged.
+        XCTAssertEqual(PropLibrary.defaultFolders(homeDirectory: home, sceneURL: scene).count, 2)
+    }
+
     // MARK: - Viewport picking and drag math
 
     func testViewportPickHitsMeshAndMissesEmptySpace() {

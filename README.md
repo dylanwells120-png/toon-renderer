@@ -22,6 +22,48 @@ It is not a game and not a web app.
 
 Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
 
+## Install the Mac app and update it
+
+Build and install **Toon Studio.app** into `~/Applications` with one command:
+
+```sh
+scripts/install_app.sh
+open ~/Applications/"Toon Studio".app
+```
+
+The script runs `swift build -c release`, makes a clay-style icon with
+`scripts/make_icon.sh` (Python + `iconutil`), and puts the app binary,
+`Info.plist`, the sample `.glb` files, the prop library and the update helper
+inside the bundle. No Xcode project is used. The app works from Finder.
+
+### Updates
+
+- **App menu > Check for Updates…** (or the **Check Updates** button in the
+  window) runs the bundled `update.sh` helper. It pulls the latest `main` from
+  GitHub into `~/Developer/toon-renderer` (cloning it there if missing), builds
+  the release app, swaps the bundle in `~/Applications` and opens the new
+  version. A small sheet shows "Updating…"; an alert shows "Already up to
+  date", success, or the error.
+- **Automatic check:** on launch Toon Studio quietly checks `main` on GitHub.
+  If there is a newer commit, it shows an "Update available" alert with
+  **Update Now** and **Later**.
+- **App menu > Install Update from Folder…** installs a new app build without
+  git. Choose a folder that holds `Toon Studio.app`, or choose the `.app`
+  itself. It copies the new bundle over `~/Applications/Toon Studio.app` and
+  reopens it. If the new build is bad, the old app stays in place.
+- **Terminal update:**
+
+  ```sh
+  ~/Developer/toon-renderer/scripts/update.sh
+  ```
+
+  This does the same pull, release build, bundle swap and reopen from one
+  line.
+
+The app version is shown in the window title, in the toolbar (`v0.4.0`) and
+in **About Toon Studio**. `scripts/install_app.sh` reads the version from
+`Sources/ToonCore/Version.swift` for `Info.plist`.
+
 ## Get it and run it on the Mac
 
 This is a plain command-line Swift package. No Xcode project file and no

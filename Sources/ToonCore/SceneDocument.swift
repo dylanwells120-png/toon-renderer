@@ -992,6 +992,12 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         if fileManager.fileExists(atPath: cwdCandidate.path) {
             return cwdCandidate
         }
+        if let resourceURL = Bundle.main.resourceURL {
+            let bundleCandidate = resourceURL.appendingPathComponent(glbPath)
+            if fileManager.fileExists(atPath: bundleCandidate.path) {
+                return bundleCandidate
+            }
+        }
         if let sceneFileURL = sceneFileURL {
             return sceneFileURL.deletingLastPathComponent().appendingPathComponent(glbPath)
         }
