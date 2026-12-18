@@ -585,3 +585,24 @@ limits: the shared anonymous queue can take minutes; 3D scenes have no
 image textures so scene integration is a 2D raster cel; live GUI layout
 and a real queued render need Mac verification. Version 0.23.0 -> 0.24.0
 build 33.
+
+## Audio effects suite (0.25.0, 2026-12-18)
+
+Full insert-effects system on the 0.23 multi-track timeline: clip/
+track/master chains (parametric EQ, compressor, de-esser, noise
+gate, spectral noise reduction with captured noise print, Schroeder
+reverb, frame-synced delay, granular pitch shift + clip time-stretch/
+pitch, distortion, telephone/intercom, lookahead limiter), reorder/
+bypass, presets (Dialogue Clean, Radio Guard, Concrete Hall, Dream
+Memory, Archive Tape, Music Bed, Master YouTube/Film, System Voice),
+volume/pan automation lanes with easing drawn over the strip,
+auto-ducking under dialogue, spectral view, take lanes + comping +
+punch/loop recording, and LUFS mastering (YouTube -14 / Podcast -16 /
+Film -23, true-peak ceiling, loudness report) across movie/WAV/
+Assemble exports. DSP is deterministic core Swift; chunk renders use
+context warm-up so preview == export. Lesson 22 + practice-scene
+chains/automation/ducking/mastering + registry entries (coverage
+100%); MCP `studio_2d_audio_fx` / `studio_2d_audio_automation`.
+AU plugin hosting deliberately not shipped (offline parity/state
+recall risk) — registry-excluded with reason, planned. Version
+0.24.0 -> 0.25.0 build 34.

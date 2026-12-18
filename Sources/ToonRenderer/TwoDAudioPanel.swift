@@ -29,6 +29,12 @@ final class TwoDAudioStripView: NSView {
     /// Live recording level 0...1, drawn on the Dialogue row.
     var recordingLevel: Float = 0 { didSet { needsDisplay = true } }
     var isRecording = false { didSet { needsDisplay = true } }
+    /// Spectrogram for one clip (spectral view toggle, 0.25.0):
+    /// columns of dB bins, drawn inside the clip instead of the
+    /// waveform.
+    var spectrogram: (clipID: UUID, columns: [[Float]])? {
+        didSet { needsDisplay = true }
+    }
 
     var onSelectTrack: ((UUID) -> Void)?
     var onSelectClip: ((UUID?) -> Void)?
@@ -209,8 +215,30 @@ final class TwoDAudioStripView: NSView {
                 path.lineWidth = clip.id == selectedClipID ? 2 : 1
                 path.stroke()
 
+                // Spectral view replaces the waveform for one clip.
+                if let spectrogram, spectrogram.clipID == clip.id,
+                   !spectrogram.columns.isEmpty, rect.width > 8 {
+                    let columns = spectrogram.columns
+                    let columnWidth = rect.width / CGFloat(columns.count)
+                    for (columnIndex, column) in columns.enumerated() {
+                        let binHeight = (rect.height - 12) / CGFloat(max(column.count, 1))
+                        for (bin, db) in column.enumerated() {
+                            let intensity = CGFloat(min(max((db + 80) / 70, 0), 1))
+                            guard intensity > 0.04 else { continue }
+                            NSColor(calibratedHue: 0.62 - intensity * 0.55,
+                                    saturation: 0.85,
+                                    brightness: 0.25 + intensity * 0.75,
+                                    alpha: 0.9).setFill()
+                            NSRect(
+                                x: rect.minX + CGFloat(columnIndex) * columnWidth,
+                                y: rect.maxY - 2 - CGFloat(bin + 1) * binHeight,
+                                width: max(columnWidth, 1), height: binHeight + 0.5).fill()
+                        }
+                    }
+                }
                 // Waveform.
-                if let sourcePeaks = peaks[clip.id], !sourcePeaks.isEmpty,
+                if spectrogram?.clipID != clip.id,
+                   let sourcePeaks = peaks[clip.id], !sourcePeaks.isEmpty,
                    rect.width > 8 {
                     let buckets = max(Int(rect.width / 3), 1)
                     let clipPeaks = TwoDAudioPeaks.clipPeaks(
@@ -279,6 +307,41 @@ final class TwoDAudioStripView: NSView {
                 ])
         }
 
+        // Punch region shading (loop recording).
+        if let punchIn = timeline.punchInFrame,
+           let punchOut = timeline.punchOutFrame, punchOut > punchIn {
+            NSColor.systemRed.withAlphaComponent(0.10).setFill()
+            NSRect(x: x(forFrame: punchIn), y: markerHeight,
+                   width: x(forFrame: punchOut) - x(forFrame: punchIn),
+                   height: bounds.height - markerHeight).fill()
+            NSColor.systemRed.withAlphaComponent(0.7).setFill()
+            NSRect(x: x(forFrame: punchIn), y: markerHeight, width: 1.5,
+                   height: bounds.height - markerHeight).fill()
+            NSRect(x: x(forFrame: punchOut), y: markerHeight, width: 1.5,
+                   height: bounds.height - markerHeight).fill()
+        }
+
+        // Automation overlays: track volume (amber) / pan (cyan
+        // dashed) across the row; selected clip lanes inside the clip.
+        for (row, track) in timeline.tracks.enumerated() {
+            let y = rowY(row)
+            guard y < bounds.height else { break }
+            drawAutomation(
+                lanes: track.automation,
+                rect: NSRect(x: frameAreaMinX(), y: y + 3,
+                             width: frameAreaWidth(), height: rowHeight - 6),
+                clipStart: nil)
+            if let clip = track.clips.first(where: { $0.id == selectedClipID }) {
+                let clipRect = NSRect(
+                    x: x(forFrame: clip.startFrame) + 1, y: y + 4,
+                    width: max(x(forFrame: clip.endFrame)
+                        - x(forFrame: clip.startFrame) - 2, 3),
+                    height: rowHeight - 9)
+                drawAutomation(lanes: clip.automation, rect: clipRect,
+                               clipStart: clip.startFrame)
+            }
+        }
+
         // Playhead.
         let clamped = min(max(currentFrame, document.startFrame), document.endFrame)
         let playheadX = x(forFrame: clamped) + slotWidth() / 2
@@ -288,6 +351,51 @@ final class TwoDAudioStripView: NSView {
         playhead.line(to: NSPoint(x: playheadX, y: bounds.height))
         playhead.lineWidth = 1.5
         playhead.stroke()
+    }
+
+    private func drawAutomation(
+        lanes: [TwoDAudioAutomationLane], rect: NSRect, clipStart: Int?
+    ) {
+        for lane in lanes where lane.points.count >= 1 {
+            let isVolume = lane.parameter == .volume
+            (isVolume ? NSColor.systemOrange : NSColor.systemCyan).setStroke()
+            (isVolume ? NSColor.systemOrange : NSColor.systemCyan).setFill()
+            let path = NSBezierPath()
+            path.lineWidth = 1.5
+            if !isVolume { path.setLineDash([4, 3], count: 2, phase: 0) }
+            func point(frame: Int, value: Float) -> NSPoint {
+                let px: CGFloat
+                if let clipStart {
+                    px = rect.minX + CGFloat(frame - clipStart) * slotWidth()
+                } else {
+                    px = x(forFrame: frame)
+                }
+                let normalized: CGFloat = isVolume
+                    ? CGFloat(min(max(value, 0), 2) / 2)
+                    : CGFloat((value + 1) / 2)
+                return NSPoint(x: px, y: rect.maxY - normalized * rect.height)
+            }
+            // Sample the lane across the visible frames.
+            let startFrame = clipStart ?? document.startFrame
+            let endFrame = clipStart.map {
+                $0 + Int(rect.width / max(slotWidth(), 0.001))
+            } ?? document.endFrame
+            var first = true
+            for frame in stride(from: startFrame, through: endFrame,
+                                by: max((endFrame - startFrame) / 120, 1)) {
+                guard let value = lane.value(atFrame: frame) else { continue }
+                let pt = point(frame: frame, value: value)
+                if first { path.move(to: pt); first = false }
+                else { path.line(to: pt) }
+            }
+            path.stroke()
+            for automationPoint in lane.points {
+                let pt = point(frame: automationPoint.frame,
+                               value: automationPoint.value)
+                NSBezierPath(ovalIn: NSRect(
+                    x: pt.x - 3, y: pt.y - 3, width: 6, height: 6)).fill()
+            }
+        }
     }
 
     private func drawHeaderBox(

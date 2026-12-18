@@ -584,6 +584,50 @@ public enum GlassLungTemplate {
             ],
             exampleFile: "tutorial-audio-mix.toon2d"
         ),
+        Lesson(
+            id: 22, title: "Audio effects, automation and mastering",
+            goal: "Polish dialogue, place it in concrete space, and master to delivery loudness.",
+            detail: "Every clip, track and the master bus has an "
+                + "insert effects rack (Audio Effects card): parametric "
+                + "EQ, compressor, de-esser, noise gate, noise "
+                + "reduction with a captured noise print, reverb, "
+                + "frame-synced delay, pitch shift, distortion, "
+                + "telephone/intercom and limiter — reorder, bypass "
+                + "and preset chains (Dialogue Clean, Radio Guard for "
+                + "Mara/guard comms, Concrete Hall, Dream Memory, "
+                + "Archive Tape, System Voice). Volume/pan automation "
+                + "keys draw over the strip; music auto-ducks under "
+                + "dialogue. Clip Speed time-stretches without pitch "
+                + "change and Clip Pitch shifts without duration "
+                + "change. The spectral view shows hiss and hum; "
+                + "Capture Noise Print at a quiet moment and denoise. "
+                + "Punch In/Out + Loop Record records take after take "
+                + "onto one clip; comp the best parts from the playhead. "
+                + "Mastering measures LUFS + true peak and targets "
+                + "YouTube -14, Podcast -16 or Film -23 on export and "
+                + "Assemble Episode, with the loudness report in the "
+                + "export alert. Preview and export run identical DSP. "
+                + "AU plugins are not hosted yet — the built-in rack "
+                + "is the supported path.",
+            actions: [
+                "Open the audio practice scene: Dialogue Clean on Dialogue, Music Bed + ducking + volume automation on Music, Concrete Hall on Ambience, master glue/limiter, YouTube mastering.",
+                "Record or import a line; Capture Noise Print at a quiet moment, then tune Noise Reduction Strength.",
+                "Apply Radio Guard to a guard line and Concrete Hall to ambience; bypass each effect to A/B.",
+                "Add Volume/Pan keys at two playhead positions on Music; enable Auto-duck and Play under dialogue.",
+                "Set Punch In/Out around a line, enable Loop Record, record three takes, then Comp From Playhead with the best take.",
+                "Toggle Spectral view on a noisy clip; try Clip Speed 0.8x and Clip Pitch -4 st on a copy.",
+                "Export WAV Mixdown and read the LUFS/true-peak report; Assemble Episode with YouTube mastering.",
+            ],
+            feature: "Audio Effects rack (clip/track/master), presets, automation + ducking, denoise/noise print, spectral view, pitch/time, takes/comp/punch loop record, LUFS mastering",
+            module: "Sound",
+            tryIt: [
+                "Denoise one recorded line with a captured print",
+                "Duck music under dialogue automatically",
+                "Comp two takes into one line",
+                "Export at -14 LUFS and check the report",
+            ],
+            exampleFile: "tutorial-audio-mix.toon2d"
+        ),
     ]
 
     /// Saved course progress: which lessons are ticked off. Persisted by

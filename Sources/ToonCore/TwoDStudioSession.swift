@@ -43,6 +43,7 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_add_fx", "studio_2d_set_transform_key",
         "studio_2d_audio_list", "studio_2d_audio_add_clip",
         "studio_2d_audio_add_marker",
+        "studio_2d_audio_fx", "studio_2d_audio_automation",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -120,6 +121,10 @@ public struct TwoDStudioSession: Sendable {
             return try audioAddClip(arguments)
         case "studio_2d_audio_add_marker":
             return try audioAddMarker(arguments)
+        case "studio_2d_audio_fx":
+            return try audioFX(arguments)
+        case "studio_2d_audio_automation":
+            return try audioAutomation(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -1439,6 +1444,13 @@ public struct TwoDStudioSession: Sendable {
             "missing_clip_count": status.missingClipCount,
             "master_volume": Double(timeline.masterVolume),
             "normalize_on_export": timeline.normalizeOnExport,
+            "loudness_target": timeline.loudnessTarget.rawValue,
+            "master_effects": timeline.masterEffects.map {
+                Self.effectDictionary($0)
+            },
+            "punch_in_frame": timeline.punchInFrame as Any,
+            "punch_out_frame": timeline.punchOutFrame as Any,
+            "loop_record": timeline.loopRecord,
             "assemble_crossfade_frames": timeline.assembleCrossfadeFrames,
             "peak_gain_estimate": Double(TwoDAudioMix.maxPeakGainEstimate(
                 timeline: timeline,
@@ -1453,6 +1465,12 @@ public struct TwoDStudioSession: Sendable {
                     "pan": Double(track.pan),
                     "muted": track.isMuted,
                     "solo": track.isSolo,
+                    "effects": track.effects.map {
+                        Self.effectDictionary($0)
+                    },
+                    "automation": Self.automationDictionary(track.automation),
+                    "ducking_enabled": track.ducking.isEnabled,
+                    "ducking_amount_db": Double(track.ducking.amountDB),
                     "clips": track.clips.map { clip in
                         [
                             "id": clip.id.uuidString,
@@ -1470,6 +1488,18 @@ public struct TwoDStudioSession: Sendable {
                             "fade_out_frames": clip.fadeOutFrames,
                             "muted": clip.isMuted,
                             "loop": clip.loop,
+                            "playback_rate": Double(clip.playbackRate),
+                            "pitch_semitones": Double(clip.pitchSemitones),
+                            "effects": clip.effects.map {
+                                Self.effectDictionary($0)
+                            },
+                            "automation": Self.automationDictionary(
+                                clip.automation),
+                            "takes": clip.takes.map {
+                                ["id": $0.id.uuidString, "name": $0.name,
+                                 "path": $0.path] as [String: Any]
+                            },
+                            "comp_segments": clip.compSegments.count,
                         ] as [String: Any]
                     },
                 ] as [String: Any]
@@ -1589,6 +1619,272 @@ public struct TwoDStudioSession: Sendable {
         var result = audioDictionary(document)
         result["added_marker_id"] = id.uuidString
         return result
+    }
+
+
+    static func effectDictionary(_ effect: TwoDAudioEffect) -> [String: Any] {
+        [
+            "id": effect.id.uuidString,
+            "kind": effect.kind.rawValue,
+            "name": effect.name,
+            "bypassed": effect.isBypassed,
+            "params": effect.params.mapValues { Double($0) },
+            "has_noise_print": !effect.noisePrint.isEmpty,
+        ]
+    }
+
+    static func automationDictionary(
+        _ lanes: [TwoDAudioAutomationLane]
+    ) -> [[String: Any]] {
+        lanes.map { lane in
+            [
+                "parameter": lane.parameter.rawValue,
+                "points": lane.points.map {
+                    ["frame": $0.frame, "value": Double($0.value),
+                     "easing": $0.easing.rawValue] as [String: Any]
+                },
+            ] as [String: Any]
+        }
+    }
+
+    /// studio_2d_audio_fx: insert-chain editing. Arguments:
+    /// target ("clip"|"track"|"master", default track), track/clip_id
+    /// selectors, action ("add"|"preset"|"clear"|"remove"|"bypass"|
+    /// "set_param"|"move"), kind, preset, effect_id/index, param,
+    /// value, params object, direction.
+    private mutating func audioFX(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let target = Self.string(arguments, "target") ?? "track"
+        let action = Self.string(arguments, "action") ?? "add"
+
+        func chain() -> [TwoDAudioEffect]? {
+            switch target {
+            case "master": return document.audioTimeline.masterEffects
+            case "clip":
+                if let raw = Self.string(arguments, "clip_id"),
+                   let id = UUID(uuidString: raw) {
+                    return document.audioTimeline.clip(id: id)?.clip.effects
+                }
+                return document.audioTimeline.tracks.lazy
+                    .flatMap(\.clips).first?.effects
+            default:
+                let name = Self.string(arguments, "track") ?? "Dialogue"
+                return document.audioTimeline.track(named: name)?.effects
+            }
+        }
+        func store(_ newChain: [TwoDAudioEffect]) -> Bool {
+            switch target {
+            case "master":
+                document.audioTimeline.masterEffects = newChain
+                return true
+            case "clip":
+                var clip: TwoDAudioClip?
+                if let raw = Self.string(arguments, "clip_id"),
+                   let id = UUID(uuidString: raw) {
+                    clip = document.audioTimeline.clip(id: id)?.clip
+                } else {
+                    clip = document.audioTimeline.tracks.lazy
+                        .flatMap(\.clips).first
+                }
+                guard var found = clip else { return false }
+                found.effects = newChain
+                return document.audioTimeline.updateClip(found)
+            default:
+                let name = Self.string(arguments, "track") ?? "Dialogue"
+                guard let track = document.audioTimeline.track(named: name),
+                      let index = document.audioTimeline.tracks
+                        .firstIndex(where: { $0.id == track.id })
+                else { return false }
+                document.audioTimeline.tracks[index].effects = newChain
+                return true
+            }
+        }
+        guard var current = chain() else {
+            throw TwoDSceneBuilderError.invalid(
+                "audio fx target not found (target=\(target))")
+        }
+        switch action {
+        case "add":
+            guard let raw = Self.string(arguments, "kind"),
+                  let kind = TwoDAudioEffectKind(rawValue: raw) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "kind must be one of: "
+                        + TwoDAudioEffectKind.allCases
+                            .map(\.rawValue).joined(separator: ", "))
+            }
+            var effect = TwoDAudioEffect(kind: kind)
+            if let params = arguments["params"] as? [String: Any] {
+                for (key, value) in params {
+                    if let number = value as? NSNumber {
+                        effect.setParam(key, number.floatValue)
+                    }
+                }
+            }
+            current.append(effect)
+        case "preset":
+            guard let raw = Self.string(arguments, "preset"),
+                  let preset = TwoDAudioPresets.preset(id: raw) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "preset must be one of: "
+                        + TwoDAudioPresets.all.map(\.id)
+                            .joined(separator: ", "))
+            }
+            current = TwoDAudioPresets.instantiate(preset)
+        case "clear":
+            current = []
+        case "remove", "bypass", "set_param", "move":
+            let index: Int?
+            if let raw = Self.string(arguments, "effect_id"),
+               let id = UUID(uuidString: raw) {
+                index = current.firstIndex { $0.id == id }
+            } else {
+                index = Self.int(arguments, "index")
+                    ?? (current.isEmpty ? nil : current.count - 1)
+            }
+            guard let index, current.indices.contains(index) else {
+                throw TwoDSceneBuilderError.invalid("effect not found")
+            }
+            switch action {
+            case "remove": current.remove(at: index)
+            case "bypass":
+                current[index].isBypassed =
+                    Self.bool(arguments, "bypassed")
+                    ?? !current[index].isBypassed
+            case "set_param":
+                guard let param = Self.string(arguments, "param"),
+                      let value = Self.double(arguments, "value") else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "set_param needs param and value")
+                }
+                current[index].setParam(param, Float(value))
+            default: // move
+                let direction = Self.int(arguments, "direction") ?? -1
+                let destination = index + direction
+                guard current.indices.contains(destination) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "cannot move effect that way")
+                }
+                current.swapAt(index, destination)
+            }
+        default:
+            throw TwoDSceneBuilderError.invalid(
+                "unknown audio fx action: \(action)")
+        }
+        guard current.isValidEffectChain, store(current) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not store effect chain")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        var result = audioDictionary(document)
+        result["fx_target"] = target
+        result["fx_chain"] = current.map { Self.effectDictionary($0) }
+        return result
+    }
+
+    /// studio_2d_audio_automation: volume/pan keys, ducking,
+    /// loudness target, clip rate/pitch.
+    private mutating func audioAutomation(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        if let raw = Self.string(arguments, "loudness_target") {
+            guard let target = TwoDAudioLoudnessTarget(rawValue: raw) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "loudness_target must be none|youtube|film|podcast|broadcast")
+            }
+            document.audioTimeline.loudnessTarget = target
+        }
+        let target = Self.string(arguments, "target") ?? "track"
+        if let parameterRaw = Self.string(arguments, "parameter") {
+            guard let parameter = TwoDAudioAutomationParameter(
+                    rawValue: parameterRaw),
+                  let frame = Self.int(arguments, "frame"),
+                  let value = Self.double(arguments, "value") else {
+                throw TwoDSceneBuilderError.invalid(
+                    "automation needs parameter (volume|pan), frame, value")
+            }
+            let easing = Self.string(arguments, "easing")
+                .flatMap(KeyInterpolation.init(rawValue:)) ?? .easeInOut
+            if target == "clip" {
+                var clip: TwoDAudioClip?
+                if let raw = Self.string(arguments, "clip_id"),
+                   let id = UUID(uuidString: raw) {
+                    clip = document.audioTimeline.clip(id: id)?.clip
+                } else {
+                    clip = document.audioTimeline.tracks.lazy
+                        .flatMap(\.clips).first
+                }
+                guard var found = clip else {
+                    throw TwoDSceneBuilderError.invalid("clip not found")
+                }
+                found.automation.setAutomationPoint(
+                    parameter, frame: frame, value: Float(value),
+                    easing: easing)
+                guard document.audioTimeline.updateClip(found) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "automation value out of range")
+                }
+            } else {
+                let name = Self.string(arguments, "track") ?? "Music"
+                guard let track = document.audioTimeline.track(named: name),
+                      let index = document.audioTimeline.tracks
+                        .firstIndex(where: { $0.id == track.id }) else {
+                    throw TwoDSceneBuilderError.invalid("track not found")
+                }
+                document.audioTimeline.tracks[index].automation
+                    .setAutomationPoint(parameter, frame: frame,
+                                        value: Float(value), easing: easing)
+            }
+        }
+        if Self.bool(arguments, "ducking") != nil
+            || Self.double(arguments, "ducking_amount_db") != nil {
+            let name = Self.string(arguments, "track") ?? "Music"
+            guard let track = document.audioTimeline.track(named: name),
+                  let index = document.audioTimeline.tracks
+                    .firstIndex(where: { $0.id == track.id }) else {
+                throw TwoDSceneBuilderError.invalid("track not found")
+            }
+            if let enabled = Self.bool(arguments, "ducking") {
+                document.audioTimeline.tracks[index].ducking.isEnabled = enabled
+            }
+            if let amount = Self.double(arguments, "ducking_amount_db") {
+                document.audioTimeline.tracks[index].ducking.amountDB =
+                    Float(amount)
+            }
+        }
+        if Self.double(arguments, "playback_rate") != nil
+            || Self.double(arguments, "pitch_semitones") != nil {
+            var clip: TwoDAudioClip?
+            if let raw = Self.string(arguments, "clip_id"),
+               let id = UUID(uuidString: raw) {
+                clip = document.audioTimeline.clip(id: id)?.clip
+            } else {
+                clip = document.audioTimeline.tracks.lazy
+                    .flatMap(\.clips).first
+            }
+            guard var found = clip else {
+                throw TwoDSceneBuilderError.invalid("clip not found")
+            }
+            if let rate = Self.double(arguments, "playback_rate") {
+                found.playbackRate = Float(rate)
+            }
+            if let pitch = Self.double(arguments, "pitch_semitones") {
+                found.pitchSemitones = Float(pitch)
+            }
+            guard found.isValid,
+                  document.audioTimeline.updateClip(found) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "playback_rate must be 0.25...4, pitch -12...12")
+            }
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        return audioDictionary(document)
     }
 
     // MARK: Helpers

@@ -557,6 +557,44 @@ enum StudioMCPServer {
             required: ["name"],
             destructive: true
         ),
+        tool(
+            "studio_2d_audio_fx",
+            "Edit insert effect chains (clip/track/master): parametric EQ, compressor, de-esser, noise gate, noise reduction, reverb, delay (frame-sync), pitch shift, distortion, telephone, limiter. Actions: add (kind + params), preset (dialogue-clean, radio-guard, concrete-hall, dream-memory, telephone-intercom, archive-tape, music-bed, master-youtube, master-film, system-voice), clear, remove, bypass, set_param, move. Preview and export use identical core DSP.",
+            properties: [
+                "target": enumeration(["clip", "track", "master"]),
+                "track": property("string", "Track name/kind when target=track (default Dialogue)."),
+                "clip_id": property("string", "Clip UUID when target=clip (default first clip)."),
+                "action": enumeration(["add", "preset", "clear", "remove", "bypass", "set_param", "move"]),
+                "kind": enumeration(["eq", "compressor", "deesser", "noise_gate", "noise_reduction", "reverb", "delay", "pitch_shift", "distortion", "telephone", "limiter"]),
+                "preset": property("string", "Preset id for action=preset."),
+                "effect_id": property("string", "Effect UUID for remove/bypass/set_param/move."),
+                "index": property("integer", "Effect index in chain (default last)."),
+                "param": property("string", "Parameter key for set_param (see studio_2d_audio_list fx params)."),
+                "value": property("number", "Parameter value for set_param."),
+                "direction": property("integer", "Move direction -1 (earlier) or 1 (later)."),
+                "bypassed": property("boolean", "Bypass state for action=bypass."),
+            ],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_audio_automation",
+            "Volume/pan automation keys (easing), auto-ducking under dialogue, LUFS mastering target (none/youtube/film/podcast/broadcast), and clip time-stretch rate / pitch semitones.",
+            properties: [
+                "target": enumeration(["clip", "track"]),
+                "track": property("string", "Track name/kind (default Music)."),
+                "clip_id": property("string", "Clip UUID when target=clip."),
+                "parameter": enumeration(["volume", "pan"]),
+                "frame": property("integer", "Automation key frame."),
+                "value": property("number", "Volume 0...2 or pan -1...1."),
+                "easing": enumeration(["constant", "linear", "ease", "ease_in", "ease_out", "ease_in_out"]),
+                "ducking": property("boolean", "Enable auto-duck under dialogue on the track."),
+                "ducking_amount_db": property("number", "Duck amount in dB."),
+                "loudness_target": enumeration(["none", "youtube", "film", "podcast", "broadcast"]),
+                "playback_rate": property("number", "Clip time-stretch rate 0.25...4 (pitch preserved)."),
+                "pitch_semitones": property("number", "Clip pitch shift -12...12 (duration preserved)."),
+            ],
+            destructive: true
+        ),
     ]
 
     static func makeServer(executor: StudioMCPToolExecutor) async -> Server {
@@ -564,7 +602,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free image generation without an API key: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde defaults to Flux.1-Schnell fp8 (Compact), 512x512, 4 steps on a shared queue, saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues, studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

@@ -24,7 +24,7 @@ public enum StudioGuide {
             body: """
             Starting a new 2D anime project opens the Glass Lung episode as a template/guide: New Project → 2D Anime Project…, File → New 2D Anime Project… (Cmd+Option+N), the Template (sparkles) icon at the top of the 2D window, or Help → Glass Lung Template any time.
 
-            Everything is set up as if made from scratch: all 7 finished clips are ALSO cel animation scenes in the studio (frames extracted with holds matching the clip), alongside the cel-by-cel scenes (catwalk, Sheets 10-18). The template window shows the episode overview, every scene with its status, the character locks, the palette, and a 21-lesson course that teaches every feature of the studio — story/boards → character locks → key cels → inbetweens → import → exposure timing → layers/paint → camera/parallax → look → sound/lip sync → export → assemble episode, then pro tools (every drawing tool, cutout/switch/mirror rigging, all five FX layers, camera/look deeper), export/performance/portability, workspace/updates/help, the 3D side, and a deep audio-mixing lesson (tracks, recording, cues, normalize) (clay/toon/stop-motion, keyframes/rigging/lighting/projects/movie assembly/rendering/CLI). Each lesson explains what and why, lists exact clicks, a Try-it checklist, the features it covers, an Open example/practice button (tutorial-*.toon2d practice scenes; AI Copilot/MCP intentionally not part of the tutorial), and a checkbox (progress saved). The Feature coverage section lists every studio feature with its lesson — coverage is test-enforced at 100%.
+            Everything is set up as if made from scratch: all 7 finished clips are ALSO cel animation scenes in the studio (frames extracted with holds matching the clip), alongside the cel-by-cel scenes (catwalk, Sheets 10-18). The template window shows the episode overview, every scene with its status, the character locks, the palette, and a 22-lesson course that teaches every feature of the studio — story/boards → character locks → key cels → inbetweens → import → exposure timing → layers/paint → camera/parallax → look → sound/lip sync → export → assemble episode, then pro tools (every drawing tool, cutout/switch/mirror rigging, all five FX layers, camera/look deeper), export/performance/portability, workspace/updates/help, the 3D side, and a deep audio lessons (mixing, recording, cues, effects, automation, mastering) (clay/toon/stop-motion, keyframes/rigging/lighting/projects/movie assembly/rendering/CLI). Each lesson explains what and why, lists exact clicks, a Try-it checklist, the features it covers, an Open example/practice button (tutorial-*.toon2d practice scenes; AI Copilot/MCP intentionally not part of the tutorial), and a checkbox (progress saved). The Feature coverage section lists every studio feature with its lesson — coverage is test-enforced at 100%.
 
             - Open Scene beside a scene loads that shipped .toon2d straight into the 2D window.
             - Start from Template creates a fresh scene preconfigured like Glass Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers, wall-dark stage, Glass Lung Look already on, palette card ready.
@@ -124,11 +124,27 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "Audio effects, automation, mastering",
+            body: """
+            The Audio Effects card is an insert rack for the selected clip, the selected track, or the master bus (Chain picker). Signal flows through the chain in list order; Add/Remove/Up/Down reorder, Bypass A/B-compares, and the sliders edit the selected effect. Preview and export run identical DSP, so what you hear is what renders.
+
+            - Effects: Parametric EQ (low/mid/high), Compressor, De-esser, Noise Gate, Noise Reduction, Reverb (room to cathedral via Size/Damping), Delay/Echo (milliseconds or Sync to Frames), Pitch Shift, Distortion, Telephone/Intercom, Limiter.
+            - Presets: Dialogue Clean, Radio Guard (Mara/guard comms), Concrete Hall, Dream Memory, Telephone/Intercom, Archive Tape, Music Bed, Master — YouTube/Film, System Voice. Apply Preset replaces the chain; tweak after.
+            - Noise reduction: park the playhead on a quiet moment (room tone), Capture Noise Print at Playhead, then set Strength. Spectral view shows hiss/hum inside the clip instead of the waveform.
+            - Automation: Volume Key / Pan Key drop eased keys at the playhead on the Clip/Track target; curves draw over the audio strip (amber volume, cyan pan). Re-key the same frame to change a value.
+            - Auto-duck under dialogue dips a music/ambience track automatically while lines play; Duck Amt sets how far.
+            - Clip Speed time-stretches without pitch change; Clip Pitch shifts semitones without changing duration.
+            - Takes: set Punch In/Out around a line, enable Loop Record, and Record — each pass becomes a take on one clip. Takes picker + Use Take chooses a whole take; Comp From Playhead sounds the chosen take from the playhead to the clip end.
+            - Mastering: choose YouTube -14 LUFS, Podcast -16, or Film/Broadcast -23; movie, WAV and Assemble Episode exports measure LUFS + true peak, apply mastering gain under the ceiling, and report loudness in the export alert. A master Limiter in the chain guards peaks before mastering.
+            - AU plugins are not hosted yet (offline-render parity and state recall are planned rather than half-built); the built-in rack is the supported path.
+            """
+        ),
+        Section(
             title: "Exporting",
             body: """
             - Export ▾ Movie… renders every frame to a PNG sequence (<movie>-frames/ beside the MP4) and encodes an H.264 MP4 with raster cels, paint, camera, and film look applied. Every audible Audio-panel track is mixed in (volume/pan/fades/loop); with no audible clips the MP4 is silent and the export says so. Long exports stream in batches (memory stays bounded), and overwriting an existing movie only replaces it after the new one finishes — a failed export keeps the old movie. Saving a scene copies any imported cels/audio that live elsewhere into a `<scene>-assets/` folder beside the .toon2d, so the scene stays portable when you move it.
             - Export ▾ WAV Mixdown… writes just the scene mix as a 48 kHz stereo WAV (master volume + normalize applied).
-            - Assemble Episode… (in the Glass Lung template window) renders every openable scene in story order into one episode MP4 at 1280×720 and mixes each scene's audio tracks at its cut, with options for a crossfade at cuts, master volume, and loudness normalize.
+            - Assemble Episode… (in the Glass Lung template window) renders every openable scene in story order into one episode MP4 at 1280×720 and mixes each scene's audio tracks at its cut, with options for a crossfade at cuts, master volume, loudness normalize, and LUFS mastering target.
             - Export ▾ Celpack… writes a .celpack JSON manifest (layers, cels, holds, mirror links, asset files) for other tools. Assets are referenced, not copied; the export dialog starts in Renders/.
             - Save keeps the .toon2d scene in Scenes/; imported images are copied into Assets/ and referenced relative to the studio folder.
             """

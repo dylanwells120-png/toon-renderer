@@ -171,11 +171,22 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         let masterSlider = NSSlider(
             value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
         masterSlider.frame = NSRect(x: 104, y: 4, width: 180, height: 24)
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 90))
+        let loudnessLabel = NSTextField(labelWithString: "Mastering")
+        loudnessLabel.frame = NSRect(x: 0, y: 92, width: 100, height: 20)
+        let loudnessPopup = NSPopUpButton(
+            frame: NSRect(x: 104, y: 88, width: 216, height: 24))
+        loudnessPopup.addItems(withTitles:
+            TwoDAudioLoudnessTarget.allCases.map(\.displayName))
+        loudnessPopup.selectItem(at: 1) // YouTube -14 LUFS default
+        loudnessPopup.toolTip = "LUFS mastering target for the episode mix (true-peak ceiling included). Off = peak normalize only."
+        crossfadeCheckbox.frame = NSRect(x: 0, y: 64, width: 320, height: 20)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 118))
         accessory.addSubview(crossfadeCheckbox)
         accessory.addSubview(normalizeCheckbox)
         accessory.addSubview(masterLabel)
         accessory.addSubview(masterSlider)
+        accessory.addSubview(loudnessLabel)
+        accessory.addSubview(loudnessPopup)
         options.accessoryView = accessory
         options.addButton(withTitle: "Choose Destination…")
         options.addButton(withTitle: "Cancel")
@@ -183,6 +194,9 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         let crossfadeFrames = crossfadeCheckbox.state == .on ? 12 : 0
         let normalize = normalizeCheckbox.state == .on
         let masterVolume = Float(masterSlider.doubleValue) / 100
+        let loudnessTarget = TwoDAudioLoudnessTarget.allCases[
+            min(max(loudnessPopup.indexOfSelectedItem, 0),
+                TwoDAudioLoudnessTarget.allCases.count - 1)]
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
@@ -222,6 +236,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
                         crossfadeFrames: crossfadeFrames,
                         masterVolume: masterVolume,
                         normalize: normalize,
+                        loudnessTarget: loudnessTarget,
                         overwrite: true)
                 }.value
                 assembleButton?.isEnabled = true

@@ -195,7 +195,7 @@ Project…** (Cmd+Option+N), the **Template** button at the top of the 2D
 window, or **Help ▸ Glass Lung Template** any time — opens the Glass Lung
 episode as a template/guide window, set up as if made from scratch:
 episode overview and format, every scene with an honest status chip, a
-21-lesson course teaching **every feature of the studio** (story/boards →
+22-lesson course teaching **every feature of the studio** (story/boards →
 character locks → key cels → inbetweens → import → exposure timing →
 layers/paint → camera/parallax → look → sound/lip sync → export →
 assemble episode → every drawing tool hands-on → cutout/switch/mirror
@@ -263,6 +263,30 @@ rows as fit (no internal scroll yet — many custom tracks need a
 taller bottom panel), fades are capped at 96 frames in the sidebar
 sliders (MCP/core accept longer), and lip sync is band
 classification, not phonemes.
+
+**Audio effects suite (0.25.0):** the sidebar **Audio Effects** card
+is an insert rack for the selected clip, track or master bus —
+parametric EQ, compressor, de-esser, noise gate, noise reduction
+(capture a noise print at the playhead from room tone), reverb,
+frame-synced delay, pitch shift, distortion, telephone/intercom and
+limiter, with reorder/bypass and presets (Dialogue Clean, Radio
+Guard, Concrete Hall, Dream Memory, Archive Tape, Music Bed, Master
+YouTube/Film, System Voice). Volume/pan automation keys draw over
+the strip (amber/cyan), music auto-ducks under dialogue, Clip Speed
+time-stretches without pitch change and Clip Pitch shifts without
+duration change, and the spectral view swaps a clip's waveform for a
+spectrogram. Punch In/Out + Loop Record records take after take onto
+one dialogue clip; comp the best parts from the playhead. Mastering
+targets YouTube -14 / Podcast -16 / Film -23 LUFS with a true-peak
+ceiling; movie/WAV/Assemble exports measure LUFS + true peak and
+report loudness. All DSP is deterministic core Swift — preview and
+export run identical processing (chunk renders warm up effect tails
+so reverb/delay match across boundaries). MCP:
+`studio_2d_audio_fx`, `studio_2d_audio_automation`. Honest limits:
+AU plugins are not hosted yet (offline-render parity/state recall
+planned, not half-built — registry-excluded), pitch/time are granular
+(not formant-corrected), noise reduction is spectral subtraction
+(not ML), and the rack edits one effect's sliders at a time.
 
 **AI Copilot (0.11.0):** the Copilot icon at the top of the 2D window
 (or **Help ▸ AI Copilot**) opens a panel for asking an external AI for
@@ -1350,6 +1374,26 @@ and builds do not verify runtime shader compilation or sustained performance):
     they persist; paste a registered key to test shorter queues. From
     MCP: `studio_2d_copilot_generate_image` with prompt (optional
     endpoint/model/width/height/steps/api_key arguments).
+
+28. Audio effects suite (0.25.0): open the audio practice scene
+    (Lesson 22) — Dialogue Clean on Dialogue, Music Bed + ducking +
+    volume automation on Music, Concrete Hall on Ambience, master
+    glue/limiter, YouTube mastering. Record a line with room tone
+    before it: park the playhead on the quiet part, **Capture Noise
+    Print at Playhead**, Play and tune Strength; toggle **Spectral
+    view** and watch hiss drop. Apply **Radio Guard** to a guard
+    line, **Concrete Hall** to ambience; bypass each effect to A/B;
+    reorder and remove effects; check the Audio Effects card layout
+    at minimum window size. Add Volume/Pan keys on Music at two
+    frames and Play — curves draw over the strip and the bed dips
+    under dialogue. Try Clip Speed 0.8x (pitch held) and Clip Pitch
+    -4 st (duration held). Set Punch In/Out around a line, enable
+    Loop Record, record three takes (each pass restarts), Stop,
+    then Comp From Playhead with the best take and Play the comp.
+    Export WAV + Movie: loudness report shows LUFS/true peak near
+    -14 LUFS; Assemble Episode with YouTube mastering and listen
+    across cuts. Confirm preview matches export (reverb tail across
+    a chunk boundary, delay repeats).
 
 ## What was verified, and what was not
 

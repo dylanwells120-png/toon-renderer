@@ -1,6 +1,8 @@
 {
   "audioTimeline" : {
     "assembleCrossfadeFrames" : 12,
+    "loopRecord" : true,
+    "loudnessTarget" : "youtube",
     "markers" : [
       {
         "frame" : 0,
@@ -21,12 +23,117 @@
         "note" : ""
       }
     ],
+    "masterEffects" : [
+      {
+        "id" : "7E570000-0000-4000-8000-2FBFE7780352",
+        "isBypassed" : false,
+        "kind" : "compressor",
+        "name" : "Master Glue",
+        "noisePrint" : [
+
+        ],
+        "params" : {
+          "attack_ms" : 25,
+          "makeup" : 2,
+          "ratio" : 2,
+          "release_ms" : 250,
+          "threshold" : -18
+        }
+      },
+      {
+        "id" : "7E570000-0000-4000-8000-2FBFE7780353",
+        "isBypassed" : false,
+        "kind" : "limiter",
+        "name" : "Ceiling",
+        "noisePrint" : [
+
+        ],
+        "params" : {
+          "ceiling" : -1,
+          "release_ms" : 120
+        }
+      }
+    ],
     "masterVolume" : 0.9,
     "normalizeOnExport" : true,
+    "punchInFrame" : 0,
+    "punchOutFrame" : 48,
     "tracks" : [
       {
+        "automation" : [
+
+        ],
         "clips" : [
 
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE778032A",
+            "isBypassed" : false,
+            "kind" : "noise_gate",
+            "name" : "Room Gate",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "range" : 18,
+              "threshold" : -48
+            }
+          },
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE778032B",
+            "isBypassed" : false,
+            "kind" : "eq",
+            "name" : "Voice EQ",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "high_freq" : 8000,
+              "high_gain" : 2.5,
+              "low_freq" : 160,
+              "low_gain" : -4,
+              "mid_freq" : 2800,
+              "mid_gain" : 2,
+              "mid_q" : 0.8
+            }
+          },
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE778032C",
+            "isBypassed" : false,
+            "kind" : "deesser",
+            "name" : "De-esser",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "amount" : 0.65,
+              "threshold" : -26
+            }
+          },
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE778032D",
+            "isBypassed" : false,
+            "kind" : "compressor",
+            "name" : "Voice Comp",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "attack_ms" : 8,
+              "makeup" : 3,
+              "ratio" : 3,
+              "release_ms" : 160,
+              "threshold" : -20
+            }
+          }
         ],
         "id" : "A0D10000-0000-4000-8000-000000000001",
         "isMuted" : false,
@@ -37,8 +144,75 @@
         "volume" : 1
       },
       {
+        "automation" : [
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE778033E",
+            "parameter" : "volume",
+            "points" : [
+              {
+                "easing" : "ease_in_out",
+                "frame" : 0,
+                "id" : "7E570000-0000-4000-8000-2FBFE778033F",
+                "value" : 0.4
+              },
+              {
+                "easing" : "ease_in_out",
+                "frame" : 72,
+                "id" : "7E570000-0000-4000-8000-2FBFE7780340",
+                "value" : 0.85
+              },
+              {
+                "easing" : "linear",
+                "frame" : 95,
+                "id" : "7E570000-0000-4000-8000-2FBFE7780341",
+                "value" : 0.5
+              }
+            ]
+          }
+        ],
         "clips" : [
 
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : true,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE7780334",
+            "isBypassed" : false,
+            "kind" : "eq",
+            "name" : "Bed EQ",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "low_freq" : 140,
+              "low_gain" : -2,
+              "mid_freq" : 1800,
+              "mid_gain" : -4,
+              "mid_q" : 0.7
+            }
+          },
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE7780335",
+            "isBypassed" : false,
+            "kind" : "compressor",
+            "name" : "Bed Glue",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "attack_ms" : 30,
+              "makeup" : 1,
+              "ratio" : 2.5,
+              "release_ms" : 300,
+              "threshold" : -22
+            }
+          }
         ],
         "id" : "A0D10000-0000-4000-8000-000000000002",
         "isMuted" : false,
@@ -49,7 +223,20 @@
         "volume" : 0.55
       },
       {
+        "automation" : [
+
+        ],
         "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
 
         ],
         "id" : "A0D10000-0000-4000-8000-000000000003",
@@ -61,8 +248,50 @@
         "volume" : 0.8
       },
       {
+        "automation" : [
+
+        ],
         "clips" : [
 
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE7780348",
+            "isBypassed" : false,
+            "kind" : "eq",
+            "name" : "Hall EQ",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "high_freq" : 7000,
+              "high_gain" : -3,
+              "low_freq" : 120,
+              "low_gain" : 2
+            }
+          },
+          {
+            "id" : "7E570000-0000-4000-8000-2FBFE7780349",
+            "isBypassed" : false,
+            "kind" : "reverb",
+            "name" : "Concrete Hall",
+            "noisePrint" : [
+
+            ],
+            "params" : {
+              "damping" : 0.55,
+              "predelay_ms" : 28,
+              "size" : 0.82,
+              "wet" : 0.38
+            }
+          }
         ],
         "id" : "A0D10000-0000-4000-8000-000000000004",
         "isMuted" : false,

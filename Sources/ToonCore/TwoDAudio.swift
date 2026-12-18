@@ -62,6 +62,22 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
     /// Set when a looping clip is split/trimmed so the tail keeps
     /// sounding exactly where the original clip was in its loop.
     public var loopPhaseFrames: Int
+    /// Insert effect chain for this clip (0.25.0).
+    public var effects: [TwoDAudioEffect]
+    /// Volume/pan automation lanes (frames are timeline frames).
+    public var automation: [TwoDAudioAutomationLane]
+    /// Time-stretch rate: >1 faster/shorter source mapping,
+    /// <1 slower. Pitch is preserved (granular) via the media
+    /// layer's source mapping + pitch compensation; see
+    /// `pitchSemitones` for pitch without speed change.
+    public var playbackRate: Float
+    /// Pitch shift in semitones without changing duration.
+    public var pitchSemitones: Float
+    /// Recorded takes for comping (dialogue loop/punch recording).
+    public var takes: [TwoDAudioTake]
+    public var activeTakeID: UUID?
+    /// Comp segments choosing takes per region of the clip.
+    public var compSegments: [TwoDAudioCompSegment]
 
     public init(
         id: UUID = UUID(),
@@ -78,7 +94,14 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
         fadeOutFrames: Int = 0,
         isMuted: Bool = false,
         loop: Bool = false,
-        loopPhaseFrames: Int = 0
+        loopPhaseFrames: Int = 0,
+        effects: [TwoDAudioEffect] = [],
+        automation: [TwoDAudioAutomationLane] = [],
+        playbackRate: Float = 1,
+        pitchSemitones: Float = 0,
+        takes: [TwoDAudioTake] = [],
+        activeTakeID: UUID? = nil,
+        compSegments: [TwoDAudioCompSegment] = []
     ) {
         self.id = id
         self.name = name.isEmpty
@@ -96,12 +119,21 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
         self.isMuted = isMuted
         self.loop = loop
         self.loopPhaseFrames = loopPhaseFrames
+        self.effects = effects
+        self.automation = automation
+        self.playbackRate = playbackRate
+        self.pitchSemitones = pitchSemitones
+        self.takes = takes
+        self.activeTakeID = activeTakeID
+        self.compSegments = compSegments
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, startFrame, trimInFrames, trimOutFrames
         case sourceDurationFrames, durationFrames, volume, pan
         case fadeInFrames, fadeOutFrames, isMuted, loop, loopPhaseFrames
+        case effects, automation, playbackRate, pitchSemitones
+        case takes, activeTakeID, compSegments
     }
 
     public init(from decoder: Decoder) throws {
@@ -124,6 +156,20 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
         loop = try container.decodeIfPresent(Bool.self, forKey: .loop) ?? false
         loopPhaseFrames = try container.decodeIfPresent(
             Int.self, forKey: .loopPhaseFrames) ?? 0
+        effects = try container.decodeIfPresent(
+            [TwoDAudioEffect].self, forKey: .effects) ?? []
+        automation = try container.decodeIfPresent(
+            [TwoDAudioAutomationLane].self, forKey: .automation) ?? []
+        playbackRate = try container.decodeIfPresent(
+            Float.self, forKey: .playbackRate) ?? 1
+        pitchSemitones = try container.decodeIfPresent(
+            Float.self, forKey: .pitchSemitones) ?? 0
+        takes = try container.decodeIfPresent(
+            [TwoDAudioTake].self, forKey: .takes) ?? []
+        activeTakeID = try container.decodeIfPresent(
+            UUID.self, forKey: .activeTakeID)
+        compSegments = try container.decodeIfPresent(
+            [TwoDAudioCompSegment].self, forKey: .compSegments) ?? []
     }
 
     /// Exclusive end frame on the timeline.
@@ -147,11 +193,12 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
         let offset = frame - startFrame
         guard offset >= 0, offset < durationFrames else { return nil }
         let segment = segmentFrames
+        let scaledOffset = Int((Float(offset) * playbackRate).rounded(.down))
         if loop {
-            return trimInFrames + (loopPhaseFrames + offset) % segment
+            return trimInFrames + (loopPhaseFrames + scaledOffset) % segment
         }
-        guard offset < segment else { return nil }
-        return trimInFrames + offset
+        guard scaledOffset < segment else { return nil }
+        return trimInFrames + scaledOffset
     }
 
     /// Fade multiplier 0...1 at a timeline frame (equal-power curve).
@@ -185,6 +232,34 @@ public struct TwoDAudioClip: Codable, Equatable, Sendable, Identifiable {
             && fadeInFrames <= durationFrames
             && fadeOutFrames <= durationFrames
             && loopPhaseFrames >= 0
+            && effects.isValidEffectChain
+            && automation.isValidAutomation
+            && playbackRate.isFinite && (0.25...4).contains(playbackRate)
+            && pitchSemitones.isFinite && (-12...12).contains(pitchSemitones)
+            && takes.allSatisfy(\.isValid)
+            && Set(takes.map(\.id)).count == takes.count
+            && compSegments.allSatisfy(\.isValid)
+            && compSegments.allSatisfy { segment in
+                takes.contains { $0.id == segment.takeID }
+                    && segment.endOffsetFrames <= durationFrames
+            }
+    }
+
+    /// Take sounding at a clip-relative offset, if a comp segment
+    /// covers it.
+    public func compTake(atOffset offset: Int) -> TwoDAudioTake? {
+        guard let segment = compSegments.first(where: {
+            offset >= $0.startOffsetFrames && offset < $0.endOffsetFrames
+        }) else { return nil }
+        return takes.first { $0.id == segment.takeID }
+    }
+
+    /// Automation-aware volume/pan at a timeline frame.
+    public func automatedVolume(atTimelineFrame frame: Int) -> Float {
+        automation.value(.volume, atFrame: frame) ?? volume
+    }
+    public func automatedPan(atTimelineFrame frame: Int) -> Float {
+        automation.value(.pan, atFrame: frame) ?? pan
     }
 }
 
@@ -199,6 +274,11 @@ public struct TwoDAudioTrack: Codable, Equatable, Sendable, Identifiable {
     public var isMuted: Bool
     public var isSolo: Bool
     public var clips: [TwoDAudioClip]
+    /// Insert effect chain for the whole track (0.25.0).
+    public var effects: [TwoDAudioEffect]
+    public var automation: [TwoDAudioAutomationLane]
+    /// Auto-duck under dialogue (music/ambience beds).
+    public var ducking: TwoDAudioDucking
 
     public init(
         id: UUID = UUID(),
@@ -208,7 +288,10 @@ public struct TwoDAudioTrack: Codable, Equatable, Sendable, Identifiable {
         pan: Float = 0,
         isMuted: Bool = false,
         isSolo: Bool = false,
-        clips: [TwoDAudioClip] = []
+        clips: [TwoDAudioClip] = [],
+        effects: [TwoDAudioEffect] = [],
+        automation: [TwoDAudioAutomationLane] = [],
+        ducking: TwoDAudioDucking = TwoDAudioDucking()
     ) {
         self.id = id
         self.name = name
@@ -218,10 +301,14 @@ public struct TwoDAudioTrack: Codable, Equatable, Sendable, Identifiable {
         self.isMuted = isMuted
         self.isSolo = isSolo
         self.clips = clips
+        self.effects = effects
+        self.automation = automation
+        self.ducking = ducking
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, volume, pan, isMuted, isSolo, clips
+        case effects, automation, ducking
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,6 +322,19 @@ public struct TwoDAudioTrack: Codable, Equatable, Sendable, Identifiable {
         isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         isSolo = try container.decodeIfPresent(Bool.self, forKey: .isSolo) ?? false
         clips = try container.decodeIfPresent([TwoDAudioClip].self, forKey: .clips) ?? []
+        effects = try container.decodeIfPresent(
+            [TwoDAudioEffect].self, forKey: .effects) ?? []
+        automation = try container.decodeIfPresent(
+            [TwoDAudioAutomationLane].self, forKey: .automation) ?? []
+        ducking = try container.decodeIfPresent(
+            TwoDAudioDucking.self, forKey: .ducking) ?? TwoDAudioDucking()
+    }
+
+    public func automatedVolume(atTimelineFrame frame: Int) -> Float {
+        automation.value(.volume, atFrame: frame) ?? volume
+    }
+    public func automatedPan(atTimelineFrame frame: Int) -> Float {
+        automation.value(.pan, atFrame: frame) ?? pan
     }
 
     public var isValid: Bool {
@@ -243,6 +343,9 @@ public struct TwoDAudioTrack: Codable, Equatable, Sendable, Identifiable {
             && pan.isFinite && (-1...1).contains(pan)
             && clips.allSatisfy(\.isValid)
             && Set(clips.map(\.id)).count == clips.count
+            && effects.isValidEffectChain
+            && automation.isValidAutomation
+            && ducking.isValid
     }
 }
 
@@ -288,19 +391,37 @@ public struct TwoDAudioTimeline: Codable, Equatable, Sendable {
     /// (0 = hard cuts). Sync-preserving dip crossfade; see
     /// `TwoDAudioAssemblePlan`.
     public var assembleCrossfadeFrames: Int
+    /// Master insert chain (EQ/comp/limiter…) (0.25.0).
+    public var masterEffects: [TwoDAudioEffect]
+    /// Delivery loudness target applied on export/assemble.
+    public var loudnessTarget: TwoDAudioLoudnessTarget
+    /// Punch-in/out region for loop recording (nil = unset).
+    public var punchInFrame: Int?
+    public var punchOutFrame: Int?
+    public var loopRecord: Bool
 
     public init(
         tracks: [TwoDAudioTrack] = TwoDAudioTimeline.standardTracks,
         markers: [TwoDAudioMarker] = [],
         masterVolume: Float = 1,
         normalizeOnExport: Bool = false,
-        assembleCrossfadeFrames: Int = 12
+        assembleCrossfadeFrames: Int = 12,
+        masterEffects: [TwoDAudioEffect] = [],
+        loudnessTarget: TwoDAudioLoudnessTarget = .none,
+        punchInFrame: Int? = nil,
+        punchOutFrame: Int? = nil,
+        loopRecord: Bool = false
     ) {
         self.tracks = tracks
         self.markers = markers
         self.masterVolume = masterVolume
         self.normalizeOnExport = normalizeOnExport
         self.assembleCrossfadeFrames = assembleCrossfadeFrames
+        self.masterEffects = masterEffects
+        self.loudnessTarget = loudnessTarget
+        self.punchInFrame = punchInFrame
+        self.punchOutFrame = punchOutFrame
+        self.loopRecord = loopRecord
     }
 
     /// Deterministic IDs for the four standard tracks so every new
@@ -344,7 +465,8 @@ public struct TwoDAudioTimeline: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case tracks, markers, masterVolume, normalizeOnExport
-        case assembleCrossfadeFrames
+        case assembleCrossfadeFrames, masterEffects, loudnessTarget
+        case punchInFrame, punchOutFrame, loopRecord
     }
 
     public init(from decoder: Decoder) throws {
@@ -358,6 +480,13 @@ public struct TwoDAudioTimeline: Codable, Equatable, Sendable {
             Bool.self, forKey: .normalizeOnExport) ?? false
         assembleCrossfadeFrames = try container.decodeIfPresent(
             Int.self, forKey: .assembleCrossfadeFrames) ?? 12
+        masterEffects = try container.decodeIfPresent(
+            [TwoDAudioEffect].self, forKey: .masterEffects) ?? []
+        loudnessTarget = try container.decodeIfPresent(
+            TwoDAudioLoudnessTarget.self, forKey: .loudnessTarget) ?? .none
+        punchInFrame = try container.decodeIfPresent(Int.self, forKey: .punchInFrame)
+        punchOutFrame = try container.decodeIfPresent(Int.self, forKey: .punchOutFrame)
+        loopRecord = try container.decodeIfPresent(Bool.self, forKey: .loopRecord) ?? false
     }
 
     public var clipCount: Int { tracks.reduce(0) { $0 + $1.clips.count } }
@@ -412,6 +541,36 @@ public struct TwoDAudioTimeline: Codable, Equatable, Sendable {
             && Set(tracks.flatMap(\.clips).map(\.id)).count == clipCount
             && markers.allSatisfy(\.isValid)
             && Set(markers.map(\.id)).count == markers.count
+            && masterEffects.isValidEffectChain
+            && (punchInFrame == nil || punchInFrame! >= 0)
+            && (punchOutFrame == nil || punchOutFrame! >= 0)
+            && (punchInFrame == nil || punchOutFrame == nil
+                || punchOutFrame! > punchInFrame!)
+    }
+
+    /// True when any effect/automation/ducking/master processing is
+    /// active (chunk renders need context warm-up).
+    public var hasActiveProcessing: Bool {
+        masterEffects.hasActiveEffects
+            || tracks.contains { track in
+                track.effects.hasActiveEffects
+                    || track.ducking.isEnabled
+                    || track.clips.contains {
+                        $0.effects.hasActiveEffects
+                            || abs($0.pitchSemitones) > 0.01
+                            || abs($0.playbackRate - 1) > 0.001
+                    }
+            }
+    }
+
+    /// Longest effect tail in the timeline (seconds).
+    public var processingContextSeconds: Double {
+        var context = masterEffects.contextSeconds
+        for track in tracks {
+            context = max(context, track.effects.contextSeconds
+                + (track.clips.map(\.effects.contextSeconds).max() ?? 0))
+        }
+        return min(context, 4)
     }
 
     /// Legacy `audioFilePath` assignment: replace (or add) the first
@@ -619,7 +778,26 @@ public struct TwoDAudioTimeline: Codable, Equatable, Sendable {
         if clip.loop {
             tail.loopPhaseFrames = (clip.loopPhaseFrames + offset) % clip.segmentFrames
         } else {
-            tail.trimInFrames = clip.trimInFrames + offset
+            tail.trimInFrames = clip.trimInFrames
+                + Int((Float(offset) * clip.playbackRate).rounded())
+        }
+        // Comp segments split with the clip.
+        head.compSegments = clip.compSegments.compactMap { segment in
+            guard segment.startOffsetFrames < offset else { return nil }
+            var kept = segment
+            kept.durationFrames = min(segment.durationFrames,
+                                      offset - segment.startOffsetFrames)
+            return kept.durationFrames >= 1 ? kept : nil
+        }
+        tail.compSegments = clip.compSegments.compactMap { segment in
+            guard segment.endOffsetFrames > offset else { return nil }
+            var kept = segment
+            kept.id = UUID()
+            kept.startOffsetFrames = max(segment.startOffsetFrames - offset, 0)
+            kept.durationFrames = min(
+                segment.endOffsetFrames - max(segment.startOffsetFrames, offset),
+                tail.durationFrames - kept.startOffsetFrames)
+            return kept.durationFrames >= 1 ? kept : nil
         }
         head.fadeInFrames = min(head.fadeInFrames, head.durationFrames)
         tail.fadeOutFrames = min(tail.fadeOutFrames, tail.durationFrames)
@@ -694,9 +872,13 @@ public enum TwoDAudioMix {
               clip.sourceFrame(atTimelineFrame: frame) != nil else {
             return (0, 0)
         }
-        let gain = clip.volume * track.volume * timeline.masterVolume
+        let gain = clip.automatedVolume(atTimelineFrame: frame)
+            * track.automatedVolume(atTimelineFrame: frame)
+            * timeline.masterVolume
             * clip.fadeGain(atTimelineFrame: frame)
-        let pan = panGains(pan: combinedPan(track: track, clip: clip))
+        let pan = panGains(pan: min(max(
+            track.automatedPan(atTimelineFrame: frame)
+                + clip.automatedPan(atTimelineFrame: frame), -1), 1))
         return (gain * pan.left, gain * pan.right)
     }
 
@@ -719,7 +901,9 @@ public enum TwoDAudioMix {
         for track in timeline.tracks where timeline.isTrackAudible(track) {
             for clip in track.clips where !clip.isMuted
                 && clip.sourceFrame(atTimelineFrame: frame) != nil {
-                sum += clip.volume * track.volume * timeline.masterVolume
+                sum += clip.automatedVolume(atTimelineFrame: frame)
+                    * track.automatedVolume(atTimelineFrame: frame)
+                    * timeline.masterVolume
                     * clip.fadeGain(atTimelineFrame: frame)
             }
         }
@@ -864,12 +1048,14 @@ public struct TwoDAudioAssemblePlan: Equatable, Sendable {
     public var crossfadeFrames: Int
     public var masterVolume: Float
     public var normalize: Bool
+    public var loudnessTarget: TwoDAudioLoudnessTarget = .none
 
     public static func plan(
         sceneFrameCounts: [Int],
         crossfadeFrames: Int,
         masterVolume: Float = 1,
-        normalize: Bool = false
+        normalize: Bool = false,
+        loudnessTarget: TwoDAudioLoudnessTarget = .none
     ) -> TwoDAudioAssemblePlan {
         let counts = sceneFrameCounts.map { max($0, 0) }
         var scenes: [Scene] = []
@@ -891,7 +1077,8 @@ public struct TwoDAudioAssemblePlan: Equatable, Sendable {
             totalFrames: offset,
             crossfadeFrames: max(crossfadeFrames, 0),
             masterVolume: min(max(masterVolume, 0), 2),
-            normalize: normalize)
+            normalize: normalize,
+            loudnessTarget: loudnessTarget)
     }
 
     /// Boundary fade multiplier for a scene at an episode frame.

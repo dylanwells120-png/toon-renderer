@@ -133,6 +133,39 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let cuePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let audioLevelMeter = TwoDAudioLevelMeterView()
     private var recordButton: NSButton = ThemedButton(title: "Record", target: nil, action: nil)
+    // Audio effects rack (0.25.0)
+    private let fxTargetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxPresetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxAddPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxChainPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fxBypassCheckbox = NSButton(checkboxWithTitle: "Bypass", target: nil, action: nil)
+    private var fxParamSliders: [NSSlider] = (0..<7).map { _ in
+        NSSlider(value: 500, minValue: 0, maxValue: 1000, target: nil, action: nil)
+    }
+    private var fxParamLabels: [NSTextField] = (0..<7).map { _ in
+        NSTextField(labelWithString: "")
+    }
+    private var fxParamValueLabels: [NSTextField] = (0..<7).map { _ in
+        NSTextField(labelWithString: "")
+    }
+    private var fxParamRows: [NSStackView] = []
+    private var selectedEffectID: UUID?
+    private let fxStatusLabel = NSTextField(labelWithString: "")
+    private let loudnessPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let duckCheckbox = NSButton(checkboxWithTitle: "Auto-duck under dialogue", target: nil, action: nil)
+    private let duckAmountSlider = NSSlider(value: 8, minValue: 0, maxValue: 24, target: nil, action: nil)
+    private let duckAmountLabel = NSTextField(labelWithString: "8 dB")
+    private let clipRateSlider = NSSlider(value: 100, minValue: 25, maxValue: 400, target: nil, action: nil)
+    private let clipRateLabel = NSTextField(labelWithString: "1.00×")
+    private let clipPitchSlider = NSSlider(value: 0, minValue: -12, maxValue: 12, target: nil, action: nil)
+    private let clipPitchLabel = NSTextField(labelWithString: "0 st")
+    private let spectrogramCheckbox = NSButton(checkboxWithTitle: "Spectral view", target: nil, action: nil)
+    private let takePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let loopRecordCheckbox = NSButton(checkboxWithTitle: "Loop record (punch region)", target: nil, action: nil)
+    private var punchTimer: Timer?
+    private var loopRecordingActive = false
+    private var recordingClipID: UUID?
+    private var recordingStartedAt = Date.distantPast
     // Lip-sync preview state
     private var lipSyncSamples: [Float] = []
     private var lipSyncSampleRate: Double = 48_000
@@ -1771,9 +1804,15 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     @objc private func toggleRecordingAction() {
         if audioRecorder.isRecording {
+            loopRecordingActive = false
             finishRecording()
+            recordingClipID = nil
             return
         }
+        loopRecordingActive = document.audioTimeline.loopRecord
+            && document.audioTimeline.punchInFrame != nil
+            && document.audioTimeline.punchOutFrame != nil
+        recordingClipID = nil
         if countInTimer != nil { return }
         TwoDAudioRecorder.requestMicrophoneAccess { [weak self] granted in
             guard let self else { return }
@@ -1834,7 +1873,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             destination = StudioWorkspace.assetsURL
                 .appendingPathComponent(fileName)
         }
-        recordingStartFrame = currentFrame
+        recordingStartFrame = document.audioTimeline.punchInFrame
+            ?? currentFrame
+        recordingStartedAt = Date()
         audioRecorder.onLevel = { [weak self] level in
             guard let self else { return }
             self.audioLevelMeter.level = level
@@ -1843,6 +1884,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         do {
             try audioRecorder.start(to: destination)
             audioStrip.isRecording = true
+            startPunchTimerIfNeeded()
             recordButton.title = "Stop"
             recordButton.toolTip = "Stop recording and drop the take "
                 + "onto the Dialogue track"
@@ -1853,11 +1895,43 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
+    private func startPunchTimerIfNeeded() {
+        punchTimer?.invalidate()
+        guard let punchIn = document.audioTimeline.punchInFrame,
+              let punchOut = document.audioTimeline.punchOutFrame,
+              punchOut > punchIn else { return }
+        let seconds = Double(punchOut - punchIn) / document.fps
+        punchTimer = Timer.scheduledTimer(
+            withTimeInterval: 0.05, repeats: true
+        ) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                guard self.audioRecorder.isRecording else {
+                    timer.invalidate()
+                    return
+                }
+                if Date().timeIntervalSince(self.recordingStartedAt)
+                    >= seconds {
+                    timer.invalidate()
+                    self.punchTimer = nil
+                    self.finishRecording()
+                    if self.loopRecordingActive {
+                        // Next loop pass: another take on the same clip.
+                        self.beginRecording()
+                    }
+                }
+            }
+        }
+    }
+
     private func finishRecording() {
+        punchTimer?.invalidate()
+        punchTimer = nil
         guard let take = audioRecorder.stop() else {
             audioStrip.isRecording = false
             recordButton.title = "Record"
             audioLevelMeter.level = 0
+            loopRecordingActive = false
             updateAudioControls()
             return
         }
@@ -1871,19 +1945,567 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let duration = TwoDAudioMedia.durationFrames(
             url: take.url, fps: document.fps)
             ?? max(Int((take.durationSeconds * document.fps).rounded()), 1)
-        let clip = TwoDAudioClip(
+        let takePath = storedPath(for: take.url)
+        // Loop/punch passes append takes to the same clip.
+        if let recordingClipID,
+           var existing = document.audioTimeline.clip(
+            id: recordingClipID)?.clip {
+            let takeNumber = existing.takes.count + 1
+            let newTake = TwoDAudioTake(
+                name: "Take \(takeNumber)", path: takePath,
+                durationFrames: duration)
+            existing.takes.append(newTake)
+            existing.path = takePath
+            existing.activeTakeID = newTake.id
+            existing.sourceDurationFrames = duration
+            applyAudioEdit { doc in
+                doc.audioTimeline.updateClip(existing)
+            }
+            selectedAudioTrackID = dialogue.id
+            selectedAudioClipID = existing.id
+            audioStatusLabel.stringValue = loopRecordingActive
+                ? "Take \(takeNumber) done — looping…"
+                : "Take \(takeNumber) recorded. Comp the best parts "
+                    + "in Audio Effects."
+            updateAudioControls()
+            loadWaveforms()
+            return
+        }
+        let firstTake = TwoDAudioTake(
+            name: "Take 1", path: takePath, durationFrames: duration)
+        var clip = TwoDAudioClip(
             name: take.url.lastPathComponent,
-            path: storedPath(for: take.url),
+            path: takePath,
             startFrame: recordingStartFrame,
             sourceDurationFrames: duration,
             durationFrames: duration)
+        clip.takes = [firstTake]
+        clip.activeTakeID = firstTake.id
         applyAudioEdit { doc in
             doc.audioTimeline.addClip(clip, toTrack: dialogue.id)
         }
+        recordingClipID = clip.id
         selectedAudioTrackID = dialogue.id
         selectedAudioClipID = clip.id
         updateAudioControls()
         loadWaveforms()
+    }
+
+    // MARK: Audio effects rack (0.25.0)
+
+    private enum FxTarget { case clip, track, master }
+    private var fxTarget: FxTarget {
+        switch fxTargetPopup.indexOfSelectedItem {
+        case 0: .clip
+        case 2: .master
+        default: .track
+        }
+    }
+
+    private func currentFxChain() -> [TwoDAudioEffect] {
+        switch fxTarget {
+        case .clip: selectedAudioClip?.effects ?? []
+        case .track: selectedAudioTrack?.effects ?? []
+        case .master: document.audioTimeline.masterEffects
+        }
+    }
+
+    @discardableResult
+    private func setFxChain(_ chain: [TwoDAudioEffect]) -> Bool {
+        let target = fxTarget
+        let clipID = selectedAudioClipID
+        let trackID = selectedAudioTrackID
+        return applyAudioEdit { doc in
+            switch target {
+            case .clip:
+                guard let clipID,
+                      var clip = doc.audioTimeline.clip(id: clipID)?.clip
+                else { return false }
+                clip.effects = chain
+                return doc.audioTimeline.updateClip(clip)
+            case .track:
+                guard let trackID,
+                      let index = doc.audioTimeline.tracks.firstIndex(
+                        where: { $0.id == trackID }) else { return false }
+                doc.audioTimeline.tracks[index].effects = chain
+                return true
+            case .master:
+                doc.audioTimeline.masterEffects = chain
+                return true
+            }
+        }
+    }
+
+    private var selectedEffect: TwoDAudioEffect? {
+        let chain = currentFxChain()
+        if let selectedEffectID,
+           let effect = chain.first(where: { $0.id == selectedEffectID }) {
+            return effect
+        }
+        return chain.first
+    }
+
+    @objc private func fxTargetChanged() {
+        selectedEffectID = currentFxChain().first?.id
+        updateFxControls()
+    }
+
+    @objc private func fxPresetChanged() {
+        let index = fxPresetPopup.indexOfSelectedItem
+        guard TwoDAudioPresets.all.indices.contains(index) else { return }
+        fxStatusLabel.stringValue = TwoDAudioPresets.all[index].detail
+    }
+
+    @objc private func applyFxPresetAction() {
+        let index = fxPresetPopup.indexOfSelectedItem
+        guard TwoDAudioPresets.all.indices.contains(index) else { return }
+        let preset = TwoDAudioPresets.all[index]
+        let chain = TwoDAudioPresets.instantiate(preset)
+        if setFxChain(chain) {
+            selectedEffectID = chain.first?.id
+            fxStatusLabel.stringValue = "Applied \(preset.name) to the "
+                + "\(fxTargetPopup.titleOfSelectedItem ?? "track") chain. "
+                + preset.detail
+        }
+        updateAudioControls()
+    }
+
+    @objc private func clearFxChainAction() {
+        if setFxChain([]) { selectedEffectID = nil }
+        updateAudioControls()
+    }
+
+    @objc private func addFxAction() {
+        let index = fxAddPopup.indexOfSelectedItem
+        guard TwoDAudioEffectKind.allCases.indices.contains(index) else { return }
+        var chain = currentFxChain()
+        let effect = TwoDAudioEffect(
+            kind: TwoDAudioEffectKind.allCases[index])
+        chain.append(effect)
+        if setFxChain(chain) { selectedEffectID = effect.id }
+        updateAudioControls()
+    }
+
+    @objc private func removeFxAction() {
+        guard let effect = selectedEffect else { return }
+        var chain = currentFxChain()
+        chain.removeAll { $0.id == effect.id }
+        if setFxChain(chain) { selectedEffectID = chain.first?.id }
+        updateAudioControls()
+    }
+
+    @objc private func moveFxUpAction() { moveSelectedFx(by: -1) }
+    @objc private func moveFxDownAction() { moveSelectedFx(by: 1) }
+
+    private func moveSelectedFx(by delta: Int) {
+        guard let effect = selectedEffect else { return }
+        var chain = currentFxChain()
+        guard let index = chain.firstIndex(where: { $0.id == effect.id })
+        else { return }
+        let target = index + delta
+        guard chain.indices.contains(target) else { return }
+        chain.swapAt(index, target)
+        _ = setFxChain(chain)
+        updateAudioControls()
+    }
+
+    @objc private func fxChainChanged() {
+        let chain = currentFxChain()
+        let index = fxChainPopup.indexOfSelectedItem
+        if chain.indices.contains(index) {
+            selectedEffectID = chain[index].id
+        }
+        updateFxControls()
+    }
+
+    @objc private func fxBypassChanged() {
+        guard var effect = selectedEffect else { return }
+        effect.isBypassed = fxBypassCheckbox.state == .on
+        var chain = currentFxChain()
+        if let index = chain.firstIndex(where: { $0.id == effect.id }) {
+            chain[index] = effect
+            _ = setFxChain(chain)
+        }
+        updateAudioControls()
+    }
+
+    @objc private func fxParamChanged(_ sender: NSSlider) {
+        guard var effect = selectedEffect else { return }
+        let specs = TwoDAudioEffectSpec.parameters(for: effect.kind)
+        guard specs.indices.contains(sender.tag) else { return }
+        if audioEditSnapshot == nil { audioEditSnapshot = document }
+        let spec = specs[sender.tag]
+        let value = spec.minimum
+            + Float(sender.doubleValue / 1000) * (spec.maximum - spec.minimum)
+        effect.setParam(spec.key, value)
+        var chain = currentFxChain()
+        if let index = chain.firstIndex(where: { $0.id == effect.id }) {
+            chain[index] = effect
+            // Direct mutation during the drag; one undo on release.
+            switch fxTarget {
+            case .clip:
+                if let clipID = selectedAudioClipID,
+                   var clip = document.audioTimeline.clip(id: clipID)?.clip {
+                    clip.effects = chain
+                    _ = document.audioTimeline.updateClip(clip)
+                }
+            case .track:
+                if let trackID = selectedAudioTrackID,
+                   let trackIndex = document.audioTimeline.tracks
+                    .firstIndex(where: { $0.id == trackID }) {
+                    document.audioTimeline.tracks[trackIndex].effects = chain
+                }
+            case .master:
+                document.audioTimeline.masterEffects = chain
+            }
+        }
+        fxParamValueLabels[sender.tag].stringValue = formatFxParam(
+            effect.param(spec.key), unit: spec.unit)
+        if NSApp.currentEvent?.type == .leftMouseUp {
+            finishAudioSliderEdit()
+            updateAudioControls()
+        }
+    }
+
+    private func formatFxParam(_ value: Float, unit: String) -> String {
+        let number = abs(value) >= 100
+            ? String(format: "%.0f", value)
+            : String(format: "%.2f", value)
+        return unit.isEmpty ? number : "\(number) \(unit)"
+    }
+
+    @objc private func captureNoisePrintAction() {
+        guard let clip = selectedAudioClip else {
+            showError("No Clip Selected",
+                      "Select a dialogue clip, park the playhead on a "
+                        + "quiet moment (room tone), then capture.")
+            return
+        }
+        let directory = documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        guard let url = TwoDAudioMedia.resolveURL(
+            path: clip.path, documentDirectory: directory),
+              let audio = try? TwoDAudioMedia.readMonoSamples(from: url)
+        else {
+            showError("Could Not Read Clip", clip.path)
+            return
+        }
+        // One second of audio starting at the playhead position
+        // inside the clip.
+        let offsetFrames = max(currentFrame - clip.startFrame, 0)
+        let startSample = Int(
+            (Double(clip.trimInFrames + offsetFrames) / document.fps
+                * audio.sampleRate).rounded())
+        let count = Int(audio.sampleRate)
+        let slice = Array(audio.samples.dropFirst(
+            min(startSample, audio.samples.count)).prefix(count))
+        guard slice.count >= TwoDAudioDSP.noiseFFTSize else {
+            showError("Not Enough Audio",
+                      "Move the playhead to a quiet stretch with at "
+                        + "least a second of room tone after it.")
+            return
+        }
+        let print = TwoDAudioDSP.captureNoisePrint(monoSamples: slice)
+        fxTargetPopup.selectItem(at: 0) // clip chain
+        var chain = selectedAudioClip?.effects ?? []
+        if let index = chain.firstIndex(where: { $0.kind == .noiseReduction }) {
+            chain[index].noisePrint = print
+            selectedEffectID = chain[index].id
+        } else {
+            var effect = TwoDAudioEffect(kind: .noiseReduction)
+            effect.noisePrint = print
+            chain.append(effect)
+            selectedEffectID = effect.id
+        }
+        _ = setFxChain(chain)
+        fxStatusLabel.stringValue = "Noise print captured from frame "
+            + "\(currentFrame); Noise Reduction is on the clip chain. "
+            + "Adjust Strength to taste."
+        updateAudioControls()
+    }
+
+    @objc private func loudnessTargetChanged() {
+        let index = loudnessPopup.indexOfSelectedItem
+        guard TwoDAudioLoudnessTarget.allCases.indices.contains(index)
+        else { return }
+        let target = TwoDAudioLoudnessTarget.allCases[index]
+        applyAudioEdit { doc in
+            doc.audioTimeline.loudnessTarget = target
+            return true
+        }
+        updateAudioControls()
+    }
+
+    @objc private func duckChanged() {
+        guard let track = selectedAudioTrack else { return }
+        if audioEditSnapshot == nil { audioEditSnapshot = document }
+        if let index = document.audioTimeline.tracks.firstIndex(
+            where: { $0.id == track.id }) {
+            document.audioTimeline.tracks[index].ducking.isEnabled =
+                duckCheckbox.state == .on
+            document.audioTimeline.tracks[index].ducking.amountDB =
+                Float(duckAmountSlider.doubleValue)
+        }
+        duckAmountLabel.stringValue =
+            "\(Int(duckAmountSlider.doubleValue.rounded())) dB"
+        if NSApp.currentEvent?.type == .leftMouseUp
+            || duckCheckbox.state != .on {
+            finishAudioSliderEdit()
+            updateAudioControls()
+        }
+    }
+
+    @objc private func clipRatePitchChanged(_ sender: NSSlider) {
+        guard var clip = selectedAudioClip else { return }
+        if audioEditSnapshot == nil { audioEditSnapshot = document }
+        clip.playbackRate = Float(clipRateSlider.doubleValue / 100)
+        clip.pitchSemitones = Float(clipPitchSlider.doubleValue)
+        _ = document.audioTimeline.updateClip(clip)
+        clipRateLabel.stringValue = String(
+            format: "%.2f×", clip.playbackRate)
+        clipPitchLabel.stringValue = String(
+            format: "%+.0f st", clip.pitchSemitones)
+        if NSApp.currentEvent?.type == .leftMouseUp {
+            finishAudioSliderEdit()
+            updateAudioControls()
+        }
+    }
+
+    @objc private func addAutomationKeyAction() {
+        addAutomationKey(parameter: .volume)
+    }
+
+    @objc private func addPanAutomationKeyAction() {
+        addAutomationKey(parameter: .pan)
+    }
+
+    private func addAutomationKey(
+        parameter: TwoDAudioAutomationParameter
+    ) {
+        let frame = currentFrame
+        switch fxTarget {
+        case .clip:
+            guard var clip = selectedAudioClip else {
+                showError("No Clip Selected",
+                          "Select a clip (or switch the chain target "
+                            + "to Track) to add automation keys.")
+                return
+            }
+            let value = parameter == .volume
+                ? clip.automatedVolume(atTimelineFrame: frame)
+                : clip.automatedPan(atTimelineFrame: frame)
+            clip.automation.setAutomationPoint(
+                parameter, frame: frame, value: value, easing: .easeInOut)
+            applyAudioEdit { doc in doc.audioTimeline.updateClip(clip) }
+        case .track, .master:
+            guard let track = selectedAudioTrack else { return }
+            let value = parameter == .volume
+                ? track.automatedVolume(atTimelineFrame: frame)
+                : track.automatedPan(atTimelineFrame: frame)
+            applyAudioEdit { doc in
+                guard let index = doc.audioTimeline.tracks.firstIndex(
+                    where: { $0.id == track.id }) else { return false }
+                doc.audioTimeline.tracks[index].automation
+                    .setAutomationPoint(parameter, frame: frame,
+                                        value: value, easing: .easeInOut)
+                return true
+            }
+        }
+        fxStatusLabel.stringValue = "\(parameter.displayName) key at "
+            + "frame \(frame). Move the playhead, change the slider, "
+            + "add another key — the curve draws over the strip. "
+            + "Edit values by re-keying the same frame."
+        updateAudioControls()
+    }
+
+    @objc private func spectrogramToggled() {
+        guard spectrogramCheckbox.state == .on,
+              let clip = selectedAudioClip else {
+            audioStrip.spectrogram = nil
+            return
+        }
+        let directory = documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        guard let url = TwoDAudioMedia.resolveURL(
+            path: clip.path, documentDirectory: directory) else { return }
+        let clipID = clip.id
+        Task { @MainActor in
+            let columns = await Task.detached { () -> [[Float]] in
+                guard let audio = try? TwoDAudioMedia.readMonoSamples(
+                    from: url) else { return [] }
+                return TwoDAudioDSP.spectrogram(
+                    monoSamples: audio.samples,
+                    sampleRate: audio.sampleRate)
+            }.value
+            if spectrogramCheckbox.state == .on {
+                audioStrip.spectrogram = (clipID, columns)
+            }
+        }
+    }
+
+    // MARK: Takes / comping / punch
+
+    @objc private func useTakeAction() {
+        guard var clip = selectedAudioClip,
+              clip.takes.indices.contains(takePopup.indexOfSelectedItem)
+        else { return }
+        let take = clip.takes[takePopup.indexOfSelectedItem]
+        clip.path = take.path
+        clip.activeTakeID = take.id
+        if take.durationFrames > 0 {
+            clip.sourceDurationFrames = take.durationFrames
+        }
+        applyAudioEdit { doc in doc.audioTimeline.updateClip(clip) }
+        waveformRequests = waveformRequests.filter {
+            !$0.hasPrefix(clip.id.uuidString)
+        }
+        updateAudioControls()
+    }
+
+    @objc private func compFromPlayheadAction() {
+        guard var clip = selectedAudioClip,
+              clip.takes.indices.contains(takePopup.indexOfSelectedItem)
+        else {
+            showError("No Take Selected",
+                      "Record takes (loop/punch recording) first, "
+                        + "then comp the best parts.")
+            return
+        }
+        let take = clip.takes[takePopup.indexOfSelectedItem]
+        let offset = min(max(currentFrame - clip.startFrame, 0),
+                         clip.durationFrames - 1)
+        clip.compSegments.removeAll {
+            $0.endOffsetFrames > offset
+        }
+        clip.compSegments.append(TwoDAudioCompSegment(
+            startOffsetFrames: offset,
+            durationFrames: clip.durationFrames - offset,
+            takeID: take.id))
+        applyAudioEdit { doc in doc.audioTimeline.updateClip(clip) }
+        fxStatusLabel.stringValue = "Comp: \(take.name) from frame "
+            + "\(currentFrame) to the clip end."
+        updateAudioControls()
+    }
+
+    @objc private func setPunchInAction() {
+        applyAudioEdit { doc in
+            doc.audioTimeline.punchInFrame = currentFrame
+            if let out = doc.audioTimeline.punchOutFrame,
+               out <= currentFrame {
+                doc.audioTimeline.punchOutFrame = currentFrame + 48
+            }
+            return true
+        }
+        updateAudioControls()
+    }
+
+    @objc private func setPunchOutAction() {
+        applyAudioEdit { doc in
+            doc.audioTimeline.punchOutFrame = currentFrame
+            if let punchIn = doc.audioTimeline.punchInFrame,
+               punchIn >= currentFrame {
+                doc.audioTimeline.punchInFrame = max(currentFrame - 48, 0)
+            }
+            return true
+        }
+        updateAudioControls()
+    }
+
+    @objc private func loopRecordToggled() {
+        let value = loopRecordCheckbox.state == .on
+        applyAudioEdit { doc in
+            doc.audioTimeline.loopRecord = value
+            return true
+        }
+        updateAudioControls()
+    }
+
+    private func updateFxControls() {
+        let wasUpdating = isUpdatingControls
+        isUpdatingControls = true
+        let chain = currentFxChain()
+        fxChainPopup.removeAllItems()
+        if chain.isEmpty {
+            fxChainPopup.addItem(withTitle: "(no effects)")
+        } else {
+            for effect in chain {
+                fxChainPopup.addItem(withTitle:
+                    (effect.isBypassed ? "○ " : "● ") + effect.name)
+            }
+            if let effect = selectedEffect,
+               let index = chain.firstIndex(where: { $0.id == effect.id }) {
+                fxChainPopup.selectItem(at: index)
+                selectedEffectID = effect.id
+            }
+        }
+        let effect = selectedEffect
+        fxBypassCheckbox.state = effect?.isBypassed == true ? .on : .off
+        fxBypassCheckbox.isEnabled = effect != nil
+        let specs = effect.map {
+            TwoDAudioEffectSpec.parameters(for: $0.kind)
+        } ?? []
+        for index in fxParamRows.indices {
+            if specs.indices.contains(index), let effect {
+                fxParamRows[index].isHidden = false
+                let spec = specs[index]
+                fxParamLabels[index].stringValue = spec.label
+                let value = effect.param(spec.key)
+                fxParamSliders[index].doubleValue = Double(
+                    (value - spec.minimum)
+                        / max(spec.maximum - spec.minimum, 0.0001)) * 1000
+                fxParamValueLabels[index].stringValue = formatFxParam(
+                    value, unit: spec.unit)
+                fxParamSliders[index].toolTip =
+                    "\(effect.name) — \(spec.label)"
+            } else {
+                fxParamRows[index].isHidden = true
+            }
+        }
+        if fxStatusLabel.stringValue.isEmpty {
+            fxStatusLabel.stringValue = chain.isEmpty
+                ? "No effects on this chain yet. Apply a preset or Add an effect."
+                : "\(chain.count) effect(s) in chain; signal flows in list order. Preview and export use identical DSP."
+        }
+        loudnessPopup.selectItem(at:
+            TwoDAudioLoudnessTarget.allCases.firstIndex(
+                of: document.audioTimeline.loudnessTarget) ?? 0)
+        if let track = selectedAudioTrack {
+            duckCheckbox.state = track.ducking.isEnabled ? .on : .off
+            duckAmountSlider.doubleValue = Double(track.ducking.amountDB)
+            duckAmountLabel.stringValue =
+                "\(Int(track.ducking.amountDB.rounded())) dB"
+        }
+        if let clip = selectedAudioClip {
+            clipRateSlider.doubleValue = Double(clip.playbackRate) * 100
+            clipRateLabel.stringValue = String(
+                format: "%.2f×", clip.playbackRate)
+            clipPitchSlider.doubleValue = Double(clip.pitchSemitones)
+            clipPitchLabel.stringValue = String(
+                format: "%+.0f st", clip.pitchSemitones)
+            takePopup.removeAllItems()
+            if clip.takes.isEmpty {
+                takePopup.addItem(withTitle: "(no takes)")
+            } else {
+                for take in clip.takes {
+                    takePopup.addItem(withTitle:
+                        (take.id == clip.activeTakeID ? "● " : "")
+                            + take.name)
+                }
+                if let active = clip.activeTakeID,
+                   let index = clip.takes.firstIndex(
+                    where: { $0.id == active }) {
+                    takePopup.selectItem(at: index)
+                }
+            }
+        } else {
+            takePopup.removeAllItems()
+            takePopup.addItem(withTitle: "(no clip)")
+        }
+        clipRateSlider.isEnabled = selectedAudioClip != nil
+        clipPitchSlider.isEnabled = selectedAudioClip != nil
+        loopRecordCheckbox.state =
+            document.audioTimeline.loopRecord ? .on : .off
+        isUpdatingControls = wasUpdating
     }
 
     // MARK: WAV mixdown export
@@ -1913,6 +2535,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     + String(
                         format: "\nPeak %.2f (%.1f dBFS)",
                         result.peak, TwoDAudioMix.decibels(linear: result.peak))
+                    + (result.loudness.map {
+                        "\nLoudness: \($0.summary)"
+                    } ?? "")
                     + (result.clippedSamples > 0
                         ? "\n\(result.clippedSamples) samples clipped — "
                             + "lower volumes or enable Normalize."
@@ -2005,6 +2630,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             cuePopup.addItem(withTitle: "f\(marker.frame) · \(marker.name)")
         }
         isUpdatingControls = wasUpdating
+        updateFxControls()
         updateAudioLabels()
         if !audioRecorder.isRecording, countInTimer == nil {
             let status = TwoDMovieAudioStatus.resolve(
@@ -2451,6 +3077,153 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         audioStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(
             StudioTheme.sectionCard(title: "Audio", content: audioStack))
+
+        // Audio Effects card (0.25.0): insert rack for clip/track/
+        // master, presets, automation, ducking, pitch/time,
+        // mastering, takes/comping and punch recording.
+        for popup in [fxTargetPopup, fxPresetPopup, fxAddPopup,
+                      fxChainPopup, loudnessPopup, takePopup] {
+            StudioTheme.stylePopup(popup)
+            popup.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        }
+        fxTargetPopup.addItems(withTitles: ["Clip", "Track", "Master"])
+        fxTargetPopup.selectItem(at: 1)
+        fxTargetPopup.target = self
+        fxTargetPopup.action = #selector(fxTargetChanged)
+        fxTargetPopup.toolTip = "Which insert chain to edit: selected clip, selected track, or master bus"
+        fxPresetPopup.addItems(withTitles: TwoDAudioPresets.all.map(\.name))
+        fxPresetPopup.target = self
+        fxPresetPopup.action = #selector(fxPresetChanged)
+        fxPresetPopup.toolTip = "Effect preset chains (Dialogue Clean, Radio Guard, Concrete Hall…)"
+        fxAddPopup.addItems(withTitles:
+            TwoDAudioEffectKind.allCases.map(\.displayName))
+        fxAddPopup.toolTip = "Effect to add to the chain"
+        fxChainPopup.target = self
+        fxChainPopup.action = #selector(fxChainChanged)
+        fxChainPopup.toolTip = "Effects in the chain, in order (signal flows top to bottom)"
+        StudioTheme.styleCheckbox(fxBypassCheckbox)
+        fxBypassCheckbox.target = self
+        fxBypassCheckbox.action = #selector(fxBypassChanged)
+        fxBypassCheckbox.toolTip = "Bypass the selected effect (A/B compare)"
+        for (index, slider) in fxParamSliders.enumerated() {
+            slider.target = self
+            slider.action = #selector(fxParamChanged(_:))
+            slider.isContinuous = true
+            slider.tag = index
+            StudioTheme.styleSlider(slider)
+            fxParamLabels[index].font = NSFont.systemFont(ofSize: 10)
+            fxParamLabels[index].textColor = StudioTheme.textSecondary
+            fxParamValueLabels[index].font = NSFont.systemFont(ofSize: 10)
+            fxParamValueLabels[index].textColor = StudioTheme.textPrimary
+            let row = NSStackView(views: [
+                fxParamLabels[index], slider, fxParamValueLabels[index]])
+            row.orientation = .horizontal
+            row.spacing = StudioTheme.spacingS
+            fxParamLabels[index].widthAnchor
+                .constraint(equalToConstant: 86).isActive = true
+            fxParamValueLabels[index].widthAnchor
+                .constraint(equalToConstant: 52).isActive = true
+            fxParamRows.append(row)
+        }
+        fxStatusLabel.font = NSFont.systemFont(ofSize: 10)
+        fxStatusLabel.textColor = StudioTheme.textSecondary
+        fxStatusLabel.lineBreakMode = .byWordWrapping
+        fxStatusLabel.maximumNumberOfLines = 3
+        loudnessPopup.addItems(withTitles:
+            TwoDAudioLoudnessTarget.allCases.map(\.displayName))
+        loudnessPopup.target = self
+        loudnessPopup.action = #selector(loudnessTargetChanged)
+        loudnessPopup.toolTip = "LUFS mastering target for movie/WAV export (true-peak ceiling included)"
+        StudioTheme.styleCheckbox(duckCheckbox)
+        duckCheckbox.target = self
+        duckCheckbox.action = #selector(duckChanged)
+        duckCheckbox.toolTip = "Dip this track automatically under dialogue (music/ambience beds)"
+        duckAmountSlider.target = self
+        duckAmountSlider.action = #selector(duckChanged)
+        duckAmountSlider.isContinuous = true
+        StudioTheme.styleSlider(duckAmountSlider)
+        duckAmountSlider.toolTip = "How far the track dips under dialogue"
+        for slider in [clipRateSlider, clipPitchSlider] {
+            slider.target = self
+            slider.action = #selector(clipRatePitchChanged(_:))
+            slider.isContinuous = true
+            StudioTheme.styleSlider(slider)
+        }
+        clipRateSlider.toolTip = "Time-stretch: clip speed without pitch change"
+        clipPitchSlider.toolTip = "Pitch shift in semitones without changing duration"
+        StudioTheme.styleCheckbox(spectrogramCheckbox)
+        spectrogramCheckbox.target = self
+        spectrogramCheckbox.action = #selector(spectrogramToggled)
+        spectrogramCheckbox.toolTip = "Show the selected clip as a spectrogram instead of a waveform"
+        takePopup.toolTip = "Recorded takes for the selected clip"
+        StudioTheme.styleCheckbox(loopRecordCheckbox)
+        loopRecordCheckbox.target = self
+        loopRecordCheckbox.action = #selector(loopRecordToggled)
+        loopRecordCheckbox.toolTip = "Loop-record takes inside the punch region; comp the best parts"
+        var fxViews: [NSView] = [
+            labeledControl("Chain", fxTargetPopup),
+            labeledControl("Preset", fxPresetPopup),
+            makeToolbarRow([
+                makeButton("Apply Preset", symbol: "wand.and.stars",
+                           #selector(applyFxPresetAction), iconOnly: false),
+                makeButton("Clear Chain", symbol: "xmark.circle",
+                           #selector(clearFxChainAction), iconOnly: false),
+            ]),
+            labeledControl("Add Effect", fxAddPopup),
+            makeToolbarRow([
+                makeButton("Add", symbol: "plus",
+                           #selector(addFxAction), iconOnly: false),
+                makeButton("Remove", symbol: "minus",
+                           #selector(removeFxAction), iconOnly: false),
+                makeButton("Up", symbol: "chevron.up",
+                           #selector(moveFxUpAction)),
+                makeButton("Down", symbol: "chevron.down",
+                           #selector(moveFxDownAction)),
+            ]),
+            labeledControl("In Chain", fxChainPopup),
+            fxBypassCheckbox,
+        ]
+        fxViews.append(contentsOf: fxParamRows)
+        fxViews.append(contentsOf: [
+            makeButton("Capture Noise Print at Playhead",
+                       symbol: "waveform.badge.magnifyingglass",
+                       #selector(captureNoisePrintAction), iconOnly: false),
+            fxStatusLabel,
+            labeledControl("Mastering", loudnessPopup),
+            duckCheckbox,
+            sliderRow("Duck Amt", duckAmountSlider, duckAmountLabel),
+            sliderRow("Clip Speed", clipRateSlider, clipRateLabel),
+            sliderRow("Clip Pitch", clipPitchSlider, clipPitchLabel),
+            makeToolbarRow([
+                makeButton("Volume Key", symbol: "diamond",
+                           #selector(addAutomationKeyAction), iconOnly: false),
+                makeButton("Pan Key", symbol: "diamond.fill",
+                           #selector(addPanAutomationKeyAction), iconOnly: false),
+            ]),
+            StudioTheme.caption("Automation keys land at the playhead on the Clip/Track chain target; curves draw over the audio strip (amber volume, cyan pan)"),
+            spectrogramCheckbox,
+            labeledControl("Takes", takePopup),
+            makeToolbarRow([
+                makeButton("Use Take", symbol: "checkmark.circle",
+                           #selector(useTakeAction), iconOnly: false),
+                makeButton("Comp From Playhead", symbol: "scissors",
+                           #selector(compFromPlayheadAction), iconOnly: false),
+            ]),
+            makeToolbarRow([
+                makeButton("Punch In", symbol: "arrow.right.to.line",
+                           #selector(setPunchInAction), iconOnly: false),
+                makeButton("Punch Out", symbol: "arrow.left.to.line",
+                           #selector(setPunchOutAction), iconOnly: false),
+            ]),
+            loopRecordCheckbox,
+            StudioTheme.caption("AU plugins are not hosted yet (offline-render parity); the built-in rack covers EQ/dynamics/reverb/delay/denoise/mastering"),
+        ])
+        let fxStack = NSStackView(views: fxViews)
+        fxStack.orientation = .vertical
+        fxStack.alignment = .leading
+        fxStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(
+            StudioTheme.sectionCard(title: "Audio Effects", content: fxStack))
 
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true

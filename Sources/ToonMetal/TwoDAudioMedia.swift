@@ -29,6 +29,8 @@ public enum TwoDAudioMedia {
         public var clippedSamples: Int
         public var durationSeconds: Double
         public var status: TwoDMovieAudioStatus
+        /// Loudness measurement of the written mix (0.25.0).
+        public var loudness: TwoDAudioLoudnessReport?
     }
 
     public static func resolveURL(
@@ -121,16 +123,21 @@ public enum TwoDAudioMedia {
         let track: TwoDAudioTrack
         let clip: TwoDAudioClip
         let file: AVAudioFile
+        /// Clip-relative frame range this file sounds for (comp
+        /// segments); nil = whole clip.
+        let offsetRange: Range<Int>?
         var nativeRate: Double { file.processingFormat.sampleRate }
         var channelCount: Int { max(Int(file.processingFormat.channelCount), 1) }
 
-        init?(track: TwoDAudioTrack, clip: TwoDAudioClip, url: URL) {
+        init?(track: TwoDAudioTrack, clip: TwoDAudioClip, url: URL,
+              offsetRange: Range<Int>? = nil) {
             guard let file = try? AVAudioFile(forReading: url) else {
                 return nil
             }
             self.track = track
             self.clip = clip
             self.file = file
+            self.offsetRange = offsetRange
         }
 
         /// Interleaved stereo native-rate samples for a source range.
@@ -175,12 +182,40 @@ public enum TwoDAudioMedia {
         for track in document.audioTimeline.tracks
         where document.audioTimeline.isTrackAudible(track) {
             for clip in track.clips where !clip.isMuted {
-                guard let url = resolveURL(
-                    path: clip.path, documentDirectory: documentDirectory),
-                      FileManager.default.fileExists(atPath: url.path),
-                      let source = ClipSource(
-                        track: track, clip: clip, url: url) else { continue }
-                sources.append(source)
+                // Comp segments sound from their takes; the rest of
+                // the clip sounds from the main file. Emit one source
+                // per region so the renderer can stage per clip.
+                var regions: [(path: String, range: Range<Int>?)] = []
+                if clip.compSegments.isEmpty {
+                    regions.append((clip.path, nil))
+                } else {
+                    var cursor = 0
+                    for segment in clip.compSegments.sorted(
+                        by: { $0.startOffsetFrames < $1.startOffsetFrames }) {
+                        if segment.startOffsetFrames > cursor {
+                            regions.append((clip.path,
+                                            cursor..<segment.startOffsetFrames))
+                        }
+                        if let take = clip.takes.first(
+                            where: { $0.id == segment.takeID }) {
+                            regions.append((take.path,
+                                            segment.startOffsetFrames..<segment.endOffsetFrames))
+                        }
+                        cursor = max(cursor, segment.endOffsetFrames)
+                    }
+                    if cursor < clip.durationFrames {
+                        regions.append((clip.path, cursor..<clip.durationFrames))
+                    }
+                }
+                for region in regions {
+                    guard let url = resolveURL(
+                        path: region.path, documentDirectory: documentDirectory),
+                          FileManager.default.fileExists(atPath: url.path),
+                          let source = ClipSource(
+                            track: track, clip: clip, url: url,
+                            offsetRange: region.range) else { continue }
+                    sources.append(source)
+                }
             }
         }
         return sources
@@ -214,53 +249,169 @@ public enum TwoDAudioMedia {
         sampleRange: Range<Int>
     ) -> [Float] {
         let count = max(sampleRange.count, 0)
+        guard count > 0, fps > 0 else {
+            return [Float](repeating: 0, count: count * 2)
+        }
+        // Context warm-up: render extra audio before the chunk so
+        // stateful effects (reverb/delay/compressor) match a
+        // continuous render, then crop. Preview == export.
+        let contextSamples = timeline.hasActiveProcessing
+            ? Int(min(timeline.processingContextSeconds + 0.25, 4.25)
+                * sampleRate)
+            : 0
+        let extended = (sampleRange.lowerBound - contextSamples)
+            ..<sampleRange.upperBound
+        let extendedCount = extended.count
+        let samplesPerFrame = sampleRate / fps
+
+        // Stage 1: per-clip buffers (clip gain/fade/pan/automation,
+        // pitch/time compensation, clip effect chain).
+        // Stage 2: per-track sum + track automation/pan + track chain.
+        // Stage 3: ducking from the dialogue sidechain.
+        // Stage 4: master volume + master chain.
+        var trackBuffers: [UUID: [Float]] = [:]
+        var dialogueSidechain = [Float](repeating: 0, count: extendedCount * 2)
+
+        // Dialogue first so its sidechain exists for ducking.
+        let orderedTracks = timeline.tracks.sorted {
+            ($0.kind == .dialogue ? 0 : 1) < ($1.kind == .dialogue ? 0 : 1)
+        }
+        for track in orderedTracks where timeline.isTrackAudible(track) {
+            var trackBuffer = [Float](repeating: 0, count: extendedCount * 2)
+            for clip in track.clips where !clip.isMuted {
+                let clipSources = sources.filter {
+                    $0.track.id == track.id && $0.clip.id == clip.id
+                }
+                guard !clipSources.isEmpty else { continue }
+                var clipBuffer = renderClipRaw(
+                    clip: clip, sources: clipSources, fps: fps,
+                    startFrame: startFrame, sampleRange: extended)
+                // Pitch without speed + time-stretch pitch compensation.
+                let compensation = clip.pitchSemitones
+                    - 12 * Float(log2(Double(max(clip.playbackRate, 0.01))))
+                if abs(compensation) > 0.01 {
+                    clipBuffer = TwoDAudioDSP.pitchShift(
+                        clipBuffer, semitones: compensation, mix: 1,
+                        sampleRate: sampleRate)
+                }
+                if clip.effects.hasActiveEffects {
+                    clipBuffer = TwoDAudioDSP.processChain(
+                        clipBuffer, effects: clip.effects,
+                        sampleRate: sampleRate, fps: fps).buffer
+                }
+                for index in trackBuffer.indices {
+                    trackBuffer[index] += clipBuffer[index]
+                }
+            }
+            // Track automation + pan (balance law around center).
+            for index in 0..<extendedCount {
+                let outputSample = extended.lowerBound + index
+                let timelineFrame = startFrame + Int(
+                    (Double(outputSample) / samplesPerFrame).rounded(.down))
+                let volume = track.automatedVolume(
+                    atTimelineFrame: timelineFrame)
+                let pan = TwoDAudioMix.panGains(
+                    pan: track.automatedPan(atTimelineFrame: timelineFrame))
+                let center = Float(0.70710678)
+                trackBuffer[index * 2] *= volume * pan.left / center
+                trackBuffer[index * 2 + 1] *= volume * pan.right / center
+            }
+            if track.effects.hasActiveEffects {
+                trackBuffer = TwoDAudioDSP.processChain(
+                    trackBuffer, effects: track.effects,
+                    sampleRate: sampleRate, fps: fps).buffer
+            }
+            if track.kind == .dialogue {
+                for index in dialogueSidechain.indices {
+                    dialogueSidechain[index] += trackBuffer[index]
+                }
+            }
+            trackBuffers[track.id] = trackBuffer
+        }
+
+        var output = [Float](repeating: 0, count: extendedCount * 2)
+        for track in timeline.tracks where timeline.isTrackAudible(track) {
+            guard var trackBuffer = trackBuffers[track.id] else { continue }
+            if track.ducking.isEnabled, track.kind != .dialogue {
+                let gains = TwoDAudioDSP.duckingGains(
+                    sidechain: dialogueSidechain, ducking: track.ducking,
+                    sampleRate: sampleRate)
+                for frame in 0..<extendedCount {
+                    trackBuffer[frame * 2] *= gains[frame]
+                    trackBuffer[frame * 2 + 1] *= gains[frame]
+                }
+            }
+            for index in output.indices {
+                output[index] += trackBuffer[index] * timeline.masterVolume
+            }
+        }
+        if timeline.masterEffects.hasActiveEffects {
+            output = TwoDAudioDSP.processChain(
+                output, effects: timeline.masterEffects,
+                sampleRate: sampleRate, fps: fps).buffer
+        }
+        // Crop the context warm-up.
+        let cropStart = contextSamples * 2
+        return Array(output[cropStart..<(cropStart + count * 2)])
+    }
+
+    /// Raw clip audio (source regions incl. comp takes, loop/trim/
+    /// rate mapping, clip volume/automation/fade/pan) for a sample
+    /// range relative to `startFrame`. No track/master processing.
+    private static func renderClipRaw(
+        clip: TwoDAudioClip, sources: [ClipSource], fps: Double,
+        startFrame: Int, sampleRange: Range<Int>
+    ) -> [Float] {
+        let count = max(sampleRange.count, 0)
         var output = [Float](repeating: 0, count: count * 2)
         guard count > 0, fps > 0 else { return output }
         let samplesPerFrame = sampleRate / fps
+        let rate = Double(max(clip.playbackRate, 0.01))
+        let effectiveDuration = clip.loop
+            ? clip.durationFrames
+            : min(clip.durationFrames,
+                  Int(Double(clip.segmentFrames) / rate))
         for source in sources {
-            let clip = source.clip
-            let effectiveDuration = clip.loop
-                ? clip.durationFrames
-                : min(clip.durationFrames, clip.segmentFrames)
-            // Overlap of this clip with the chunk, in output samples.
+            let regionStart = source.offsetRange?.lowerBound ?? 0
+            let regionEnd = min(source.offsetRange?.upperBound
+                ?? effectiveDuration, effectiveDuration)
+            guard regionEnd > regionStart else { continue }
             let clipStartSample = Int(
-                (Double(clip.startFrame - startFrame) * samplesPerFrame)
-                    .rounded())
+                (Double(clip.startFrame + regionStart - startFrame)
+                    * samplesPerFrame).rounded())
             let clipEndSample = Int(
-                (Double(clip.startFrame + effectiveDuration - startFrame)
+                (Double(clip.startFrame + regionEnd - startFrame)
                     * samplesPerFrame).rounded())
             let overlapStart = max(sampleRange.lowerBound, clipStartSample)
             let overlapEnd = min(sampleRange.upperBound, clipEndSample)
             guard overlapEnd > overlapStart else { continue }
 
-            // Split the overlap into runs where the source position
-            // is continuous (loop wraps start a new run).
             var runStart = overlapStart
             while runStart < overlapEnd {
-                let offsetFrames = Double(runStart - clipStartSample)
-                    / samplesPerFrame
+                let offsetFrames = Double(regionStart)
+                    + Double(runStart - clipStartSample) / samplesPerFrame
                 let segment = Double(clip.segmentFrames)
                 let positionInSegment: Double
                 var runEnd = overlapEnd
                 if clip.loop {
                     positionInSegment = (Double(clip.loopPhaseFrames)
-                        + offsetFrames).truncatingRemainder(dividingBy: segment)
-                    let framesToWrap = segment - positionInSegment
+                        + offsetFrames * rate)
+                        .truncatingRemainder(dividingBy: segment)
+                    let framesToWrap = (segment - positionInSegment) / rate
                     let wrapSample = runStart
                         + Int((framesToWrap * samplesPerFrame).rounded())
                     runEnd = min(overlapEnd, max(wrapSample, runStart + 1))
                 } else {
-                    positionInSegment = offsetFrames
+                    positionInSegment = offsetFrames * rate
                 }
                 let sourceStartFrame = Double(clip.trimInFrames)
                     + positionInSegment
                 let runSamples = runEnd - runStart
-                // Native-rate slice covering the run (+1 for interp).
                 let nativeStart = Int64(
                     (sourceStartFrame / fps * source.nativeRate).rounded(.down))
                 let nativeCount = Int(
-                    (Double(runSamples) / sampleRate * source.nativeRate)
-                        .rounded(.up)) + 2
+                    (Double(runSamples) / sampleRate * rate
+                        * source.nativeRate).rounded(.up)) + 2
                 let slice = source.readStereo(
                     startSample: nativeStart, count: nativeCount)
                 let sliceStartSeconds = Double(nativeStart) / source.nativeRate
@@ -268,12 +419,15 @@ public enum TwoDAudioMedia {
                     let outputSample = runStart + index
                     let timelineFrame = startFrame + Int(
                         (Double(outputSample) / samplesPerFrame).rounded(.down))
-                    let gains = TwoDAudioMix.gains(
-                        timeline: timeline, track: source.track,
-                        clip: clip, atFrame: timelineFrame)
-                    if gains.left == 0, gains.right == 0 { continue }
+                    guard clip.contains(frame: timelineFrame) else { continue }
+                    let gain = clip.automatedVolume(
+                        atTimelineFrame: timelineFrame)
+                        * clip.fadeGain(atTimelineFrame: timelineFrame)
+                    if gain == 0 { continue }
+                    let pan = TwoDAudioMix.panGains(
+                        pan: clip.automatedPan(atTimelineFrame: timelineFrame))
                     let sourceSeconds = sourceStartFrame / fps
-                        + Double(index) / sampleRate
+                        + Double(index) / sampleRate * rate
                     let nativePosition = (sourceSeconds - sliceStartSeconds)
                         * source.nativeRate
                     let base = Int(nativePosition.rounded(.down))
@@ -285,8 +439,8 @@ public enum TwoDAudioMedia {
                         + (slice[(base + 1) * 2 + 1] - slice[base * 2 + 1])
                         * fraction
                     let outIndex = (outputSample - sampleRange.lowerBound) * 2
-                    output[outIndex] += left * gains.left
-                    output[outIndex + 1] += right * gains.right
+                    output[outIndex] += left * gain * pan.left
+                    output[outIndex + 1] += right * gain * pan.right
                 }
                 runStart = runEnd
             }
@@ -299,22 +453,36 @@ public enum TwoDAudioMedia {
     /// provider must be deterministic (it is called twice).
     private static func writeWAV(
         to url: URL, totalSamples: Int, normalize: Bool,
+        loudnessTarget: TwoDAudioLoudnessTarget = .none,
         chunkProvider: (Range<Int>) -> [Float]
-    ) throws -> (peak: Float, appliedGain: Float, clipped: Int) {
+    ) throws -> (peak: Float, appliedGain: Float, clipped: Int,
+                 loudness: TwoDAudioLoudnessReport) {
         let chunkSamples = Int(sampleRate)
         var peak: Float = 0
-        if normalize {
+        var gain: Float = 1
+        var measuredReport: TwoDAudioLoudnessReport?
+        if normalize || loudnessTarget != .none {
+            // Measure pass (deterministic provider), then write pass
+            // with peak-normalize or LUFS mastering gain.
+            let meter = TwoDAudioLoudnessMeter(sampleRate: sampleRate)
             var start = 0
             while start < totalSamples {
                 let range = start..<min(start + chunkSamples, totalSamples)
-                for value in chunkProvider(range) {
-                    peak = max(peak, abs(value))
-                }
+                let chunk = chunkProvider(range)
+                meter.feed(chunk)
+                for value in chunk { peak = max(peak, abs(value)) }
                 start = range.upperBound
             }
+            measuredReport = meter.report
+            if loudnessTarget != .none {
+                gain = TwoDAudioMix.linear(decibels:
+                    TwoDAudioLoudnessMeter.masteringGainDB(
+                        report: meter.report, target: loudnessTarget))
+            } else {
+                gain = TwoDAudioMix.normalizeGain(peak: peak, targetDBFS: -1)
+            }
         }
-        let gain = normalize
-            ? TwoDAudioMix.normalizeGain(peak: peak, targetDBFS: -1) : 1
+        let writeMeter = TwoDAudioLoudnessMeter(sampleRate: sampleRate)
 
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -332,6 +500,7 @@ public enum TwoDAudioMedia {
             if !normalize {
                 for value in chunk { peak = max(peak, abs(value)) }
             }
+            writeMeter.feed(chunk.map { $0 * gain })
             var data = Data(capacity: chunk.count * 2)
             for value in chunk {
                 let scaled = value * gain
@@ -346,7 +515,10 @@ public enum TwoDAudioMedia {
         try handle.seek(toOffset: 0)
         try handle.write(contentsOf: wavHeader(
             dataBytes: totalSamples * 2 * 2))
-        return (peak, gain, clipped)
+        var report = writeMeter.report
+        report.appliedGainDB = TwoDAudioMix.decibels(linear: gain)
+        _ = measuredReport
+        return (peak, gain, clipped, report)
     }
 
     private static func wavHeader(dataBytes: Int) -> Data {
@@ -385,7 +557,8 @@ public enum TwoDAudioMedia {
         frameCount: Int,
         to url: URL,
         normalize: Bool? = nil,
-        masterVolumeOverride: Float? = nil
+        masterVolumeOverride: Float? = nil,
+        loudnessTargetOverride: TwoDAudioLoudnessTarget? = nil
     ) throws -> MixdownResult {
         var timeline = document.audioTimeline
         if let masterVolumeOverride {
@@ -397,7 +570,8 @@ public enum TwoDAudioMedia {
             Int((Double(frameCount) / document.fps * sampleRate).rounded()), 0)
         let result = try writeWAV(
             to: url, totalSamples: totalSamples,
-            normalize: normalize ?? timeline.normalizeOnExport
+            normalize: normalize ?? timeline.normalizeOnExport,
+            loudnessTarget: loudnessTargetOverride ?? timeline.loudnessTarget
         ) { range in
             renderChunk(
                 timeline: timeline, fps: document.fps, sources: sources,
@@ -408,7 +582,8 @@ public enum TwoDAudioMedia {
             clippedSamples: result.clipped,
             durationSeconds: Double(totalSamples) / sampleRate,
             status: TwoDMovieAudioStatus.resolve(
-                document: document, documentDirectory: documentDirectory))
+                document: document, documentDirectory: documentDirectory),
+            loudness: result.loudness)
     }
 
     /// Export ▾ WAV Mixdown: whole scene, atomic replace.
@@ -435,7 +610,8 @@ public enum TwoDAudioMedia {
                 appliedGain: result.appliedGain,
                 clippedSamples: result.clippedSamples,
                 durationSeconds: result.durationSeconds,
-                status: result.status)
+                status: result.status,
+                loudness: result.loudness)
         } catch {
             TwoDAtomicReplace.discard(temporary)
             throw error
@@ -477,7 +653,8 @@ public enum TwoDAudioMedia {
                 startFrame: scene.document.startFrame,
                 frameCount: Int(
                     Double(frameCount) / fps * scene.document.fps),
-                to: sceneURL, normalize: false)
+                to: sceneURL, normalize: false,
+                loudnessTargetOverride: .none)
             if result.status.hasAudio { audibleScenes += 1 }
             sceneFiles.append(try? AVAudioFile(forReading: sceneURL))
         }
@@ -486,7 +663,8 @@ public enum TwoDAudioMedia {
             Int((Double(plan.totalFrames) / fps * sampleRate).rounded()), 0)
         let samplesPerFrame = sampleRate / fps
         let result = try writeWAV(
-            to: url, totalSamples: totalSamples, normalize: plan.normalize
+            to: url, totalSamples: totalSamples, normalize: plan.normalize,
+            loudnessTarget: plan.loudnessTarget
         ) { range in
             var output = [Float](repeating: 0, count: range.count * 2)
             for scene in plan.scenes {
@@ -542,7 +720,10 @@ public enum TwoDAudioMedia {
                     + (plan.crossfadeFrames > 0
                         ? ", \(plan.crossfadeFrames)-frame cut crossfades"
                         : "")
-                    + (plan.normalize ? ", normalized" : "") + ")"
+                    + (plan.normalize ? ", normalized" : "")
+                    + (plan.loudnessTarget != .none
+                        ? ", mastered to \(plan.loudnessTarget.displayName)"
+                        : "") + ")"
                 : "none (no scene has audible audio; episode is silent)",
             trackCount: scenes.reduce(0) {
                 $0 + $1.document.audioTimeline.tracks
@@ -558,7 +739,8 @@ public enum TwoDAudioMedia {
             url: url, peak: result.peak, appliedGain: result.appliedGain,
             clippedSamples: result.clipped,
             durationSeconds: Double(totalSamples) / sampleRate,
-            status: status)
+            status: status,
+            loudness: result.loudness)
     }
 }
 

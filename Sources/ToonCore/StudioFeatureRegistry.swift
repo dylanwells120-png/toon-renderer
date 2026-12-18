@@ -110,6 +110,23 @@ public enum StudioFeatureRegistry {
         f("audio-markers", "Markers/cues: add, cue list, Prev/Next jump", "Audio", [21]),
         f("audio-normalize", "Loudness normalize + clipping/muted-all Director Check notes", "Audio", [21]),
         f("export-wav", "Export ▾ WAV Mixdown…", "Audio", [21]),
+        // Audio effects suite (0.25.0)
+        f("audio-fx-rack", "Audio Effects rack: clip/track/master insert chains, reorder, bypass", "Audio", [22]),
+        f("audio-fx-eq-dynamics", "Parametric EQ, compressor (GR meter), de-esser, noise gate", "Audio", [22]),
+        f("audio-fx-denoise", "Noise reduction + Capture Noise Print at playhead", "Audio", [22]),
+        f("audio-fx-space", "Reverb (room/hall/cathedral), frame-synced delay/echo", "Audio", [22]),
+        f("audio-fx-voice", "Pitch shift, distortion, telephone/intercom, Radio Guard preset", "Audio", [22]),
+        f("audio-fx-presets", "Effect presets: Dialogue Clean, Concrete Hall, Dream Memory, Archive Tape, System Voice, master chains", "Audio", [22]),
+        f("audio-automation", "Volume/pan automation keys with easing, drawn over the strip", "Audio", [22]),
+        f("audio-ducking", "Auto-duck music/ambience under dialogue", "Audio", [22]),
+        f("audio-pitch-time", "Clip Speed time-stretch (pitch preserved) + Clip Pitch (duration preserved)", "Audio", [22]),
+        f("audio-spectral", "Spectral view (spectrogram) for the selected clip", "Audio", [22]),
+        f("audio-takes-comp", "Take lanes, Use Take, Comp From Playhead", "Audio", [22]),
+        f("audio-punch-loop", "Punch In/Out + loop recording takes", "Audio", [22]),
+        f("audio-mastering", "Master chain + LUFS targets (YouTube -14 / Podcast -16 / Film -23), true-peak ceiling, loudness report", "Audio", [22]),
+        Feature(id: "au-plugins", title: "AU plugin hosting", category: "Audio",
+                lessonIDs: [],
+                excludedReason: "Not shipped: hosting Audio Units with offline-render parity and state recall is planned, not half-built (0.25.0). The built-in effects rack is the supported path."),
         // Copilot
         excluded("copilot-prepare", "AI Copilot Prepare Request package (brief/references/results)", "AI Copilot"),
         excluded("copilot-import", "AI Copilot Import Results on twos", "AI Copilot"),
@@ -175,7 +192,7 @@ public enum StudioFeatureRegistry {
 
     public static var coverageSummary: String {
         "\(coveredCount)/\(required.count) studio features covered by the course"
-            + " (\(excludedFeatures.count) intentionally excluded: copilot/MCP)"
+            + " (\(excludedFeatures.count) intentionally excluded: copilot/MCP/AU hosting)"
     }
 
     public static var coveragePercent: Int {

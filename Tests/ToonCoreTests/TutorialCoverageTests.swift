@@ -41,6 +41,7 @@ final class TutorialCoverageTests: XCTestCase {
         XCTAssertFalse(excluded.isEmpty)
         XCTAssertTrue(excluded.allSatisfy {
             $0.id.hasPrefix("copilot-") || $0.id.hasPrefix("mcp-")
+                || $0.id == "au-plugins"
         })
         XCTAssertTrue(excluded.allSatisfy { $0.excludedReason != nil })
         // No lesson teaches copilot/MCP.

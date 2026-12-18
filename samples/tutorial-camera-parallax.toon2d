@@ -1,14 +1,32 @@
 {
   "audioTimeline" : {
     "assembleCrossfadeFrames" : 12,
+    "loopRecord" : false,
+    "loudnessTarget" : "none",
     "markers" : [
+
+    ],
+    "masterEffects" : [
 
     ],
     "masterVolume" : 1,
     "normalizeOnExport" : false,
     "tracks" : [
       {
+        "automation" : [
+
+        ],
         "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
 
         ],
         "id" : "A0D10000-0000-4000-8000-000000000001",
@@ -20,7 +38,20 @@
         "volume" : 1
       },
       {
+        "automation" : [
+
+        ],
         "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
 
         ],
         "id" : "A0D10000-0000-4000-8000-000000000002",
@@ -32,7 +63,20 @@
         "volume" : 1
       },
       {
+        "automation" : [
+
+        ],
         "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
 
         ],
         "id" : "A0D10000-0000-4000-8000-000000000003",
@@ -44,7 +88,20 @@
         "volume" : 1
       },
       {
+        "automation" : [
+
+        ],
         "clips" : [
+
+        ],
+        "ducking" : {
+          "amountDB" : 8,
+          "attackMs" : 60,
+          "isEnabled" : false,
+          "releaseMs" : 450,
+          "thresholdDB" : -32
+        },
+        "effects" : [
 
         ],
         "id" : "A0D10000-0000-4000-8000-000000000004",

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 #if canImport(ImageIO) && canImport(CoreGraphics)
 import CoreGraphics
@@ -107,7 +110,7 @@ final class FakeHordeServer: @unchecked Sendable {
         lock.lock()
         stopped = true
         lock.unlock()
-        shutdown(serverFD, SHUT_RDWR)
+        shutdown(serverFD, Int32(SHUT_RDWR))
         close(serverFD)
     }
 

@@ -948,6 +948,7 @@ public enum TwoDLookMedia {
         crossfadeFrames: Int = 12,
         masterVolume: Float = 1,
         normalize: Bool = false,
+        loudnessTarget: TwoDAudioLoudnessTarget = .none,
         overwrite: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
     ) throws -> EpisodeExport {
@@ -974,7 +975,8 @@ public enum TwoDLookMedia {
                 $0.document.endFrame - $0.document.startFrame + 1
             },
             crossfadeFrames: crossfadeFrames,
-            masterVolume: masterVolume, normalize: normalize)
+            masterVolume: masterVolume, normalize: normalize,
+            loudnessTarget: loudnessTarget)
         let anySceneAudio = audioURL != nil || scenes.contains {
             TwoDMovieAudioStatus.resolve(
                 document: $0.document,

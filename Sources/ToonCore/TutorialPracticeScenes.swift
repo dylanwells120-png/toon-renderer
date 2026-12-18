@@ -392,6 +392,54 @@ public enum TutorialPracticeScenes {
         audio.masterVolume = 0.9
         audio.normalizeOnExport = true
         audio.assembleCrossfadeFrames = 12
+        // Effects-suite practice (0.25.0, Lesson 22): Dialogue Clean
+        // on Dialogue, Music Bed + auto-duck + volume automation on
+        // Music, Concrete Hall on Ambience, master glue + limiter,
+        // YouTube LUFS mastering, punch region for loop takes.
+        func presetChain(_ id: String, seedOffset: Int) -> [TwoDAudioEffect] {
+            guard let preset = TwoDAudioPresets.preset(id: id) else { return [] }
+            return preset.effects.enumerated().map { index, effect in
+                TwoDAudioEffect(
+                    id: uuid(seed, seedOffset + index), kind: effect.kind,
+                    name: effect.name, params: effect.params)
+            }
+        }
+        for index in audio.tracks.indices {
+            switch audio.tracks[index].kind {
+            case .dialogue:
+                audio.tracks[index].effects = presetChain(
+                    "dialogue-clean", seedOffset: 810)
+            case .music:
+                audio.tracks[index].effects = presetChain(
+                    "music-bed", seedOffset: 820)
+                audio.tracks[index].ducking = TwoDAudioDucking(
+                    isEnabled: true, amountDB: 8)
+                audio.tracks[index].automation = [
+                    TwoDAudioAutomationLane(
+                        id: uuid(seed, 830), parameter: .volume,
+                        points: [
+                            TwoDAudioAutomationPoint(
+                                id: uuid(seed, 831), frame: 0, value: 0.4,
+                                easing: .easeInOut),
+                            TwoDAudioAutomationPoint(
+                                id: uuid(seed, 832), frame: 72, value: 0.85,
+                                easing: .easeInOut),
+                            TwoDAudioAutomationPoint(
+                                id: uuid(seed, 833), frame: 95, value: 0.5),
+                        ]),
+                ]
+            case .ambience:
+                audio.tracks[index].effects = presetChain(
+                    "concrete-hall", seedOffset: 840)
+            case .sfx, .custom:
+                break
+            }
+        }
+        audio.masterEffects = presetChain("master-youtube", seedOffset: 850)
+        audio.loudnessTarget = .youtube
+        audio.punchInFrame = 0
+        audio.punchOutFrame = 48
+        audio.loopRecord = true
         audio.markers = [
             TwoDAudioMarker(
                 id: uuid(seed, 801), name: "Line 1 start", frame: 0),
