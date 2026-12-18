@@ -272,21 +272,32 @@ public enum TwoDFloodFill {
     /// lines by the same amount. Returns nil for a bad seed/buffer.
     public static func region(
         in buffer: TwoDRGBABuffer, seedX: Int, seedY: Int,
-        tolerance: Int = 32, gapClose: Int = 3
+        tolerance: Int = 32, gapClose: Int = 3,
+        threads: Int = TwoDPerformanceSettings.standard.resolvedThreads()
     ) -> [Bool]? {
         guard buffer.isValid,
               let seed = buffer.pixel(x: seedX, y: seedY) else { return nil }
         let width = buffer.width, height = buffer.height
         let tol = max(tolerance, 0)
-        var matching = [Bool](repeating: false, count: width * height)
-        for index in 0..<(width * height) {
-            let i = index * 4
-            matching[index] =
-                abs(Int(buffer.pixels[i]) - Int(seed.0)) <= tol
-                && abs(Int(buffer.pixels[i + 1]) - Int(seed.1)) <= tol
-                && abs(Int(buffer.pixels[i + 2]) - Int(seed.2)) <= tol
-                && abs(Int(buffer.pixels[i + 3]) - Int(seed.3)) <= tol
+        // Tile-parallel matching at full stage resolution (0.14.0),
+        // writing rows directly into the mask (no row copies).
+        let matchingBuffer = UnsafeMutableBufferPointer<Bool>.allocate(
+            capacity: width * height)
+        defer { matchingBuffer.deallocate() }
+        let pixels = buffer.pixels
+        _ = TwoDParallel.map(count: height, threads: threads) { y -> Bool in
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                matchingBuffer.initializeElement(
+                    at: y * width + x,
+                    to: abs(Int(pixels[i]) - Int(seed.0)) <= tol
+                        && abs(Int(pixels[i + 1]) - Int(seed.1)) <= tol
+                        && abs(Int(pixels[i + 2]) - Int(seed.2)) <= tol
+                        && abs(Int(pixels[i + 3]) - Int(seed.3)) <= tol)
+            }
+            return true
         }
+        let matching = Array(UnsafeBufferPointer(matchingBuffer))
         let gap = min(max(gapClose, 0), 32)
         // Dilate the barrier (non-matching) to seal gaps, but never
         // seal over the seed itself.
@@ -331,12 +342,17 @@ public enum TwoDFloodFill {
         return region
     }
 
-    /// Chebyshev dilation by `radius` (square kernel), two passes.
-    static func dilate(_ mask: [Bool], width: Int, height: Int, radius: Int) -> [Bool] {
+    /// Chebyshev dilation by `radius` (square kernel), two
+    /// tile-parallel passes (rows, then columns).
+    static func dilate(
+        _ mask: [Bool], width: Int, height: Int, radius: Int,
+        threads: Int = TwoDPerformanceSettings.standard.resolvedThreads()
+    ) -> [Bool] {
         guard radius > 0 else { return mask }
-        var horizontal = [Bool](repeating: false, count: width * height)
-        for y in 0..<height {
-            // Sliding window count for O(w) per row.
+        let horizontalBuffer = UnsafeMutableBufferPointer<Bool>.allocate(
+            capacity: width * height)
+        defer { horizontalBuffer.deallocate() }
+        _ = TwoDParallel.map(count: height, threads: threads) { y -> Bool in
             var count = 0
             for x in 0..<width {
                 if x == 0 {
@@ -345,11 +361,18 @@ public enum TwoDFloodFill {
                     if x + radius < width, mask[y * width + x + radius] { count += 1 }
                     if x - radius - 1 >= 0, mask[y * width + x - radius - 1] { count -= 1 }
                 }
-                horizontal[y * width + x] = count > 0
+                horizontalBuffer.initializeElement(
+                    at: y * width + x, to: count > 0)
             }
+            return true
         }
-        var result = [Bool](repeating: false, count: width * height)
-        for x in 0..<width {
+        let horizontal = Array(UnsafeBufferPointer(horizontalBuffer))
+        // Vertical pass writes columns directly into the result
+        // (each column owned by one worker; no transpose copy).
+        let resultBuffer = UnsafeMutableBufferPointer<Bool>.allocate(
+            capacity: width * height)
+        defer { resultBuffer.deallocate() }
+        _ = TwoDParallel.map(count: width, threads: threads) { x -> Bool in
             var count = 0
             for y in 0..<height {
                 if y == 0 {
@@ -358,10 +381,11 @@ public enum TwoDFloodFill {
                     if y + radius < height, horizontal[(y + radius) * width + x] { count += 1 }
                     if y - radius - 1 >= 0, horizontal[(y - radius - 1) * width + x] { count -= 1 }
                 }
-                result[y * width + x] = count > 0
+                resultBuffer.initializeElement(at: y * width + x, to: count > 0)
             }
+            return true
         }
-        return result
+        return Array(UnsafeBufferPointer(resultBuffer))
     }
 }
 
@@ -525,11 +549,20 @@ public struct TwoDFXSettings: Codable, Equatable, Sendable {
     public var color: Vec4
     public var seed: UInt32
     public var amountKeyframes: [TwoDFXAmountKeyframe]
+    /// Shadow Wipe sweep length in frames when it cycles on its own
+    /// (0.14.0: was a fixed 192). Ignored when position keys exist.
+    public var cycleFrames: Int
+    /// Shadow Wipe edge position keys (0 = shadow covers the stage
+    /// from the left, 1 = swept fully past). When present they drive
+    /// the sweep directly — no cycle.
+    public var positionKeyframes: [TwoDFXAmountKeyframe]
 
     public init(
         kind: TwoDFXKind, amount: Float = 0.6, speed: Float = 1,
         color: Vec4? = nil, seed: UInt32 = 7,
-        amountKeyframes: [TwoDFXAmountKeyframe] = []
+        amountKeyframes: [TwoDFXAmountKeyframe] = [],
+        cycleFrames: Int = 192,
+        positionKeyframes: [TwoDFXAmountKeyframe] = []
     ) {
         self.kind = kind
         self.amount = amount
@@ -537,21 +570,74 @@ public struct TwoDFXSettings: Codable, Equatable, Sendable {
         self.color = color ?? kind.defaultColor
         self.seed = seed
         self.amountKeyframes = amountKeyframes
+        self.cycleFrames = cycleFrames
+        self.positionKeyframes = positionKeyframes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, amount, speed, color, seed, amountKeyframes
+        case cycleFrames, positionKeyframes
+    }
+
+    // Custom decoding so pre-0.14.0 files (no cycle/position keys) load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(TwoDFXKind.self, forKey: .kind)
+        amount = try container.decode(Float.self, forKey: .amount)
+        speed = try container.decode(Float.self, forKey: .speed)
+        color = try container.decode(Vec4.self, forKey: .color)
+        seed = try container.decode(UInt32.self, forKey: .seed)
+        amountKeyframes = try container.decodeIfPresent(
+            [TwoDFXAmountKeyframe].self, forKey: .amountKeyframes) ?? []
+        cycleFrames = try container.decodeIfPresent(Int.self, forKey: .cycleFrames) ?? 192
+        positionKeyframes = try container.decodeIfPresent(
+            [TwoDFXAmountKeyframe].self, forKey: .positionKeyframes) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(amount, forKey: .amount)
+        try container.encode(speed, forKey: .speed)
+        try container.encode(color, forKey: .color)
+        try container.encode(seed, forKey: .seed)
+        try container.encode(amountKeyframes, forKey: .amountKeyframes)
+        try container.encode(cycleFrames, forKey: .cycleFrames)
+        if !positionKeyframes.isEmpty {
+            try container.encode(positionKeyframes, forKey: .positionKeyframes)
+        }
     }
 
     public var isValid: Bool {
         amount.isFinite && (0...1).contains(amount)
             && speed.isFinite && speed > 0 && speed <= 20
             && TwoDFill.isValidColor(color)
+            && (1...100_000).contains(cycleFrames)
             && amountKeyframes.allSatisfy {
                 $0.amount.isFinite && (0...1).contains($0.amount)
             }
             && Set(amountKeyframes.map(\.frame)).count == amountKeyframes.count
+            && positionKeyframes.allSatisfy {
+                $0.amount.isFinite && (0...1).contains($0.amount)
+            }
+            && Set(positionKeyframes.map(\.frame)).count == positionKeyframes.count
     }
 
     public func amount(atFrame frame: Int) -> Float {
-        let keys = amountKeyframes.sorted { $0.frame < $1.frame }
-        guard let first = keys.first, let last = keys.last else { return amount }
+        Self.value(keys: amountKeyframes, fallback: amount, atFrame: frame)
+    }
+
+    /// Keyframed Shadow Wipe position, or nil when it should cycle.
+    public func position(atFrame frame: Int) -> Float? {
+        guard !positionKeyframes.isEmpty else { return nil }
+        return Self.value(keys: positionKeyframes, fallback: 0, atFrame: frame)
+    }
+
+    private static func value(
+        keys unsorted: [TwoDFXAmountKeyframe], fallback: Float, atFrame frame: Int
+    ) -> Float {
+        let keys = unsorted.sorted { $0.frame < $1.frame }
+        guard let first = keys.first, let last = keys.last else { return fallback }
         if frame <= first.frame { return first.amount }
         if frame >= last.frame { return last.amount }
         for index in 0..<(keys.count - 1) {
@@ -652,22 +738,18 @@ public enum TwoDFXGenerator {
                 shape: .rect(x: 0, y: 0, width: w, height: h),
                 color: Vec4(0, 0, 0, 1), alpha: alpha)]
         case .glow:
-            let pulse = 0.82 + 0.18 * sin(time * 0.11)
-            return (0..<3).map { ring in
-                let scale = 0.34 + Float(ring) * 0.24
-                return TwoDFXPrimitive(
-                    shape: .ellipse(
-                        center: TwoDPoint(w / 2, h / 2),
-                        radiusX: w * scale, radiusY: h * scale),
-                    color: settings.color,
-                    alpha: 0.16 * amount * pulse / Float(ring + 1),
-                    screenBlend: true)
-            }
+            // True halation (0.14.0): no fake ellipses. Renderers
+            // snapshot everything below this layer, threshold the
+            // bright areas, blur and screen-blend them back — see
+            // TwoDHalation. Primitives stay empty so nothing doubles.
+            return []
         case .shadowWipe:
-            // A shadow edge sweeping across the stage over ~4 seconds,
-            // then holding off-frame; amount keys control the reveal.
-            let cycle: Float = 192
-            let phase = (time.truncatingRemainder(dividingBy: cycle)) / cycle
+            // A shadow edge sweeping across the stage. Position keys
+            // drive it directly when present; otherwise it cycles over
+            // `cycleFrames` (speed-scaled), amount = shadow opacity.
+            let cycle = Float(max(settings.cycleFrames, 1))
+            let phase = settings.position(atFrame: frame)
+                ?? (time.truncatingRemainder(dividingBy: cycle)) / cycle
             let edge = -w * 0.35 + phase * w * 1.7
             let slant = h * 0.22
             return [TwoDFXPrimitive(
@@ -758,10 +840,28 @@ extension TwoDAnimationDocument {
         guard let layerIndex = layerIndexForEditing(id),
               let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
         else { return nil }
-        return TwoDSculpt.apply(
+        var moved = TwoDSculpt.apply(
             to: &layers[layerIndex].cels[celIndex].strokes,
             center: center, delta: delta,
             radius: radius, strength: strength, mode: mode)
+        // Raster cels bend too (0.14.0): sculpt the warp mesh of any
+        // image whose rect the brush touches.
+        for imageIndex in layers[layerIndex].cels[celIndex].images.indices {
+            let image = layers[layerIndex].cels[celIndex].images[imageIndex]
+            let nearX = center.x >= image.position.x - radius
+                && center.x <= image.position.x + image.size.x + radius
+            let nearY = center.y >= image.position.y - radius
+                && center.y <= image.position.y + image.size.y + radius
+            guard nearX, nearY else { continue }
+            var warp = image.warp ?? TwoDRasterWarp()
+            moved += warp.sculpt(
+                center: center, delta: delta, radius: radius,
+                strength: strength, mode: mode,
+                imagePosition: image.position, imageSize: image.size)
+            layers[layerIndex].cels[celIndex].images[imageIndex].warp =
+                warp.isIdentity ? nil : warp
+        }
+        return moved
     }
 
     /// Adds a flood-fill mask region to the cel at `frame`.
@@ -777,7 +877,13 @@ extension TwoDAnimationDocument {
         return true
     }
 
-    /// Adds a smudge patch to the cel at `frame`.
+    /// Adds a smudge patch to the cel at `frame`. Patches auto-flatten
+    /// into one merged patch once they reach `patchMergeThreshold`, so
+    /// repeated smudging never grows the file without bound (0.14.0).
+    /// Undo is snapshot-based in the app, so per-stroke undo still
+    /// restores the exact pre-stroke document.
+    public static let patchMergeThreshold = 4
+
     @discardableResult
     public mutating func addPatch(
         _ patch: TwoDRasterPatch, onLayer id: UUID, atFrame frame: Int
@@ -787,7 +893,26 @@ extension TwoDAnimationDocument {
               let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
         else { return false }
         layers[layerIndex].cels[celIndex].patches.append(patch)
+        if layers[layerIndex].cels[celIndex].patches.count
+            >= Self.patchMergeThreshold {
+            _ = mergePatches(onLayer: id, atFrame: frame)
+        }
         return true
+    }
+
+    /// Flattens every patch on the cel at `frame` into one. Returns
+    /// how many patches were merged (0/1 = nothing to do).
+    @discardableResult
+    public mutating func mergePatches(onLayer id: UUID, atFrame frame: Int) -> Int {
+        guard let layerIndex = layerIndexForEditing(id),
+              let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame })
+                ?? ensureCelIndex(onLayer: id, atFrame: frame)
+        else { return 0 }
+        let patches = layers[layerIndex].cels[celIndex].patches
+        guard patches.count > 1, let merged = TwoDRasterPatch.merged(patches)
+        else { return 0 }
+        layers[layerIndex].cels[celIndex].patches = [merged]
+        return patches.count
     }
 
     /// Adds an FX layer on top with the given preset.
@@ -840,6 +965,29 @@ extension TwoDAnimationDocument {
         return true
     }
 
+    /// Keys Shadow Wipe edge position at `frame` (0...1). Once any
+    /// position key exists the wipe follows keys, not the cycle.
+    @discardableResult
+    public mutating func setFXPositionKey(
+        position: Float, forLayer id: UUID, atFrame frame: Int,
+        interpolation: KeyInterpolation = .easeInOut
+    ) -> Bool {
+        guard (startFrame...endFrame).contains(frame),
+              position.isFinite, (0...1).contains(position),
+              let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .fx, layers[index].fx != nil else { return false }
+        if let keyIndex = layers[index].fx?.positionKeyframes
+            .firstIndex(where: { $0.frame == frame }) {
+            layers[index].fx?.positionKeyframes[keyIndex] = TwoDFXAmountKeyframe(
+                frame: frame, amount: position, interpolation: interpolation)
+        } else {
+            layers[index].fx?.positionKeyframes.append(TwoDFXAmountKeyframe(
+                frame: frame, amount: position, interpolation: interpolation))
+        }
+        layers[index].fx?.positionKeyframes.sort { $0.frame < $1.frame }
+        return true
+    }
+
     @discardableResult
     public mutating func removeTransformKey(forLayer id: UUID, atFrame frame: Int) -> Bool {
         guard let index = layers.firstIndex(where: { $0.id == id }) else { return false }
@@ -865,12 +1013,15 @@ extension TwoDAnimationDocument {
 // MARK: Cel rasterization (core, for MCP bucket / tests)
 
 extension TwoDCel {
-    /// Rasterizes fills, mask fills, patches and strokes into an RGBA
-    /// buffer at `scale` (stage px → buffer px). Raster images are not
-    /// decoded in core, so image cels rasterize without them — the app
-    /// bucket uses the full renderer instead.
+    /// Rasterizes images, fills, mask fills, patches and strokes into
+    /// an RGBA buffer at `scale` (stage px → buffer px; 1 = full
+    /// stage resolution). Decoded raster images are supplied by the
+    /// platform layer (`imageBuffers`, keyed by image id) so headless
+    /// MCP flood fill sees imported cels too (0.14.0); warp is applied.
     public func rasterBuffer(
-        stageWidth: Int, stageHeight: Int, scale: Float = 0.5
+        stageWidth: Int, stageHeight: Int, scale: Float = 1,
+        imageBuffers: [UUID: TwoDRGBABuffer] = [:],
+        threads: Int = TwoDPerformanceSettings.standard.resolvedThreads()
     ) -> TwoDRGBABuffer {
         let width = max(Int(Float(stageWidth) * scale), 1)
         let height = max(Int(Float(stageHeight) * scale), 1)
@@ -888,6 +1039,29 @@ extension TwoDCel {
                 Float(buffer.pixels[i + 2]) * (1 - a) + color.z * 255 * a, 0), 255))
             buffer.pixels[i + 3] = UInt8(min(max(
                 Float(buffer.pixels[i + 3]) + (255 - Float(buffer.pixels[i + 3])) * a, 0), 255))
+        }
+        // Decoded raster images under paint, warp applied.
+        for image in images {
+            guard let decoded = imageBuffers[image.id], decoded.isValid else { continue }
+            let displayWidth = max(Int((image.size.x * scale).rounded()), 1)
+            let displayHeight = max(Int((image.size.y * scale).rounded()), 1)
+            let placed = image.warp?.warped(
+                decoded, width: displayWidth, height: displayHeight,
+                imageSize: image.size, threads: threads)
+                ?? decoded.resized(
+                    width: displayWidth, height: displayHeight, threads: threads)
+            let originX = Int((image.position.x * scale).rounded())
+            let originY = Int((image.position.y * scale).rounded())
+            for y in 0..<displayHeight {
+                for x in 0..<displayWidth {
+                    guard let p = placed.pixel(x: x, y: y), p.3 > 0 else { continue }
+                    blend(
+                        x: originX + x, y: originY + y,
+                        color: Vec4(Float(p.0) / 255, Float(p.1) / 255,
+                                    Float(p.2) / 255, Float(p.3) / 255),
+                        alpha: image.opacity)
+                }
+            }
         }
         for fill in fills {
             let points = fill.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
@@ -981,5 +1155,385 @@ extension TwoDCel {
             }
         }
         return buffer
+    }
+}
+
+// MARK: Raster mesh warp (sculpt imported cels, 0.13.0)
+
+/// A displacement mesh over a raster image: (columns+1)×(rows+1)
+/// control points, each displaced in stage pixels from its rest
+/// position. Sculpt drags move mesh points with the same falloff as
+/// stroke sculpting; renderers warp the bitmap through the mesh
+/// (inverse-mapped bilinear sampling, tile-parallel), so an imported
+/// cel bends like a drawn one. Stored on the image, back-compatible
+/// (absent = unwarped).
+public struct TwoDRasterWarp: Codable, Equatable, Sendable {
+    public var columns: Int
+    public var rows: Int
+    /// Row-major displacements, count == (columns+1) * (rows+1).
+    public var displacements: [TwoDPoint]
+
+    public init(columns: Int = 12, rows: Int = 7, displacements: [TwoDPoint]? = nil) {
+        self.columns = columns
+        self.rows = rows
+        self.displacements = displacements
+            ?? [TwoDPoint](repeating: .zero, count: (columns + 1) * (rows + 1))
+    }
+
+    public var isValid: Bool {
+        (1...64).contains(columns) && (1...64).contains(rows)
+            && displacements.count == (columns + 1) * (rows + 1)
+            && displacements.allSatisfy {
+                $0.x.isFinite && $0.y.isFinite
+                    && abs($0.x) <= 10_000 && abs($0.y) <= 10_000
+            }
+    }
+
+    public var isIdentity: Bool {
+        displacements.allSatisfy { $0 == .zero }
+    }
+
+    /// Bilinear displacement at normalized image coords (0...1).
+    public func displacement(u: Float, v: Float) -> TwoDPoint {
+        let gx = min(max(u, 0), 1) * Float(columns)
+        let gy = min(max(v, 0), 1) * Float(rows)
+        let x0 = min(Int(gx), columns - 1), y0 = min(Int(gy), rows - 1)
+        let tx = gx - Float(x0), ty = gy - Float(y0)
+        func point(_ x: Int, _ y: Int) -> TwoDPoint {
+            displacements[y * (columns + 1) + x]
+        }
+        let top = TwoDPoint(
+            point(x0, y0).x + (point(x0 + 1, y0).x - point(x0, y0).x) * tx,
+            point(x0, y0).y + (point(x0 + 1, y0).y - point(x0, y0).y) * tx)
+        let bottom = TwoDPoint(
+            point(x0, y0 + 1).x + (point(x0 + 1, y0 + 1).x - point(x0, y0 + 1).x) * tx,
+            point(x0, y0 + 1).y + (point(x0 + 1, y0 + 1).y - point(x0, y0 + 1).y) * tx)
+        return TwoDPoint(
+            top.x + (bottom.x - top.x) * ty,
+            top.y + (bottom.y - top.y) * ty)
+    }
+
+    /// One sculpt dab on the mesh. `imageRect` is the image placement
+    /// in stage coords; center/delta/radius are stage coords, exactly
+    /// like stroke sculpting. Returns mesh points moved.
+    @discardableResult
+    public mutating func sculpt(
+        center: TwoDPoint, delta: TwoDPoint, radius: Float,
+        strength: Float, mode: TwoDSculptMode,
+        imagePosition: TwoDPoint, imageSize: TwoDPoint
+    ) -> Int {
+        guard radius > 0, strength > 0, imageSize.x > 0, imageSize.y > 0 else { return 0 }
+        let strength = min(strength, 1)
+        let original = displacements
+        var moved = 0
+        for row in 0...rows {
+            for column in 0...columns {
+                let index = row * (columns + 1) + column
+                let rest = TwoDPoint(
+                    imagePosition.x + Float(column) / Float(columns) * imageSize.x,
+                    imagePosition.y + Float(row) / Float(rows) * imageSize.y)
+                let current = TwoDPoint(
+                    rest.x + original[index].x, rest.y + original[index].y)
+                let distance = hypot(current.x - center.x, current.y - center.y)
+                let weight = TwoDSculpt.falloff(distance: distance, radius: radius) * strength
+                guard weight > 0.001 else { continue }
+                var next = original[index]
+                switch mode {
+                case .push:
+                    next = TwoDPoint(
+                        next.x + delta.x * weight, next.y + delta.y * weight)
+                case .pinch:
+                    next = TwoDPoint(
+                        next.x + (center.x - current.x) * weight * 0.5,
+                        next.y + (center.y - current.y) * weight * 0.5)
+                case .smooth:
+                    var sum = TwoDPoint.zero
+                    var count: Float = 0
+                    for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let nx = column + dx, ny = row + dy
+                        guard (0...columns).contains(nx), (0...rows).contains(ny)
+                        else { continue }
+                        let neighbor = original[ny * (columns + 1) + nx]
+                        let w: Float = (dx == 0 && dy == 0) ? 2 : 1
+                        sum = TwoDPoint(sum.x + neighbor.x * w, sum.y + neighbor.y * w)
+                        count += w
+                    }
+                    guard count > 0 else { continue }
+                    let average = TwoDPoint(sum.x / count, sum.y / count)
+                    next = TwoDPoint(
+                        next.x + (average.x - next.x) * weight,
+                        next.y + (average.y - next.y) * weight)
+                }
+                if next != original[index] {
+                    displacements[index] = next
+                    moved += 1
+                }
+            }
+        }
+        return moved
+    }
+
+    /// Warps a decoded image buffer through the mesh at the image's
+    /// display size. Inverse mapping: each output pixel samples the
+    /// source at (pixel − displacement), bilinear, tile-parallel.
+    /// Identity warp returns the resized source unchanged.
+    public func warped(
+        _ source: TwoDRGBABuffer, width: Int, height: Int,
+        imageSize: TwoDPoint, threads: Int
+    ) -> TwoDRGBABuffer {
+        let base = source.resized(width: width, height: height, threads: threads)
+        guard base.isValid, !isIdentity, width > 0, height > 0,
+              imageSize.x > 0, imageSize.y > 0 else { return base }
+        let scaleX = Float(width) / imageSize.x
+        let scaleY = Float(height) / imageSize.y
+        let columns = self.columns, rows = self.rows
+        let displacements = self.displacements
+        let pixels = base.pixels
+        let outRows: [[UInt8]] = TwoDParallel.map(count: height, threads: threads) { y in
+            var row = [UInt8](repeating: 0, count: width * 4)
+            // Mesh displacements along this scanline: interpolate the
+            // two nearest mesh rows once, then lerp per pixel.
+            let gy = (height > 1 ? Float(y) / Float(height - 1) : 0) * Float(rows)
+            let y0 = min(Int(gy), rows - 1)
+            let ty = gy - Float(y0)
+            var scanline = [TwoDPoint](repeating: .zero, count: columns + 1)
+            for column in 0...columns {
+                let top = displacements[y0 * (columns + 1) + column]
+                let bottom = displacements[(y0 + 1) * (columns + 1) + column]
+                scanline[column] = TwoDPoint(
+                    top.x + (bottom.x - top.x) * ty,
+                    top.y + (bottom.y - top.y) * ty)
+            }
+            let maxX = Float(width - 1), maxY = Float(height - 1)
+            for x in 0..<width {
+                let gx = (width > 1 ? Float(x) / Float(width - 1) : 0) * Float(columns)
+                let x0 = min(Int(gx), columns - 1)
+                let tx = gx - Float(x0)
+                let dx = (scanline[x0].x
+                    + (scanline[x0 + 1].x - scanline[x0].x) * tx) * scaleX
+                let dy = (scanline[x0].y
+                    + (scanline[x0 + 1].y - scanline[x0].y) * tx) * scaleY
+                // Inline bilinear sample (no per-pixel allocation).
+                let sx = min(max(Float(x) - dx, 0), maxX)
+                let sy = min(max(Float(y) - dy, 0), maxY)
+                let ix = Int(sx), iy = Int(sy)
+                let jx = min(ix + 1, width - 1), jy = min(iy + 1, height - 1)
+                let fx = sx - Float(ix), fy = sy - Float(iy)
+                let i00 = (iy * width + ix) * 4
+                let i10 = (iy * width + jx) * 4
+                let i01 = (jy * width + ix) * 4
+                let i11 = (jy * width + jx) * 4
+                let o = x * 4
+                for c in 0..<4 {
+                    let top = Float(pixels[i00 + c])
+                        + (Float(pixels[i10 + c]) - Float(pixels[i00 + c])) * fx
+                    let bottom = Float(pixels[i01 + c])
+                        + (Float(pixels[i11 + c]) - Float(pixels[i01 + c])) * fx
+                    let value = top + (bottom - top) * fy
+                    row[o + c] = UInt8(min(max(value.rounded(), 0), 255))
+                }
+            }
+            return row
+        }
+        return TwoDRGBABuffer(
+            width: width, height: height, pixels: outRows.flatMap { $0 })
+    }
+}
+
+// MARK: Smudge patch flattening
+
+extension TwoDRasterPatch {
+    /// Composites patches (in order, premultiplied alpha-over) into a
+    /// single cropped patch at the finest scale present. Repeated
+    /// smudging therefore costs one patch, not a stack.
+    public static func merged(_ patches: [TwoDRasterPatch]) -> TwoDRasterPatch? {
+        let valid = patches.filter(\.isValid)
+        guard let first = valid.first else { return nil }
+        if valid.count == 1 { return first }
+        let scale = valid.map(\.scale).min() ?? 1
+        let minX = valid.map(\.x).min() ?? 0
+        let minY = valid.map(\.y).min() ?? 0
+        let maxX = valid.map { $0.x + Float($0.width) * $0.scale }.max() ?? 0
+        let maxY = valid.map { $0.y + Float($0.height) * $0.scale }.max() ?? 0
+        let width = max(Int(((maxX - minX) / scale).rounded()), 1)
+        let height = max(Int(((maxY - minY) / scale).rounded()), 1)
+        guard width <= 8192, height <= 8192 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for patch in valid {
+            let source = patch.buffer
+            let offsetX = (patch.x - minX) / scale
+            let offsetY = (patch.y - minY) / scale
+            let ratio = patch.scale / scale // target px per source px
+            let targetWidth = Int((Float(patch.width) * ratio).rounded())
+            let targetHeight = Int((Float(patch.height) * ratio).rounded())
+            for ty in 0..<targetHeight {
+                let y = Int(offsetY.rounded()) + ty
+                guard (0..<height).contains(y) else { continue }
+                let sy = min(Int(Float(ty) / ratio), patch.height - 1)
+                for tx in 0..<targetWidth {
+                    let x = Int(offsetX.rounded()) + tx
+                    guard (0..<width).contains(x) else { continue }
+                    let sx = min(Int(Float(tx) / ratio), patch.width - 1)
+                    guard let p = source.pixel(x: sx, y: sy), p.3 > 0 else { continue }
+                    let i = (y * width + x) * 4
+                    let keep = 1 - Float(p.3) / 255
+                    pixels[i] = UInt8(min(max(
+                        Float(p.0) + Float(pixels[i]) * keep, 0), 255))
+                    pixels[i + 1] = UInt8(min(max(
+                        Float(p.1) + Float(pixels[i + 1]) * keep, 0), 255))
+                    pixels[i + 2] = UInt8(min(max(
+                        Float(p.2) + Float(pixels[i + 2]) * keep, 0), 255))
+                    pixels[i + 3] = UInt8(min(max(
+                        Float(p.3) + Float(pixels[i + 3]) * keep, 0), 255))
+                }
+            }
+        }
+        // Crop fully transparent borders so the merged patch stays tight.
+        var cropMinX = width, cropMaxX = -1, cropMinY = height, cropMaxY = -1
+        for y in 0..<height {
+            for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 0 {
+                cropMinX = min(cropMinX, x); cropMaxX = max(cropMaxX, x)
+                cropMinY = min(cropMinY, y); cropMaxY = max(cropMaxY, y)
+            }
+        }
+        guard cropMaxX >= cropMinX, cropMaxY >= cropMinY else { return nil }
+        let croppedWidth = cropMaxX - cropMinX + 1
+        let croppedHeight = cropMaxY - cropMinY + 1
+        var cropped = [UInt8]()
+        cropped.reserveCapacity(croppedWidth * croppedHeight * 4)
+        for y in cropMinY...cropMaxY {
+            let start = (y * width + cropMinX) * 4
+            cropped.append(contentsOf: pixels[start..<(start + croppedWidth * 4)])
+        }
+        return TwoDRasterPatch(
+            x: minX + Float(cropMinX) * scale,
+            y: minY + Float(cropMinY) * scale,
+            scale: scale, width: croppedWidth, height: croppedHeight,
+            pixels: Data(cropped))
+    }
+}
+
+// MARK: True halation (FX Glow)
+
+/// Bloom from the bright areas of whatever is below the Glow layer:
+/// threshold → separable box blur (tile-parallel) → tint → screen
+/// blend. Same math in canvas and exporter.
+public enum TwoDHalation {
+    public static func glowLayer(
+        from scene: TwoDRGBABuffer,
+        amount: Float, tint: Vec4, radius: Int = 12,
+        threshold: Float = 0.55, threads: Int
+    ) -> TwoDRGBABuffer? {
+        guard scene.isValid, amount > 0 else { return nil }
+        let width = scene.width, height = scene.height
+        // Threshold: keep only highlights, soft knee above threshold.
+        let brightRows: [[UInt8]] = TwoDParallel.map(count: height, threads: threads) { y in
+            var row = [UInt8](repeating: 0, count: width * 4)
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let r = Float(scene.pixels[i]) / 255
+                let g = Float(scene.pixels[i + 1]) / 255
+                let b = Float(scene.pixels[i + 2]) / 255
+                let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+                let knee = min(max((luminance - threshold) / max(1 - threshold, 0.01), 0), 1)
+                guard knee > 0 else { continue }
+                row[x * 4] = UInt8(min(max(r * knee * tint.x * 255, 0), 255))
+                row[x * 4 + 1] = UInt8(min(max(g * knee * tint.y * 255, 0), 255))
+                row[x * 4 + 2] = UInt8(min(max(b * knee * tint.z * 255, 0), 255))
+                row[x * 4 + 3] = 255
+            }
+            return row
+        }
+        var bright = TwoDRGBABuffer(
+            width: width, height: height, pixels: brightRows.flatMap { $0 })
+        bright = boxBlur(bright, radius: max(radius, 1), threads: threads)
+        bright = boxBlur(bright, radius: max(radius, 1), threads: threads)
+        // Scale by amount into alpha for screen compositing.
+        let scaledRows: [[UInt8]] = TwoDParallel.map(count: height, threads: threads) { y in
+            var row = Array(bright.pixels[(y * width * 4)..<((y + 1) * width * 4)])
+            for i in stride(from: 0, to: row.count, by: 4) {
+                row[i] = UInt8(min(max(Float(row[i]) * amount, 0), 255))
+                row[i + 1] = UInt8(min(max(Float(row[i + 1]) * amount, 0), 255))
+                row[i + 2] = UInt8(min(max(Float(row[i + 2]) * amount, 0), 255))
+                row[i + 3] = 255
+            }
+            return row
+        }
+        return TwoDRGBABuffer(
+            width: width, height: height, pixels: scaledRows.flatMap { $0 })
+    }
+
+    /// Separable box blur, sliding-window, tile-parallel per pass.
+    public static func boxBlur(
+        _ buffer: TwoDRGBABuffer, radius: Int, threads: Int
+    ) -> TwoDRGBABuffer {
+        guard buffer.isValid, radius > 0 else { return buffer }
+        let width = buffer.width, height = buffer.height
+        let horizontalRows: [[UInt8]] = TwoDParallel.map(count: height, threads: threads) { y in
+            var row = [UInt8](repeating: 0, count: width * 4)
+            var sums = [Int](repeating: 0, count: 4)
+            for x in 0..<width {
+                if x == 0 {
+                    for k in 0...min(radius, width - 1) {
+                        for c in 0..<4 { sums[c] += Int(buffer.pixels[(y * width + k) * 4 + c]) }
+                    }
+                } else {
+                    if x + radius < width {
+                        for c in 0..<4 {
+                            sums[c] += Int(buffer.pixels[(y * width + x + radius) * 4 + c])
+                        }
+                    }
+                    if x - radius - 1 >= 0 {
+                        for c in 0..<4 {
+                            sums[c] -= Int(buffer.pixels[(y * width + x - radius - 1) * 4 + c])
+                        }
+                    }
+                }
+                let count = min(x + radius, width - 1) - max(x - radius, 0) + 1
+                for c in 0..<4 {
+                    row[x * 4 + c] = UInt8(sums[c] / count)
+                }
+            }
+            return row
+        }
+        let horizontal = TwoDRGBABuffer(
+            width: width, height: height, pixels: horizontalRows.flatMap { $0 })
+        // Vertical pass: parallel over columns, writing directly
+        // into the result buffer (no transpose copy).
+        let resultBuffer = UnsafeMutableBufferPointer<UInt8>.allocate(
+            capacity: width * height * 4)
+        defer { resultBuffer.deallocate() }
+        let horizontalPixels = horizontal.pixels
+        _ = TwoDParallel.map(count: width, threads: threads) { x -> Bool in
+            var sums = [Int](repeating: 0, count: 4)
+            for y in 0..<height {
+                if y == 0 {
+                    for k in 0...min(radius, height - 1) {
+                        for c in 0..<4 {
+                            sums[c] += Int(horizontalPixels[(k * width + x) * 4 + c])
+                        }
+                    }
+                } else {
+                    if y + radius < height {
+                        for c in 0..<4 {
+                            sums[c] += Int(horizontalPixels[((y + radius) * width + x) * 4 + c])
+                        }
+                    }
+                    if y - radius - 1 >= 0 {
+                        for c in 0..<4 {
+                            sums[c] -= Int(horizontalPixels[((y - radius - 1) * width + x) * 4 + c])
+                        }
+                    }
+                }
+                let count = min(y + radius, height - 1) - max(y - radius, 0) + 1
+                for c in 0..<4 {
+                    resultBuffer.initializeElement(
+                        at: (y * width + x) * 4 + c, to: UInt8(sums[c] / count))
+                }
+            }
+            return true
+        }
+        let pixels = Array(UnsafeBufferPointer(resultBuffer))
+        return TwoDRGBABuffer(width: width, height: height, pixels: pixels)
     }
 }

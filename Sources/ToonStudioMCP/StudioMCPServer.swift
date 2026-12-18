@@ -411,7 +411,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_sculpt",
-            "Sculpt stroke points on a cel after drawing: push points near center by delta with smooth falloff (radius), smooth them toward their neighbors, or pinch them toward the center. Coordinates are stage pixels. Creates a cel at frame if the drawing is held from earlier.",
+            "Sculpt a cel after drawing: stroke points and raster-image cels (mesh warp stored on the image) both bend — push points near center by delta with smooth falloff (radius), smooth them toward their neighbors, or pinch them toward the center. Coordinates are stage pixels. Creates a cel at frame if the drawing is held from earlier.",
             properties: [
                 "layer": property("string", "Layer exact name (or use layer_id)."),
                 "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
@@ -427,7 +427,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_flood_fill",
-            "Flood-fill inside ink outlines on a cel (the bucket tool): rasterizes the cel's strokes/fills, fills the enclosed region at point with gap-closing so small line gaps do not leak, and stores the result as a mask fill under the lines. Raster-image cels are not decoded headless — fill drawn cels, or use the app bucket for image cels.",
+            "Flood-fill inside ink outlines on a cel (the bucket tool) at full stage resolution: rasterizes strokes/fills and decoded raster-image cels (JPEG/PNG via ImageIO, warp applied), fills the enclosed region at point with gap-closing so small line gaps do not leak, stores a mask fill under the lines. Tile-parallel across cores.",
             properties: [
                 "layer": property("string", "Layer exact name (or use layer_id)."),
                 "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
@@ -435,14 +435,14 @@ enum StudioMCPServer {
                 "point": arrayProperty("[x, y] inside the outline, stage pixels."),
                 "color": property("string", "Fill color: hex, palette name, or [r,g,b,a]."),
                 "tolerance": property("integer", "Color match tolerance 0...255 (default 40)."),
-                "gap_close": property("integer", "Line-gap sealing radius in half-res pixels (default 2)."),
+                "gap_close": property("integer", "Line-gap sealing radius in stage pixels (default 4)."),
             ],
             required: ["point", "color"],
             destructive: true
         ),
         tool(
             "studio_2d_add_fx",
-            "Add a procedural effects layer rendered deterministically per frame in canvas and export: rain, steam (fog), flicker, glow, or shadow_wipe. Amount 0...1 and speed are adjustable; amount_keys [{frame, amount, interpolation}] keyframe the amount with easing. Color defaults per preset.",
+            "Add a procedural effects layer rendered deterministically per frame in canvas and export: rain, steam (fog), flicker, glow (true halation: blooms bright areas of layers below), or shadow_wipe. Amount 0...1 and speed adjustable; amount_keys keyframe amount; shadow_wipe takes cycle_frames (sweep length) or position_keys [{frame, position, interpolation}] to key the edge directly. Color defaults per preset.",
             properties: [
                 "kind": enumeration(["rain", "steam", "flicker", "glow", "shadow_wipe"]),
                 "name": property("string", "Unique layer name (default '<Kind> FX')."),
@@ -451,6 +451,8 @@ enum StudioMCPServer {
                 "color": property("string", "Effect color: hex, palette name, or [r,g,b,a]."),
                 "parent": property("string", "Optional parent layer name or UUID."),
                 "amount_keys": arrayProperty("[{frame, amount, interpolation}] amount keyframes."),
+                "cycle_frames": property("integer", "Shadow Wipe sweep length in frames (default 192; ignored with position_keys)."),
+                "position_keys": arrayProperty("[{frame, position, interpolation}] Shadow Wipe edge keys 0...1."),
             ],
             destructive: true
         ),
@@ -477,7 +479,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points, studio_2d_flood_fill buckets inside ink outlines with gap-closing, studio_2d_add_fx adds rain/steam/flicker/glow/shadow_wipe layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out)."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out)."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

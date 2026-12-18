@@ -3109,7 +3109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = ToonStudioVersion.displayString
-        alert.informativeText = "Claymation animation studio for SAKERTON.\nVersion \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))\nhttps://github.com/dylanwells120-png/toon-renderer"
+        alert.informativeText = "Claymation + 2D cel animation studio.\nVersion \(ToonStudioVersion.version) (build \(ToonStudioVersion.build))\nPerformance: \(TwoDPerformanceStore.summary)\nhttps://github.com/dylanwells120-png/toon-renderer"
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }

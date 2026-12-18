@@ -2,6 +2,7 @@
 import AppKit
 import ImageIO
 import ToonCore
+import ToonMetal
 import UniformTypeIdentifiers
 
 /// What the Copilot panel needs from the 2D window: the open document,
@@ -411,7 +412,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
                 + "another after it on the selected layer.")
             return
         }
-        guard let blended = beforeBuffer.blended(with: afterBuffer, t: 0.5),
+        guard let blended = beforeBuffer.blendedParallel(with: afterBuffer, t: 0.5, threads: TwoDPerformanceStore.settings.resolvedThreads()),
               let output = outputURL(
                 name: "blend_\(before.frame)_\(after.frame).png", context: context),
               Self.writePNG(blended, to: output)
@@ -436,7 +437,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
               let raster = cel.images.first,
               let url = resolve(raster.filePath, context: context),
               let buffer = Self.loadBuffer(url),
-              let cleaned = buffer.paletteCleaned(),
+              let cleaned = buffer.paletteCleanedParallel(threads: TwoDPerformanceStore.settings.resolvedThreads()),
               let output = outputURL(
                 name: "cleanup_\(cel.frame).png", context: context),
               Self.writePNG(cleaned, to: output)

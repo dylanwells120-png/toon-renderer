@@ -13,6 +13,12 @@ public struct TwoDStudioSession: Sendable {
     public private(set) var document: TwoDAnimationDocument?
     public private(set) var documentURL: URL?
     public private(set) var isDirty: Bool
+    /// Decoded raster-cel images injected by the platform runner
+    /// (ImageIO on macOS) so headless flood fill sees imported cels.
+    /// Keyed by `TwoDRasterImage.id`.
+    public var rasterImageBuffers: [UUID: TwoDRGBABuffer] = [:]
+    /// Performance settings for pixel work in this session.
+    public var performance: TwoDPerformanceSettings = .standard
 
     public init(
         document: TwoDAnimationDocument? = nil,
@@ -1204,14 +1210,18 @@ public struct TwoDStudioSession: Sendable {
             throw TwoDSceneBuilderError.invalid(
                 "no cel exposed at frame \(frame) on that layer")
         }
-        let scale: Float = 0.5
+        // Full stage resolution (0.13.0), tile-parallel.
+        let scale: Float = 1
         let buffer = cel.rasterBuffer(
-            stageWidth: document.width, stageHeight: document.height, scale: scale)
+            stageWidth: document.width, stageHeight: document.height, scale: scale,
+            imageBuffers: rasterImageBuffers,
+            threads: performance.resolvedThreads())
         guard let region = TwoDFloodFill.region(
             in: buffer,
             seedX: Int(point.x * scale), seedY: Int(point.y * scale),
             tolerance: Self.int(arguments, "tolerance") ?? 40,
-            gapClose: Self.int(arguments, "gap_close") ?? 2),
+            gapClose: Self.int(arguments, "gap_close") ?? 4,
+            threads: performance.resolvedThreads()),
               let maskFill = TwoDMaskFill.fromMask(
                 region, width: buffer.width, height: buffer.height,
                 originX: 0, originY: 0, scale: 1 / scale, color: color)
@@ -1261,6 +1271,42 @@ public struct TwoDStudioSession: Sendable {
                 }
                 settings.amountKeyframes.append(TwoDFXAmountKeyframe(
                     frame: frame, amount: Float(amount),
+                    interpolation: Self.string(dict, "interpolation")
+                        .flatMap(KeyInterpolation.named) ?? .easeInOut))
+            }
+        }
+        if let cycle = Self.int(arguments, "cycle_frames") {
+            settings.cycleFrames = cycle
+        }
+        if let keysValue = arguments["position_keys"] as? [Any] {
+            for entry in keysValue {
+                guard let dict = entry as? [String: Any],
+                      let frame = Self.int(dict, "frame"),
+                      let position = Self.double(dict, "position")
+                        ?? Self.double(dict, "amount") else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "position_keys entries need frame and position")
+                }
+                settings.positionKeyframes.append(TwoDFXAmountKeyframe(
+                    frame: frame, amount: Float(position),
+                    interpolation: Self.string(dict, "interpolation")
+                        .flatMap(KeyInterpolation.named) ?? .easeInOut))
+            }
+        }
+        if let cycle = Self.int(arguments, "cycle_frames") {
+            settings.cycleFrames = cycle
+        }
+        if let keysValue = arguments["position_keys"] as? [Any] {
+            for entry in keysValue {
+                guard let dict = entry as? [String: Any],
+                      let frame = Self.int(dict, "frame"),
+                      let position = Self.double(dict, "position")
+                        ?? Self.double(dict, "amount") else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "position_keys entries need frame and position")
+                }
+                settings.positionKeyframes.append(TwoDFXAmountKeyframe(
+                    frame: frame, amount: Float(position),
                     interpolation: Self.string(dict, "interpolation")
                         .flatMap(KeyInterpolation.named) ?? .easeInOut))
             }

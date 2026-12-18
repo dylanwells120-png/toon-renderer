@@ -110,26 +110,35 @@ imported video/sheet frames or from scratch:
   palette** swatches set the color in one click; the color well beside
   the transport still works for custom colors. Undo covers all tools.
 
-Honest limits: no brush-tip shapes beyond round textured dabs, and very
-long paint strokes can be slow to redraw until dab caching lands.
+Honest limits: no brush-tip shapes beyond round textured dabs. Dab
+stamps are cached (0.14.0) so long strokes redraw fast.
 
-### Pro animation (0.12.0)
+### Pro animation (0.12.0, limits removed 0.14.0)
 
 - **Sculpt (S):** drag near drawn strokes to push their points with
   smooth falloff (Size = radius, Density = strength); **Shift+S**
   smooths points toward their neighbors, **Option+S** pinches them
   toward the cursor. One undo per drag; sculpting a held cel keys a new
   cel at the playhead. Strokes are path + settings, so canvas and export
-  match exactly. Raster-image cels do not bend.
+  match exactly. **Raster-image cels bend too (0.14.0):** sculpting an
+  imported cel pushes a 12×7 mesh warp stored on the image
+  (`TwoDRasterWarp`, back-compatible), rendered warped in canvas and
+  exporter with tile-parallel bilinear sampling; smooth/pinch act on the
+  mesh. Warped bitmaps are LRU-cached.
 - **Flood-fill bucket (F):** clicking inside ink outlines flood-fills the
-  enclosed region (rendered cel at half resolution, tolerance + gap
-  closing so small line gaps do not leak) and stores it as a mask fill
-  under the lines. Clicking an existing fill recolors it; clicking empty
+  enclosed region at **full stage resolution** (1920×1080, tile-parallel
+  matching/dilation across cores, tolerance + gap closing so small line
+  gaps do not leak) and stores it as a mask fill under the lines.
+  Headless MCP flood-fill decodes raster cels (JPEG/PNG via ImageIO,
+  warp applied) — imported cels fill too. Clicking an existing fill recolors it; clicking empty
   stage paints the background (previous behavior kept as fallback).
 - **Smudge (M):** drag through paint to pick it up and smear it along
   the path (Size = brush, Density = strength). The result is a cropped
-  raster patch over the cel — original strokes stay underneath, undo
-  removes the smear. Repeated smudges stack patches, so file size grows.
+  full-resolution raster patch over the cel — original strokes stay
+  underneath, undo removes the smear. Patches **auto-merge** into one
+  cropped patch per cel (threshold 4; Effects card **Merge Paint**
+  flattens on demand), so file size stays bounded; per-stroke undo is
+  snapshot-based and unaffected.
 - **Motion with easing:** layer transform keys now ease — Hold, Linear,
   Ease In, Ease Out, Ease In-Out — picked in the Layer Transform card
   (Set Transform Key / Delete Key at the playhead). With 2+ keys the
@@ -139,12 +148,34 @@ long paint strokes can be slow to redraw until dab caching lands.
   adds a procedural layer — **Rain, Steam/Fog, Flicker, Glow, Shadow
   Wipe** — deterministic per frame, identical in canvas and exporter.
   Effects card: preset, Amount, Speed, color from the color well,
-  **Key Amount** keyframes the amount with easing.
-- MCP: `studio_2d_sculpt`, `studio_2d_flood_fill` (drawn cels; raster
-  images are not decoded headless), `studio_2d_add_fx`,
-  `studio_2d_set_transform_key`; `build_scene` layers accept
-  `kind: "fx"` + `fx: {kind, amount, speed, color, amount_keys}`.
+  **Key Amount** keyframes the amount with easing. **Glow is true
+  halation (0.14.0):** it snapshots the layers below, thresholds the
+  bright areas, blurs and screen-blends them back (Amount = strength,
+  Speed = pulse; canvas preview half-res, export full-res, same math).
+  **Shadow Wipe** sweeps on a settable **Wipe Cycle** (frames) or
+  **Key Wipe Position** keys (Amount = edge 0…1) — no fixed cycle.
+- MCP: `studio_2d_sculpt` (strokes + raster warp), `studio_2d_flood_fill`
+  (full-res, raster cels decoded headless), `studio_2d_add_fx`
+  (`cycle_frames`, `position_keys`), `studio_2d_set_transform_key`;
+  `build_scene` layers accept `kind: "fx"` + `fx: {kind, amount, speed,
+  color, amount_keys, cycle_frames, position_keys}`.
   Core: `Sources/ToonCore/TwoDProAnimation.swift`.
+
+### Performance engine (0.14.0)
+
+Built for Dylan's Mac (8 cores, 16 GB): **Export Movie** and **Assemble
+Episode** render frames in parallel across all cores with ordered
+output (episode rendering is batch-parallel so memory stays bounded);
+bucket/smudge/cleanup/blend/warp/halation are tile-parallel; decoded
+cels + warped variants live in a thread-safe LRU cache (default
+**4 GB** budget); neighboring frames **pre-render in the background**
+and Play draws from the frame cache; brush dab stamps are cached.
+Parallel output is byte-identical to serial (unit-tested). The
+**Performance card** (2D window sidebar) sets Threads (Auto = all
+cores) and Cache size (1/2/4/8 GB) and shows cores/RAM/threads/cache;
+About shows the same summary. Settings persist between launches.
+Release-build core benchmarks on the 4-core Linux VM: full-res flood
+≈0.09 s, halation ≈0.20 s, warp ≈0.17 s at 1920×1080.
 
 ### Glass Lung production workflow (2D)
 
@@ -1099,11 +1130,22 @@ and builds do not verify runtime shader compilation or sustained performance):
     and Play eases out. Add FX Layer → Rain: rain falls over the scene;
     Effects card Amount/Speed change it live, Key Amount at two frames
     fades it; Export ▾ Movie… shows the same rain/fill/smudge in the MP4.
+22. No limits + performance (0.14.0): open a cel scene (e.g. Sheet 10),
+    Sculpt (S) drag across Kai — the imported cel itself bends (Shift+S
+    smooths the bend, Cmd+Z undoes). Fill (F) inside a shape on a raster
+    cel — fills at full resolution. Smudge (M) several strokes, save,
+    check the .toon2d size stays sane; Effects card Merge Paint flattens.
+    Add FX Glow above a bright scene — bright areas bloom (Amount/Speed
+    live); add Shadow Wipe, set Wipe Cycle 48, then Key Wipe Position at
+    two frames — edge follows keys. Performance card shows 8 cores /
+    16 GB; Export ▾ Movie… a scene and watch Activity Monitor use all
+    cores; Play scrubs smoothly after a second of pre-render. About
+    shows the performance summary.
 
 ## What was verified, and what was not
 
-The 259 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
-tests, 6 Metal tests and 2 bridge tests (270 total). They cover the 2D
+The 273 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
+tests, 6 Metal tests and 2 bridge tests (284 total). They cover the 2D
 scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
 look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The

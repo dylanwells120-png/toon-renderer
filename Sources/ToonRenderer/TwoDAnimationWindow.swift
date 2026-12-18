@@ -69,6 +69,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let fxSpeedSlider = NSSlider(value: 100, minValue: 10, maxValue: 400, target: nil, action: nil)
     private let fxAmountLabel = NSTextField(labelWithString: "60%")
     private let fxSpeedLabel = NSTextField(labelWithString: "1.0×")
+    private let fxCycleField = NSTextField(string: "192")
+    private let perfThreadsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let perfCachePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let perfSummaryLabel = NSTextField(labelWithString: "")
+    private var documentRevision = 0
+    private var frameCache = TwoDFrameCache(
+        capacityBytes: TwoDPerformanceStore.settings.cacheBytes / 2)
+    private let sharedImageCache = TwoDImageCache()
     private var sculptUndoSnapshot: TwoDAnimationDocument?
     private var switchChildIDs: [UUID] = []
     private var drawingTool: TwoDDrawingTool = .greasePencil
@@ -372,6 +380,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         settings.amount = Float(fxAmountSlider.doubleValue) / 100
         settings.speed = Float(fxSpeedSlider.doubleValue) / 100
         settings.color = vec4(from: colorWell.color)
+        if let cycle = Int(fxCycleField.stringValue), cycle >= 1 {
+            settings.cycleFrames = cycle
+        }
         if document.setFXSettings(settings, forLayer: selectedLayerID) {
             isDirty = true
             canvasView.document = document
@@ -396,6 +407,54 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         recordUndo(previous)
         markChanged()
+    }
+
+    /// Keys Shadow Wipe edge position (Amount slider = position 0...1).
+    @objc private func keyFXPosition() {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              layer.kind == .fx else {
+            showError("No FX Layer Selected", "Select a Shadow Wipe layer, set Amount as the edge position, then key it at the playhead.")
+            return
+        }
+        let previous = document
+        guard document.setFXPositionKey(
+            position: Float(fxAmountSlider.doubleValue) / 100,
+            forLayer: selectedLayerID, atFrame: currentFrame
+        ) else {
+            showError("Could Not Key FX Position", "The frame is outside the document range.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    /// Flattens smudge patches on the selected cel into one patch.
+    @objc private func mergePaint() {
+        guard let selectedLayerID else { return }
+        let previous = document
+        let merged = document.mergePatches(
+            onLayer: selectedLayerID, atFrame: currentFrame)
+        guard merged > 1 else {
+            showError("Nothing to Merge", "This cel has fewer than two smudge patches. Patches also auto-merge as you smudge.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func performanceChanged() {
+        var settings = TwoDPerformanceStore.settings
+        let threadChoices = [0, 2, 4, 6, 8, 12, 16]
+        settings.threads = threadChoices[
+            min(max(perfThreadsPopup.indexOfSelectedItem, 0), threadChoices.count - 1)]
+        let cacheChoices = [1024, 2048, 4096, 8192]
+        settings.cacheMegabytes = cacheChoices[
+            min(max(perfCachePopup.indexOfSelectedItem, 0), cacheChoices.count - 1)]
+        TwoDPerformanceStore.settings = settings
+        frameCache = TwoDFrameCache(capacityBytes: settings.cacheBytes / 2)
+        perfSummaryLabel.stringValue = TwoDPerformanceStore.summary
+        canvasView.performance = settings
     }
 
     @objc private func addChildLayer() {
@@ -1160,6 +1219,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func stopPlayback() {
+        canvasView.playbackImage = nil
         playTimer?.invalidate()
         playTimer = nil
         isPlaying = false
@@ -1174,9 +1234,45 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         canvasView.currentFrame = currentFrame
         exposureSheet.currentFrame = currentFrame
         updateTransformFields()
+        // Playback/scrub frame cache (0.14.0): draw the pre-rendered
+        // frame when we have it, and render neighbors in the background
+        // across all cores.
+        if isPlaying, let cached = frameCache.frame(
+            key: "\(documentRevision):\(currentFrame)") {
+            canvasView.playbackImage = NSImage(
+                cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
+        } else if !isPlaying {
+            canvasView.playbackImage = nil
+        }
+        preRenderNeighbors()
+    }
+
+    private func preRenderNeighbors() {
+        let settings = TwoDPerformanceStore.settings
+        let count = max(settings.preRenderFrames, 1)
+        let revision = documentRevision
+        let snapshot = document
+        let directory = documentURL?.deletingLastPathComponent()
+        let cache = sharedImageCache
+        let start = currentFrame + 1
+        let frames = (0..<count).map {
+            snapshot.startFrame
+                + (start + $0 - snapshot.startFrame)
+                % max(snapshot.endFrame - snapshot.startFrame + 1, 1)
+        }
+        frameCache.preRender(keys: frames.map { "\(revision):\($0)" }) { key in
+            guard let frame = Int(key.split(separator: ":").last ?? "") else { return nil }
+            return TwoDLookMedia.renderFrame(
+                document: snapshot, frame: frame, width: 1280, height: 720,
+                documentDirectory: directory, cache: cache,
+                performance: settings)
+        }
     }
 
     private func markChanged() {
+        documentRevision += 1
+        frameCache.invalidateAll()
+        canvasView.documentRevision = documentRevision
         isDirty = true
         clampSelectionAndFrame()
         updateViews()
@@ -1249,6 +1345,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             fxSpeedSlider.doubleValue = Double(fx.speed) * 100
             fxAmountLabel.stringValue = "\(Int((fx.amount(atFrame: currentFrame) * 100).rounded()))%"
             fxSpeedLabel.stringValue = String(format: "%.1f×", fx.speed)
+            fxCycleField.stringValue = String(fx.cycleFrames)
         }
     }
 
@@ -1526,12 +1623,53 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 makeButton("Add FX Layer", symbol: "sparkles", #selector(addFXLayer), iconOnly: false),
                 makeButton("Key Amount", symbol: "diamond", #selector(keyFXAmount), iconOnly: false),
             ]),
-            StudioTheme.caption("Select an FX layer to edit it live"),
+            labeledControl("Wipe Cycle (frames)", fxCycleField),
+            makeToolbarRow([
+                makeButton("Key Wipe Position", symbol: "diamond.fill", #selector(keyFXPosition), iconOnly: false),
+                makeButton("Merge Paint", symbol: "square.stack.3d.down.right", #selector(mergePaint), iconOnly: false),
+            ]),
+            StudioTheme.caption("Glow blooms bright areas below it. Shadow Wipe: cycle frames, or Key Wipe Position (Amount = edge). Select an FX layer to edit it live"),
         ])
         fxStack.orientation = .vertical
         fxStack.alignment = .leading
         fxStack.spacing = StudioTheme.spacingS
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Effects", content: fxStack))
+        fxCycleField.target = self
+        fxCycleField.action = #selector(fxSettingsChanged)
+        fxCycleField.toolTip = "Shadow Wipe sweep length in frames (ignored once position keys exist)"
+        // Performance card (0.14.0): threads + cache for this Mac.
+        let perfSettings = TwoDPerformanceStore.settings
+        StudioTheme.stylePopup(perfThreadsPopup)
+        perfThreadsPopup.addItems(withTitles: [
+            "Auto (all cores)", "2", "4", "6", "8", "12", "16"])
+        perfThreadsPopup.selectItem(at: [0, 2, 4, 6, 8, 12, 16]
+            .firstIndex(of: perfSettings.threads) ?? 0)
+        perfThreadsPopup.target = self
+        perfThreadsPopup.action = #selector(performanceChanged)
+        perfThreadsPopup.toolTip = "Worker threads for export and pixel work"
+        StudioTheme.stylePopup(perfCachePopup)
+        perfCachePopup.addItems(withTitles: ["1 GB", "2 GB", "4 GB", "8 GB"])
+        perfCachePopup.selectItem(at: [1024, 2048, 4096, 8192]
+            .firstIndex(of: perfSettings.cacheMegabytes) ?? 2)
+        perfCachePopup.target = self
+        perfCachePopup.action = #selector(performanceChanged)
+        perfCachePopup.toolTip = "Decoded cel + frame cache budget"
+        perfSummaryLabel.stringValue = TwoDPerformanceStore.summary
+        perfSummaryLabel.font = NSFont.systemFont(ofSize: 11)
+        perfSummaryLabel.textColor = StudioTheme.textSecondary
+        perfSummaryLabel.lineBreakMode = .byWordWrapping
+        perfSummaryLabel.maximumNumberOfLines = 3
+        let perfStack = NSStackView(views: [
+            labeledControl("Threads", perfThreadsPopup),
+            labeledControl("Cache", perfCachePopup),
+            perfSummaryLabel,
+            StudioTheme.caption("Export, bucket, smudge, cleanup and halation run across cores; neighbors pre-render for scrubbing"),
+        ])
+        perfStack.orientation = .vertical
+        perfStack.alignment = .leading
+        perfStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(
+            StudioTheme.sectionCard(title: "Performance", content: perfStack))
 
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true
@@ -1762,7 +1900,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private func bucketFill(at point: TwoDPoint) {
         guard let layerID = editableLayerForDrawing() else { return }
         let color = canvasView.brushColor
-        let scale: Float = 0.5
+        // Full stage resolution (0.14.0), tile-parallel flood.
+        let scale: Float = 1
         if let buffer = TwoDLookMedia.renderCelBuffer(
             document: document, layerID: layerID, frame: currentFrame,
             scale: scale,
@@ -1770,7 +1909,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             let seedX = Int(point.x * scale), seedY = Int(point.y * scale)
             if let region = TwoDFloodFill.region(
                 in: buffer, seedX: seedX, seedY: seedY,
-                tolerance: 40, gapClose: 2),
+                tolerance: 40, gapClose: 4,
+                threads: TwoDPerformanceStore.settings.resolvedThreads()),
                let maskFill = TwoDMaskFill.fromMask(
                 region, width: buffer.width, height: buffer.height,
                 originX: 0, originY: 0, scale: 1 / scale, color: color),
@@ -1798,7 +1938,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// cropped result as a patch over the original paint.
     private func smudge(path: [TwoDPoint]) {
         guard let layerID = editableLayerForDrawing(), path.count >= 2 else { return }
-        let scale: Float = 0.5
+        // Full stage resolution (0.14.0); patches auto-merge in core.
+        let scale: Float = 1
         guard var buffer = TwoDLookMedia.renderCelBuffer(
             document: document, layerID: layerID, frame: currentFrame,
             scale: scale,
@@ -2154,8 +2295,15 @@ private final class TwoDCanvasView: NSView {
     var onToolKey: ((TwoDDrawingTool) -> Void)?
     var onSizeKey: ((Double) -> Void)?
     /// Folder relative raster paths resolve against (the .toon2d folder).
-    var documentBaseURL: URL? { didSet { imageCache.removeAll(); needsDisplay = true } }
-    private var imageCache: [String: NSImage] = [:]
+    var documentBaseURL: URL? { didSet { imageCache.removeAll(); glowCache.removeAll(); needsDisplay = true } }
+    /// Thread-safe LRU cel cache (warped variants included), ~4GB.
+    private let imageCache = TwoDImageCache()
+    var performance = TwoDPerformanceStore.settings
+    var documentRevision = 0 { didSet { glowCache.removeAll() } }
+    /// Pre-rendered playback frame; drawn instead of vector layers
+    /// while playing when available.
+    var playbackImage: NSImage? { didSet { needsDisplay = true } }
+    private var glowCache: [String: NSImage] = [:]
     private var activePoints: [TwoDPoint] = []
     private var lastSculptPoint: TwoDPoint?
     private var smudgePoints: [TwoDPoint] = []
@@ -2179,6 +2327,21 @@ private final class TwoDCanvasView: NSView {
         NSBezierPath(rect: rect).stroke()
 
         guard rect.width > 0, rect.height > 0 else { return }
+        if let playbackImage, activePoints.isEmpty {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: rect).addClip()
+            let transform = NSAffineTransform()
+            transform.translateX(by: 0, yBy: rect.maxY)
+            transform.scaleX(by: 1, yBy: -1)
+            transform.concat()
+            playbackImage.draw(
+                in: NSRect(x: rect.minX, y: 0, width: rect.width, height: rect.height),
+                from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            StudioTheme.textTertiary.setStroke()
+            NSBezierPath(rect: rect).stroke()
+            return
+        }
         // Camera push-ins clip to the artboard like a real frame.
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: rect).addClip()
@@ -2202,7 +2365,11 @@ private final class TwoDCanvasView: NSView {
                   let layer = document.layers.first(where: { $0.id == entry.layer.id })
             else { continue }
             if layer.kind == .fx, let fx = layer.fx {
-                drawFX(fx, layer: layer)
+                if fx.kind == .glow {
+                    drawGlow(fx, layer: layer, in: rect)
+                } else {
+                    drawFX(fx, layer: layer)
+                }
                 continue
             }
             guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: currentFrame)
@@ -2598,6 +2765,61 @@ private final class TwoDCanvasView: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
+    /// True halation preview: render everything below the Glow layer,
+    /// bloom its bright areas with the same core math as export
+    /// (half-res for preview speed), screen-blend over the canvas.
+    private func drawGlow(_ fx: TwoDFXSettings, layer: TwoDLayer, in rect: NSRect) {
+        let key = "\(documentRevision):\(currentFrame):\(layer.id.uuidString)"
+        let glowImage: NSImage
+        if let cached = glowCache[key] {
+            glowImage = cached
+        } else {
+            var below = document
+            var belowIDs: [UUID] = []
+            for entry in document.flattenedLayers {
+                if entry.layer.id == layer.id { break }
+                belowIDs.append(entry.layer.id)
+            }
+            below.layers = document.layers.filter { belowIDs.contains($0.id) }
+            var look = document.look
+            look.grainAmount = 0
+            look.halationAmount = 0
+            look.vignetteAmount = 0
+            look.gateWeavePixels = 0
+            below.look = look
+            let width = max(document.width / 2, 1)
+            let height = max(document.height / 2, 1)
+            guard let scene = TwoDLookMedia.renderFrame(
+                    document: below, frame: currentFrame,
+                    width: width, height: height,
+                    documentDirectory: documentBaseURL,
+                    cache: imageCache, performance: performance),
+                  let buffer = TwoDLookMedia.rgbaBuffer(from: scene),
+                  let glow = TwoDHalation.glowLayer(
+                    from: buffer,
+                    amount: fx.amount(atFrame: currentFrame)
+                        * effectiveOpacity(for: layer.id)
+                        * (0.9 + 0.1 * sin(Float(currentFrame) * fx.speed * 0.11)),
+                    tint: fx.color, radius: max(3, width / 128),
+                    threads: performance.resolvedThreads()),
+                  let cg = TwoDLookMedia.cgImage(from: glow)
+            else { return }
+            glowImage = NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+            if glowCache.count > 64 { glowCache.removeAll() }
+            glowCache[key] = glowImage
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current?.compositingOperation = .screen
+        let transform = NSAffineTransform()
+        transform.translateX(by: 0, yBy: rect.maxY)
+        transform.scaleX(by: 1, yBy: -1)
+        transform.concat()
+        glowImage.draw(
+            in: NSRect(x: rect.minX, y: 0, width: rect.width, height: rect.height),
+            from: .zero, operation: .screen, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
     private func drawFX(_ fx: TwoDFXSettings, layer: TwoDLayer) {
         let opacity = effectiveOpacity(for: layer.id)
         for primitive in TwoDFXGenerator.primitives(
@@ -2712,23 +2934,15 @@ private final class TwoDCanvasView: NSView {
     private func drawRasterImage(
         _ raster: TwoDRasterImage, layer: TwoDLayer, frame: Int, opacity: Float
     ) {
-        let url: URL?
-        if raster.filePath.hasPrefix("/") {
-            url = URL(fileURLWithPath: raster.filePath).standardizedFileURL
-        } else {
-            let base = documentBaseURL?.standardizedFileURL ?? StudioWorkspace.scenesURL
-            url = base.appendingPathComponent(raster.filePath).standardizedFileURL
-        }
-        guard let url else { return }
-        let image: NSImage
-        if let cached = imageCache[url.path] {
-            image = cached
-        } else if let loaded = NSImage(contentsOf: url) {
-            imageCache[url.path] = loaded
-            image = loaded
-        } else {
-            return
-        }
+        // Sculpt-warped variant from the shared LRU cache; relative
+        // paths resolve against the document folder, falling back to
+        // the studio workspace Scenes folder (0.14.0).
+        let base = documentBaseURL?.standardizedFileURL
+            ?? StudioWorkspace.scenesURL
+        guard let cg = imageCache.warpedImage(
+            raster, documentDirectory: base) else { return }
+        let image = NSImage(cgImage: cg, size: NSSize(
+            width: raster.size.x, height: raster.size.y))
         guard let origin = document.worldPoint(raster.position, onLayer: layer.id, atFrame: frame),
               let corner = document.worldPoint(
                 TwoDPoint(raster.position.x + raster.size.x, raster.position.y + raster.size.y),

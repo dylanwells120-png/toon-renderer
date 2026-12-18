@@ -93,19 +93,48 @@ public struct TwoDRasterImage: Codable, Equatable, Sendable, Identifiable {
     /// Display size in stage coordinates.
     public var size: TwoDPoint
     public var opacity: Float
+    /// Sculpt mesh warp over this image (0.14.0). Nil = unwarped;
+    /// absent in older files.
+    public var warp: TwoDRasterWarp?
 
     public init(
         id: UUID = UUID(),
         filePath: String,
         position: TwoDPoint = .zero,
         size: TwoDPoint = TwoDPoint(1920, 1080),
-        opacity: Float = 1
+        opacity: Float = 1,
+        warp: TwoDRasterWarp? = nil
     ) {
         self.id = id
         self.filePath = filePath
         self.position = position
         self.size = size
         self.opacity = opacity
+        self.warp = warp
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, filePath, position, size, opacity, warp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        filePath = try container.decode(String.self, forKey: .filePath)
+        position = try container.decode(TwoDPoint.self, forKey: .position)
+        size = try container.decode(TwoDPoint.self, forKey: .size)
+        opacity = try container.decodeIfPresent(Float.self, forKey: .opacity) ?? 1
+        warp = try container.decodeIfPresent(TwoDRasterWarp.self, forKey: .warp)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(filePath, forKey: .filePath)
+        try container.encode(position, forKey: .position)
+        try container.encode(size, forKey: .size)
+        try container.encode(opacity, forKey: .opacity)
+        try container.encodeIfPresent(warp, forKey: .warp)
     }
 
     public var isValid: Bool {
@@ -113,6 +142,7 @@ public struct TwoDRasterImage: Codable, Equatable, Sendable, Identifiable {
             && position.x.isFinite && position.y.isFinite
             && size.x.isFinite && size.y.isFinite && size.x > 0 && size.y > 0
             && opacity.isFinite && (0...1).contains(opacity)
+            && (warp?.isValid ?? true)
     }
 }
 

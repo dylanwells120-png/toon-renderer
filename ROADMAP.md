@@ -370,3 +370,32 @@ and movie/celpack exports default to `Renders/`, the prop library scans
 updates pass the running app bundle path, and `app_update.sh` finds the
 DMG install under `/Applications/Toon Studio/` as well as
 `~/Applications`. Version bumped 0.12.0 → 0.13.0 build 21.
+
+## Limits removed + performance engine (0.14.0, 2026-12-18)
+
+Dylan: "we need to fix those limits. cant have any limits with this.
+My mac has 8 cores and 16gb of ram so lets make use of it". Built:
+raster-cel sculpt via 12x7 mesh warp stored on the image (push/smooth/
+pinch, warped in canvas + exporter, LRU-cached bitmaps); smudge
+patches auto-merge into one cropped patch per cel (threshold 4 +
+Merge Paint button, snapshot undo unchanged, file-growth test);
+headless MCP flood-fill decodes JPEG/PNG raster cels via ImageIO in
+the shared runner (warp applied) at full stage resolution; FX Glow is
+true halation (threshold + separable blur + screen over layers below,
+canvas half-res preview / export full-res, Amount/Speed controls);
+Shadow Wipe cycle_frames parameter + keyframable position keys;
+bucket/smudge at full 1920x1080 tile-parallel. Performance engine:
+parallel frame rendering for export (ordered) and assemble
+(batch-parallel, bounded memory), tile-parallel pixel ops
+(flood/smudge/cleanup/blend/warp/halation), dab stamp cache, decoded
+cel/warp LRU cache (4 GB default), background pre-render of neighbor
+frames + playback frame cache, Performance card (Threads Auto=cores,
+Cache 1/2/4/8 GB, cores/RAM summary also in About). Parallel output
+byte-identical to serial (tested). Release core benchmarks (4-core
+Linux VM): flood 1920x1080 ~0.09 s, halation ~0.20 s, warp ~0.17 s.
+Remaining honest limits: canvas glow preview is half-res; warp mesh
+is 12x7 (fine detail bends smoothly, not per-pixel); playback cache
+renders 1280x720 previews; nested parallelism (frames x halation)
+relies on GCD balancing. README manual check 22. Version
+0.13.0 -> 0.14.0 build 22 (Freebuff shipped DMG/workspace as 0.13.0
+build 21 while this was in flight; rebased onto it).

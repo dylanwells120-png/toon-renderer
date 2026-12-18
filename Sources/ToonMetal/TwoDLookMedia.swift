@@ -162,6 +162,24 @@ public enum TwoDLookMedia {
         documentDirectory: URL?,
         imageCache: inout [String: CGImage]
     ) -> CGImage? {
+        let cache = TwoDImageCache()
+        return renderFrame(
+            document: document, frame: frame, width: width, height: height,
+            documentDirectory: documentDirectory, cache: cache,
+            performance: cache.performance)
+    }
+
+    /// Parallel-safe render: shared thread-safe cel cache (LRU, ~4GB
+    /// default), sculpt-warped raster cels, true halation for Glow FX.
+    public static func renderFrame(
+        document: TwoDAnimationDocument,
+        frame: Int,
+        width: Int,
+        height: Int,
+        documentDirectory: URL?,
+        cache: TwoDImageCache,
+        performance: TwoDPerformanceSettings
+    ) -> CGImage? {
         guard width > 0, height > 0,
               let context = CGContext(
                 data: nil, width: width, height: height,
@@ -193,6 +211,28 @@ public enum TwoDLookMedia {
         for entry in document.flattenedLayers where document.isLayerVisible(entry.layer.id, atFrame: frame) {
             let layer = entry.layer
             if layer.kind == .fx, let fx = layer.fx {
+                if fx.kind == .glow {
+                    // True halation: bloom the bright areas of
+                    // everything below this layer (threshold + blur +
+                    // screen), same core math as the canvas.
+                    let pulse = 0.9 + 0.1 * sin(Float(frame) * fx.speed * 0.11)
+                    let amount = fx.amount(atFrame: frame) * layer.opacity * pulse
+                    if amount > 0.001,
+                       let snapshot = context.makeImage(),
+                       let sceneBuffer = rgbaBuffer(from: snapshot),
+                       let glow = TwoDHalation.glowLayer(
+                           from: sceneBuffer, amount: amount, tint: fx.color,
+                           radius: max(6, width / 128),
+                           threads: performance.resolvedThreads()),
+                       let glowImage = cgImage(from: glow) {
+                        context.saveGState()
+                        context.setBlendMode(.screen)
+                        context.draw(glowImage, in: CGRect(
+                            x: 0, y: 0, width: width, height: height))
+                        context.restoreGState()
+                    }
+                    continue
+                }
                 drawFX(
                     fx, frame: frame, layer: layer, document: document,
                     output: output, context: context)
@@ -222,10 +262,8 @@ public enum TwoDLookMedia {
 
             // Raster cels under paint.
             for raster in cel.images {
-                guard let image = loadImage(
-                    path: raster.filePath,
-                    documentDirectory: documentDirectory,
-                    cache: &imageCache
+                guard let image = cache.warpedImage(
+                    raster, documentDirectory: documentDirectory
                 ) else { continue }
                 // Affine from stage coords to output, derived from the
                 // point mapping (camera/layer transforms are affine).
@@ -397,7 +435,7 @@ public enum TwoDLookMedia {
     /// cel-local stage coordinates — the bucket/smudge working image.
     public static func renderCelBuffer(
         document: TwoDAnimationDocument, layerID: UUID, frame: Int,
-        scale: Float = 0.5, documentDirectory: URL?
+        scale: Float = 1, documentDirectory: URL?
     ) -> TwoDRGBABuffer? {
         guard let layer = document.layers.first(where: { $0.id == layerID })
         else { return nil }
@@ -682,22 +720,42 @@ public enum TwoDLookMedia {
         try fileManager.createDirectory(
             at: movieURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        var cache: [String: CGImage] = [:]
-        var images: [CGImage] = []
-        var frameURLs: [URL] = []
-        for frame in plan.frameNumbers {
+        // Parallel frame rendering across all cores (0.13.0), ordered
+        // results; PNG writes ride along on the same workers.
+        let performance = TwoDPerformanceStore.settings
+        let cache = TwoDImageCache(performance: performance)
+        let rendered: [(CGImage?, URL, String?)] = TwoDParallel.map(
+            count: plan.frameNumbers.count,
+            threads: performance.resolvedThreads()
+        ) { index in
+            let frame = plan.frameNumbers[index]
+            let url = framesDirectory.appendingPathComponent(
+                plan.fileName(forFrame: frame))
             guard let image = renderFrame(
                 document: document, frame: frame,
                 width: plan.width, height: plan.height,
-                documentDirectory: documentDirectory, imageCache: &cache
-            ) else {
-                throw TwoDLookMediaError.renderFailed("frame \(frame) did not render")
+                documentDirectory: documentDirectory,
+                cache: cache, performance: performance
+            ) else { return (nil, url, nil) }
+            do {
+                try writePNG(image, to: url)
+                return (image, url, nil)
+            } catch {
+                return (nil, url, error.localizedDescription)
             }
-            let url = framesDirectory.appendingPathComponent(
-                plan.fileName(forFrame: frame))
-            try writePNG(image, to: url)
+        }
+        var images: [CGImage] = []
+        var frameURLs: [URL] = []
+        for (index, entry) in rendered.enumerated() {
+            if let message = entry.2 {
+                throw TwoDLookMediaError.renderFailed(message)
+            }
+            guard let image = entry.0 else {
+                throw TwoDLookMediaError.renderFailed(
+                    "frame \(plan.frameNumbers[index]) did not render")
+            }
             images.append(image)
-            frameURLs.append(url)
+            frameURLs.append(entry.1)
         }
         let audioURL = document.audioFilePath.flatMap { path -> URL? in
             let url = path.hasPrefix("/")
@@ -768,23 +826,37 @@ public enum TwoDLookMedia {
                 work.append((index, frame))
             }
         }
-        var caches: [Int: [String: CGImage]] = [:]
         let silentURL = audioURL == nil ? movieURL
             : movieURL.deletingPathExtension().appendingPathExtension("silent.mp4")
         if audioURL != nil {
             try? FileManager.default.removeItem(at: silentURL)
         }
+        // Batch-parallel rendering (0.13.0): the writer pulls frames in
+        // order; each batch renders across all cores first, so memory
+        // stays bounded (~4 batches of frames) on long episodes.
+        let performance = TwoDPerformanceStore.settings
+        let cache = TwoDImageCache(performance: performance)
+        let batchSize = max(performance.resolvedThreads() * 4, 8)
+        var batchStart = 0
+        var batch: [CGImage?] = []
         try writeMP4(frameCount: work.count, fps: fps, width: width, height: height, to: silentURL) { index in
-            let (sceneIndex, frame) = work[index]
-            let scene = scenes[sceneIndex]
-            var cache = caches[sceneIndex] ?? [:]
-            let image = renderFrame(
-                document: scene.document, frame: frame,
-                width: width, height: height,
-                documentDirectory: scene.documentDirectory, imageCache: &cache)
-            caches[sceneIndex] = cache
+            if index < batchStart || index >= batchStart + batch.count {
+                batchStart = index
+                let count = min(batchSize, work.count - index)
+                batch = TwoDParallel.map(
+                    count: count, threads: performance.resolvedThreads()
+                ) { offset in
+                    let (sceneIndex, frame) = work[index + offset]
+                    let scene = scenes[sceneIndex]
+                    return renderFrame(
+                        document: scene.document, frame: frame,
+                        width: width, height: height,
+                        documentDirectory: scene.documentDirectory,
+                        cache: cache, performance: performance)
+                }
+            }
             progress?(index + 1, work.count)
-            return image
+            return batch[index - batchStart]
         }
         if let audioURL {
             defer { try? FileManager.default.removeItem(at: silentURL) }
@@ -980,9 +1052,40 @@ public enum TwoDLookToolRunner {
         case "studio_2d_export_movie":
             guard let path = string(arguments, "path") else { return nil }
             return try exportMovie(path: path, arguments: arguments, session: &session)
+        case "studio_2d_flood_fill":
+            // Decode the cel's raster images (JPEG/PNG via ImageIO) so
+            // headless flood fill works on imported cels at full stage
+            // resolution, then run the core session tool.
+            prepareFloodFill(arguments: arguments, session: &session)
+            return try session.execute(tool: tool, arguments: arguments)
         default:
             return nil
         }
+    }
+
+    private static func prepareFloodFill(
+        arguments: [String: Any], session: inout TwoDStudioSession
+    ) {
+        session.performance = TwoDPerformanceStore.settings
+        guard let document = session.document else { return }
+        let frame = int(arguments, "frame") ?? document.startFrame
+        let layerName = string(arguments, "layer") ?? string(arguments, "layer_id")
+        let layer = layerName.flatMap { name in
+            document.layers.first { $0.name == name || $0.id.uuidString == name }
+        } ?? document.layers.last
+        guard let layer,
+              let cel = document.resolvedCel(forLayer: layer.id, atFrame: frame)
+        else { return }
+        let directory = session.documentURL?.deletingLastPathComponent()
+        let cache = TwoDImageCache(performance: session.performance)
+        var buffers: [UUID: TwoDRGBABuffer] = [:]
+        for image in cel.images {
+            if let buffer = cache.decodedBuffer(
+                path: image.filePath, documentDirectory: directory) {
+                buffers[image.id] = buffer
+            }
+        }
+        session.rasterImageBuffers = buffers
     }
 
     private static func importVideo(

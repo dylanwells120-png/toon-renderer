@@ -695,17 +695,24 @@ public struct TwoDFXSpec: Codable, Equatable, Sendable {
     public var speed: Float?
     public var color: TwoDColorValue?
     public var amountKeys: [TwoDFXAmountKeySpec]?
+    public var cycleFrames: Int?
+    public var positionKeys: [TwoDFXAmountKeySpec]?
 
     public init(kind: String, amount: Float? = nil, speed: Float? = nil,
                 color: TwoDColorValue? = nil,
-                amountKeys: [TwoDFXAmountKeySpec]? = nil) {
+                amountKeys: [TwoDFXAmountKeySpec]? = nil,
+                cycleFrames: Int? = nil,
+                positionKeys: [TwoDFXAmountKeySpec]? = nil) {
         self.kind = kind; self.amount = amount; self.speed = speed
         self.color = color; self.amountKeys = amountKeys
+        self.cycleFrames = cycleFrames; self.positionKeys = positionKeys
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, amount, speed, color
         case amountKeys = "amount_keys"
+        case cycleFrames = "cycle_frames"
+        case positionKeys = "position_keys"
     }
 
     public func settings() throws -> TwoDFXSettings {
@@ -724,9 +731,22 @@ public struct TwoDFXSpec: Codable, Equatable, Sendable {
                 frame: key.frame, amount: key.amount,
                 interpolation: interpolation))
         }
+        var positionKeysResolved: [TwoDFXAmountKeyframe] = []
+        for key in positionKeys ?? [] {
+            guard let interpolation = KeyInterpolation.named(
+                key.interpolation ?? "ease_in_out") else {
+                throw TwoDSceneBuilderError.invalid(
+                    "fx position key interpolation must be hold, linear, ease_in, ease_out or ease_in_out")
+            }
+            positionKeysResolved.append(TwoDFXAmountKeyframe(
+                frame: key.frame, amount: key.amount,
+                interpolation: interpolation))
+        }
         let settings = TwoDFXSettings(
             kind: fxKind, amount: amount ?? 0.6, speed: speed ?? 1,
-            color: try color?.vec4(), amountKeyframes: keys)
+            color: try color?.vec4(), amountKeyframes: keys,
+            cycleFrames: cycleFrames ?? 192,
+            positionKeyframes: positionKeysResolved)
         guard settings.isValid else {
             throw TwoDSceneBuilderError.invalid(
                 "fx amount must be 0...1 and speed 0.05...8")
