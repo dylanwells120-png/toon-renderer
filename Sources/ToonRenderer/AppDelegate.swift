@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var activeMoviePreviewDirectory: URL?
     private var moviePreviewWindow: MoviePreviewWindow?
     private var twoDAnimationWindow: TwoDAnimationWindow?
+    private var isClosing2DForReplacement = false
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -1570,6 +1571,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func undoAction() {
+        if let editor = twoDAnimationWindow, editor.isKeyWindow {
+            editor.performUndo()
+            return
+        }
         guard let doc = document, let base = baseScene else { return }
         guard let previous = undoHistory.undo(current: EditorSnapshot(document: doc, baseScene: base)) else {
             statusMessage("Nothing to undo")
@@ -1580,6 +1585,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func redoAction() {
+        if let editor = twoDAnimationWindow, editor.isKeyWindow {
+            editor.performRedo()
+            return
+        }
         guard let doc = document, let base = baseScene else { return }
         guard let next = undoHistory.redo(current: EditorSnapshot(document: doc, baseScene: base)) else {
             statusMessage("Nothing to redo")
@@ -1720,6 +1729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             episodeProject = nil
             activeShotID = nil
             applyDocument(doc, base: base, url: url)
+            showMainWindow()
             statusMessage("Opened \(url.lastPathComponent)")
         } catch {
             presentError("Could not open scene", error.localizedDescription)
@@ -1746,21 +1756,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func startNew3DProject() {
         guard confirmDiscardIfNeeded() else { return }
+        let url = resolveInitialGLBURL(options.glbPath)
+        let base: Scene
+        let doc: SceneDocument
         do {
-            let url = resolveInitialGLBURL(options.glbPath)
-            let base = try GLBLoader.load(contentsOf: url)
-            let doc = makeDefaultSceneDocument(from: base)
-            let shot = EpisodeShot(name: "Shot 01", sceneDocument: doc)
-            let project = EpisodeProject(name: "Untitled 3D Production", shots: [shot])
-            episodeProject = project
-            activeShotID = shot.id
-            applyDocument(doc, base: base, url: nil)
-            isDirty = true
-            updateTitle()
-            statusMessage("Started a new 3D production")
+            base = try GLBLoader.load(contentsOf: url)
+            doc = makeDefaultSceneDocument(from: base)
         } catch {
             presentError("Could not start 3D production", error.localizedDescription)
+            return
         }
+        if let editor = twoDAnimationWindow {
+            isClosing2DForReplacement = true
+            let closed = editor.closeForReplacement()
+            isClosing2DForReplacement = false
+            guard closed else { return }
+        }
+        let shot = EpisodeShot(name: "Shot 01", sceneDocument: doc)
+        let project = EpisodeProject(name: "Untitled 3D Production", shots: [shot])
+        episodeProject = project
+        activeShotID = shot.id
+        applyDocument(doc, base: base, url: nil)
+        isDirty = true
+        updateTitle()
+        showMainWindow()
+        statusMessage("Started a new 3D production")
+    }
+
+    private func showMainWindow() {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func makeDefaultSceneDocument(from base: Scene) -> SceneDocument {
@@ -1785,15 +1810,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func new2DAnimationAction() {
-        if let twoDAnimationWindow {
-            twoDAnimationWindow.startNewDocument()
-            twoDAnimationWindow.show()
-            return
+        guard confirmDiscardIfNeeded() else { return }
+        let editor: TwoDAnimationWindow
+        if let existing = twoDAnimationWindow {
+            guard existing.startNewDocument() else { return }
+            editor = existing
+        } else {
+            editor = TwoDAnimationWindow()
+            editor.onClose = { [weak self] in
+                guard let self else { return }
+                self.twoDAnimationWindow = nil
+                if !self.isClosing2DForReplacement, self.window?.isVisible != true {
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                }
+            }
+            editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
+            twoDAnimationWindow = editor
         }
-        let editor = TwoDAnimationWindow()
-        editor.onClose = { [weak self] in self?.twoDAnimationWindow = nil }
-        twoDAnimationWindow = editor
+        clear3DSceneFor2DProduction()
         editor.show()
+    }
+
+    /// A 2D production replaces the current 3D scene: cancel pending 3D jobs,
+    /// close 3D preview panels, clear the scene state and hide the 3D window.
+    private func clear3DSceneFor2DProduction() {
+        stopTimer()
+        pendingMovieJob = nil
+        if renderQueueCancellation != nil {
+            cancelRenderQueue()
+        }
+        renderQueueWindow?.orderOut(nil)
+        renderQueueWindow = nil
+        renderQueueStatus = nil
+        renderQueueProgress = nil
+        renderQueueCancelButton = nil
+        movieExportCancellation?.cancel()
+        moviePreviewWindow?.close()
+        moviePreviewWindow = nil
+        movieAssemblyWindow?.close()
+        movieAssemblyWindow = nil
+        document = nil
+        baseScene = nil
+        currentSceneURL = nil
+        episodeProject = nil
+        activeShotID = nil
+        timeline = Timeline()
+        undoHistory.clear()
+        isDirty = false
+        dragTarget = nil
+        editorPanel?.document = nil
+        editorPanel?.baseScene = nil
+        editorPanel?.skeletons = []
+        window?.title = "Toon Studio \(ToonStudioVersion.version)"
+        window?.isDocumentEdited = false
+        window?.orderOut(nil)
     }
 
     @objc private func openProject() {
@@ -1813,6 +1883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             episodeProject = project
             activeShotID = firstShot.id
             applyDocument(firstShot.sceneDocument, base: base, url: url)
+            showMainWindow()
             statusMessage("Opened project '\(project.name)' — \(firstShot.name)")
         } catch {
             presentError("Could not open project", error.localizedDescription)
@@ -1847,10 +1918,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func saveScene() {
+        if let editor = twoDAnimationWindow, editor.isKeyWindow {
+            _ = editor.saveFromMenu()
+            return
+        }
         _ = saveCurrentDocument(forceDialog: false)
     }
 
     @objc private func saveSceneAs() {
+        if let editor = twoDAnimationWindow, editor.isKeyWindow {
+            _ = editor.saveFromMenu(forceDialog: true)
+            return
+        }
         _ = saveCurrentDocument(forceDialog: true)
     }
 
@@ -3632,7 +3711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self else { return event }
+            guard let self = self, self.window?.isKeyWindow == true else { return event }
             if self.window?.firstResponder is NSTextView {
                 return event
             }

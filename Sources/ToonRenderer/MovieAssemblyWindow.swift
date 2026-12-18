@@ -61,6 +61,10 @@ final class MovieAssemblyWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         panel.makeKeyAndOrderFront(nil)
     }
 
+    func close() {
+        panel.close()
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int {
         tableView === audioTableView ? timeline.audioClips.count : timeline.clips.count
     }

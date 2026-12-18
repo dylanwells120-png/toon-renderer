@@ -141,6 +141,157 @@ final class TwoDAnimationTests: XCTestCase {
         XCTAssertEqual(ease.position.x, 100 * 0.25 * 0.25 * (3 - 2 * 0.25), accuracy: 0.0001)
     }
 
+    func testCelAnimationTemplateStartsReadyForDrawing() throws {
+        let document = TwoDAnimationDocument.celAnimationTemplate()
+        XCTAssertNoThrow(try document.validate())
+        XCTAssertEqual(document.layers.map(\.name), ["Background", "Character"])
+        XCTAssertEqual(document.layers.map(\.kind), [.drawing, .drawing])
+        for layer in document.layers {
+            XCTAssertEqual(layer.cels.map(\.frame), [document.startFrame])
+            XCTAssertEqual(layer.cels.first?.strokes, [])
+            XCTAssertEqual(
+                document.exposureLength(forLayer: layer.id, atFrame: document.startFrame),
+                document.endFrame - document.startFrame + 1
+            )
+        }
+    }
+
+    func testAdjustExposureMovesFollowingCelsAndRespectsRange() throws {
+        var document = TwoDAnimationDocument(endFrame: 12)
+        let layerID = try XCTUnwrap(document.addLayer(name: "Character", kind: .drawing))
+        let first = TwoDStroke(points: [TwoDPoint(1, 1)])
+        let second = TwoDStroke(points: [TwoDPoint(2, 2)])
+        let third = TwoDStroke(points: [TwoDPoint(3, 3)])
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 0, strokes: [first]), forLayer: layerID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 4, strokes: [second]), forLayer: layerID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 10, strokes: [third]), forLayer: layerID))
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 2), 4)
+
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: 2))
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).cels.map(\.frame), [0, 6, 12])
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 0), 6)
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 12), 1)
+
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: -1))
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).cels.map(\.frame), [0, 5, 11])
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).cels.map(\.strokes), [[first], [second], [third]])
+
+        XCTAssertFalse(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: -5))
+        XCTAssertFalse(document.adjustExposure(ofLayer: layerID, atFrame: 5, delta: 2))
+        XCTAssertFalse(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: 0))
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).cels.map(\.frame), [0, 5, 11])
+    }
+
+    func testLastDrawingHoldAdjustsDocumentEnd() throws {
+        var document = TwoDAnimationDocument(endFrame: 10)
+        let layerID = try XCTUnwrap(document.addLayer(name: "Character", kind: .drawing))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 0), forLayer: layerID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 4), forLayer: layerID))
+
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 4, delta: 2))
+        XCTAssertEqual(document.endFrame, 12)
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 4), 9)
+
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 4, delta: -5))
+        XCTAssertEqual(document.endFrame, 7)
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 4), 4)
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 4, delta: -3))
+        XCTAssertEqual(document.endFrame, 4)
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 4), 1)
+        XCTAssertFalse(document.adjustExposure(ofLayer: layerID, atFrame: 4, delta: -1))
+        XCTAssertFalse(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: 3))
+        XCTAssertEqual(document.endFrame, 4)
+        XCTAssertNoThrow(try document.validate())
+    }
+
+    func testTimingUpdateIsAllOrNothing() throws {
+        var document = TwoDAnimationDocument.celAnimationTemplate()
+        XCTAssertTrue(document.setTiming(fps: 30, startFrame: 0, endFrame: 71))
+        XCTAssertEqual(document.fps, 30)
+        XCTAssertEqual(document.endFrame, 71)
+        XCTAssertNoThrow(try document.validate())
+
+        XCTAssertFalse(document.setTiming(fps: 0, startFrame: 0, endFrame: 71))
+        XCTAssertFalse(document.setTiming(fps: 121, startFrame: 0, endFrame: 71))
+        XCTAssertFalse(document.setTiming(fps: 24, startFrame: 1, endFrame: 71))
+        XCTAssertFalse(document.setTiming(fps: 24, startFrame: 0, endFrame: -1))
+        XCTAssertFalse(document.setTiming(fps: 24, startFrame: 2, endFrame: 1))
+        XCTAssertFalse(document.setTiming(
+            fps: 24,
+            startFrame: 9_000_000_000_000_000_000,
+            endFrame: 9_000_000_000_000_000_000
+        ))
+        XCTAssertEqual(document.fps, 30)
+        XCTAssertEqual(document.startFrame, 0)
+        XCTAssertEqual(document.endFrame, 71)
+
+        let huge = TwoDAnimationDocument(
+            startFrame: 9_000_000_000_000_000_000,
+            endFrame: 9_000_000_000_000_000_000
+        )
+        XCTAssertThrowsError(try huge.validate())
+    }
+
+    func testLastDrawingHoldKeepsOtherLayersInRange() throws {
+        var document = TwoDAnimationDocument(endFrame: 10)
+        let firstID = try XCTUnwrap(document.addLayer(name: "A", kind: .drawing))
+        let secondID = try XCTUnwrap(document.addLayer(name: "B", kind: .drawing))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 0), forLayer: firstID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 4), forLayer: firstID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 8), forLayer: secondID))
+        XCTAssertTrue(document.setTransformKey(.identity, forLayer: secondID, atFrame: 8))
+
+        XCTAssertFalse(document.adjustExposure(ofLayer: firstID, atFrame: 4, delta: -3))
+        XCTAssertEqual(document.endFrame, 10)
+        XCTAssertTrue(document.adjustExposure(ofLayer: firstID, atFrame: 4, delta: -2))
+        XCTAssertEqual(document.endFrame, 8)
+        XCTAssertNoThrow(try document.validate())
+        XCTAssertFalse(document.adjustExposure(ofLayer: firstID, atFrame: 4, delta: 2_000_000))
+        XCTAssertLessThanOrEqual(document.endFrame, TwoDAnimationDocument.maximumFrame)
+    }
+
+    func testExposureEdgeCasesAndUnsortedCels() throws {
+        var document = TwoDAnimationDocument(endFrame: 10)
+        let layerID = try XCTUnwrap(document.addLayer(name: "Character", kind: .drawing))
+        XCTAssertNil(document.exposureLength(forLayer: UUID(), atFrame: 0))
+        XCTAssertNil(document.exposureLength(forLayer: layerID, atFrame: 0))
+        document.layers[0].cels = [TwoDCel(frame: 3), TwoDCel(frame: 0)]
+        XCTAssertTrue(document.adjustExposure(ofLayer: layerID, atFrame: 0, delta: 1))
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).cels.map(\.frame), [0, 4])
+        XCTAssertNil(document.exposureLength(forLayer: layerID, atFrame: -1))
+        XCTAssertTrue(document.removeCel(forLayer: layerID, atFrame: 0))
+        XCTAssertTrue(document.removeCel(forLayer: layerID, atFrame: 4))
+        XCTAssertNil(document.exposureLength(forLayer: layerID, atFrame: 0))
+        XCTAssertFalse(document.removeCel(forLayer: layerID, atFrame: 0))
+        XCTAssertFalse(document.adjustExposure(ofLayer: UUID(), atFrame: 0, delta: 1))
+    }
+
+    func testDuplicateAndRemoveCel() throws {
+        var document = TwoDAnimationDocument(endFrame: 20)
+        let layerID = try XCTUnwrap(document.addLayer(name: "Character", kind: .drawing))
+        let first = TwoDStroke(points: [TwoDPoint(1, 1), TwoDPoint(2, 2)])
+        let second = TwoDStroke(points: [TwoDPoint(4, 4)])
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 0, strokes: [first]), forLayer: layerID))
+        XCTAssertTrue(document.setCel(TwoDCel(frame: 6, strokes: [second]), forLayer: layerID))
+
+        XCTAssertTrue(document.duplicateCel(forLayer: layerID, fromFrame: 0, toFrame: 3))
+        let layer = try XCTUnwrap(document.layers.first)
+        XCTAssertEqual(layer.cels.map(\.frame), [0, 3, 6])
+        XCTAssertEqual(layer.exposedCel(atFrame: 1)?.strokes, [first])
+        XCTAssertEqual(layer.exposedCel(atFrame: 3)?.strokes, [first])
+        XCTAssertEqual(layer.exposedCel(atFrame: 5)?.strokes, [first])
+        XCTAssertEqual(layer.exposedCel(atFrame: 6)?.strokes, [second])
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 0), 3)
+
+        XCTAssertFalse(document.duplicateCel(forLayer: layerID, fromFrame: 0, toFrame: 3))
+        XCTAssertFalse(document.duplicateCel(forLayer: layerID, fromFrame: 9, toFrame: 10))
+        XCTAssertFalse(document.duplicateCel(forLayer: layerID, fromFrame: 0, toFrame: 21))
+        XCTAssertTrue(document.removeCel(forLayer: layerID, atFrame: 3))
+        XCTAssertEqual(document.exposureLength(forLayer: layerID, atFrame: 1), 6)
+        XCTAssertEqual(try XCTUnwrap(document.layers.first).exposedCel(atFrame: 1)?.strokes, [first])
+        XCTAssertFalse(document.removeCel(forLayer: layerID, atFrame: 3))
+    }
+
     func testLayerRemovalAndFrameRangeValidation() throws {
         var document = TwoDAnimationDocument(endFrame: 10)
         let parentID = try XCTUnwrap(document.addLayer(name: "Body", kind: .cutout))

@@ -23,12 +23,27 @@ keeps the original toon/cel look as a switchable style mode:
 It is not a game and not a web app.
 
 Click **New Project** in the toolbar (or **File > New Project…**, Cmd+N) and
-choose **2D Production** or **3D Production**. A 2D production opens a
-1920×1080 2D stage: add drawing layers and cels, sketch with the canvas brush,
-use onion skinning and playback, or create parented cutout layers and key
-their position, rotation, scale and pivot. Save the stage as a `.toon2d` file.
-A 3D production starts a new project with the default scene as Shot 01; save it
-as a `.toonproj` file. Raster import, paint fills, PNG/movie rendering, and
+choose **2D Production** or **3D Production**. Starting a 2D production
+removes the current 3D scene and hides the 3D window; closing the 2D window
+then quits the app. Starting a 3D production closes the 2D window (after
+asking about unsaved 2D changes) and shows the 3D window again. A 2D
+production opens a cel animation stage: a 1920×1080 canvas at 24 fps and 48
+frames, with **Background** and **Character** drawing layers ready at frame 0.
+Sketch with the canvas
+brush, make a new blank cel or duplicate the current drawing on a later
+frame, delete a cel, and use **Hold −** / **Hold +** to change how many frames
+the current drawing stays on screen. Changing the hold of the last drawing
+changes the document end frame. Set the **FPS**, **Start** and **End** fields
+and press **Apply Timing** to change the stage length; every drawing and key
+must stay inside the range. The exposure sheet shows up to six layers, with
+cel marks, hold bars, transform keys and the playhead; click a row and frame
+to select the layer and jump there. Onion skin shows the two previous
+drawings in blue and the next drawing in pink. Cmd+Z / Cmd+Shift+Z undo and
+redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
+document. Add parented cutout layers and key their position, rotation, scale
+and pivot if you need them. Save the stage as a `.toon2d` file. A 3D
+production starts a new project with the default scene as Shot 01; save it as
+a `.toonproj` file. Raster import, paint fills, PNG/movie rendering, and
 integration of 2D stages into episode projects are not implemented yet.
 
 Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
@@ -72,7 +87,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.5.0`) and
+The app version is shown in the window title, in the toolbar (`v0.5.1`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -476,8 +491,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 167 tests; macOS adds four MCP tests
-and five movie tests (176 total). They cover:
+The cross-platform `ToonCore` target has 174 tests; macOS adds four MCP tests
+and five movie tests (183 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -508,10 +523,13 @@ and five movie tests (176 total). They cover:
 - `MovieRenderLimitsTests`: preview and full-export frame limits (3,600 preview
   frames, 1,000,000 full frames) and output sizing (960 px preview limit, even
   dimensions, no upscaling).
-- `TwoDAnimationTests`: held cel exposure, cutout parent-child transforms and
-  inverse point mapping, constant/linear/ease key interpolation, `.toon2d`
-  save/load round trip, layer removal, frame range checks and validation of
-  cyclic or missing parents.
+- `TwoDAnimationTests`: the cel animation template, held cel exposure,
+  duplicate/delete cel, hold length changes that move later cels or the
+  document end frame without pushing other layers out of range, all-or-nothing
+  and bounded timing updates, unsorted cel edge cases, cutout parent-child
+  transforms and inverse point mapping, constant/linear/ease key interpolation,
+  `.toon2d` save/load round trip, layer removal, frame range checks and
+  validation of cyclic or missing parents.
 - `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
   request/response and owner locking, headless project creation safeguards,
   and document replacement confirmation.
@@ -543,11 +561,15 @@ and builds do not verify runtime shader compilation or sustained performance):
     audio clip, press **Preview**, and verify playback and scrubbing before
     exporting a `.mov`. Check image, audio placement, and duration in QuickTime
     Player.
-10. Click **New Project**, choose **2D Production**, add a drawing layer and a
-    stroke, save the `.toon2d` file, then reopen it. Click **New Project**,
-    choose **3D Production**, and check that the title shows
-    **Untitled 3D Production — Shot 01** and that Save asks for a `.toonproj`
-    path.
+10. Click **New Project**, choose **2D Production**, and check that the 3D
+    window disappears. Check the **Background** and **Character** layers on the
+    exposure sheet, draw a stroke on **Character** at frame 0, move to frame 4,
+    draw another stroke, use **Duplicate Cel**, **Delete Cel**, **Hold −** /
+    **Hold +**, Cmd+Z / Cmd+Shift+Z, and the onion-skin colors and playback. Change
+    **FPS**, **End** and press **Apply Timing**. Save the `.toon2d` file, then
+    reopen it. Click **New Project** in the 2D window, choose **3D Production**,
+    and check that the 2D window closes, the 3D window returns, the title shows
+    **Untitled 3D Production — Shot 01**, and Save asks for a `.toonproj` path.
 11. Optional: run the Blender script and load the exported `.glb`.
 12. For MCP, run a client with the live app open, then try `studio_get_state`
     and `studio_list_shots`; or launch the server with `--headless` and
@@ -555,7 +577,7 @@ and builds do not verify runtime shader compilation or sustained performance):
 
 ## What was verified, and what was not
 
-In the current macOS environment, `swift test` passes all 176 tests and
+In the current macOS environment, `swift test` passes all 183 tests and
 `swift build` succeeds. These checks do not launch the app or exercise runtime
 Metal shader compilation. MCP initialization, tool discovery, a headless
 state call and clean stdin-close exit have been smoke-tested. Live GUI bridge

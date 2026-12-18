@@ -14,6 +14,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private var isPlaying = false
     private var playTimer: Timer?
     var onClose: (() -> Void)?
+    var onNewProject: (() -> Void)?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -28,6 +29,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
+    private let holdLabel = NSTextField(labelWithString: "Hold: –")
+    private let fpsField = NSTextField(string: "24")
+    private let startFrameField = NSTextField(string: "0")
+    private let endFrameField = NSTextField(string: "47")
+    private var exposureHeightConstraint: NSLayoutConstraint?
+    private var undoStack: [TwoDAnimationDocument] = []
+    private var redoStack: [TwoDAnimationDocument] = []
+    private let undoLimit = 100
     private let transformFields: [String: NSTextField] = [
         "x": NSTextField(string: "0"),
         "y": NSTextField(string: "0"),
@@ -38,9 +47,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         "pivotY": NSTextField(string: "0"),
     ]
 
-    init(document: TwoDAnimationDocument = TwoDAnimationDocument(), documentURL: URL? = nil) {
+    init(document: TwoDAnimationDocument = .celAnimationTemplate(), documentURL: URL? = nil) {
         self.document = document
         self.documentURL = documentURL
+        selectedLayerID = Self.defaultLayerID(in: document)
         currentFrame = document.startFrame
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 850),
@@ -60,15 +70,37 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         window.makeKeyAndOrderFront(nil)
     }
 
-    func startNewDocument() {
-        guard confirmDiscardIfNeeded() else { return }
+    @discardableResult
+    func startNewDocument() -> Bool {
+        guard confirmDiscardIfNeeded() else { return false }
         stopPlayback()
-        document = TwoDAnimationDocument()
+        document = TwoDAnimationDocument.celAnimationTemplate()
         documentURL = nil
-        selectedLayerID = nil
+        selectedLayerID = Self.defaultLayerID(in: document)
         currentFrame = document.startFrame
         isDirty = false
+        undoStack.removeAll()
+        redoStack.removeAll()
         updateViews()
+        return true
+    }
+
+    /// Asks about unsaved 2D changes and closes the window for a replacement
+    /// production. Returns false when the user cancels.
+    func closeForReplacement() -> Bool {
+        guard confirmDiscardIfNeeded() else { return false }
+        stopPlayback()
+        isDirty = false
+        window.close()
+        return true
+    }
+
+    @objc private func newProjectAction() {
+        onNewProject?()
+    }
+
+    private static func defaultLayerID(in document: TwoDAnimationDocument) -> UUID? {
+        document.layers.last(where: { $0.kind == .drawing })?.id ?? document.layers.first?.id
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -104,9 +136,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         do {
             document = try TwoDAnimationDocument.load(from: url)
             documentURL = url
-            selectedLayerID = document.layers.first?.id
+            selectedLayerID = Self.defaultLayerID(in: document)
             currentFrame = document.startFrame
             isDirty = false
+            undoStack.removeAll()
+            redoStack.removeAll()
             updateViews()
         } catch {
             showError("Could Not Open 2D Animation", error.localizedDescription)
@@ -118,11 +152,14 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @discardableResult
-    private func saveDocument() -> Bool {
-        if documentURL == nil {
+    private func saveDocument(forceDialog: Bool = false) -> Bool {
+        if forceDialog || documentURL == nil {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [Self.documentType]
             panel.nameFieldStringValue = "\(document.name).toon2d"
+            if let currentURL = documentURL {
+                panel.directoryURL = currentURL.deletingLastPathComponent()
+            }
             guard panel.runModal() == .OK, let url = panel.url else { return false }
             documentURL = url.pathExtension.lowercased() == "toon2d"
                 ? url
@@ -149,6 +186,53 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         stopPlayback()
     }
 
+    var isKeyWindow: Bool { window.isKeyWindow }
+
+    @discardableResult
+    func saveFromMenu(forceDialog: Bool = false) -> Bool {
+        stopPlayback()
+        return saveDocument(forceDialog: forceDialog)
+    }
+
+    func performUndo() {
+        guard let previous = undoStack.popLast() else {
+            NSSound.beep()
+            return
+        }
+        redoStack.append(document)
+        document = previous
+        clampSelectionAndFrame()
+        isDirty = true
+        updateViews()
+    }
+
+    func performRedo() {
+        guard let next = redoStack.popLast() else {
+            NSSound.beep()
+            return
+        }
+        undoStack.append(document)
+        document = next
+        clampSelectionAndFrame()
+        isDirty = true
+        updateViews()
+    }
+
+    private func recordUndo(_ previous: TwoDAnimationDocument) {
+        undoStack.append(previous)
+        if undoStack.count > undoLimit {
+            undoStack.removeFirst(undoStack.count - undoLimit)
+        }
+        redoStack.removeAll()
+    }
+
+    private func clampSelectionAndFrame() {
+        if let selectedLayerID, !document.layers.contains(where: { $0.id == selectedLayerID }) {
+            self.selectedLayerID = Self.defaultLayerID(in: document)
+        }
+        currentFrame = min(max(currentFrame, document.startFrame), document.endFrame)
+    }
+
     @objc private func addDrawingLayer() {
         addLayer(kind: .drawing, parentID: nil)
     }
@@ -168,10 +252,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private func addLayer(kind: TwoDLayerKind, parentID: UUID?) {
         let number = document.layers.filter { $0.kind == kind }.count + 1
         let name = kind == .drawing ? "Drawing \(number)" : "Cutout \(number)"
+        let previous = document
         guard let id = document.addLayer(name: name, kind: kind, parentID: parentID) else {
             showError("Could Not Add Layer", "The requested parent layer is not in this document.")
             return
         }
+        recordUndo(previous)
         selectedLayerID = id
         markChanged()
     }
@@ -186,27 +272,107 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             showError("Cel Already Exists", "This layer already has a cel at frame \(currentFrame).")
             return
         }
+        let previous = document
         guard document.setCel(TwoDCel(frame: currentFrame), forLayer: selectedLayerID) else {
             showError("Could Not Add Cel", "The selected frame is outside this document's frame range.")
             return
         }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func duplicateCel() {
+        guard let selectedLayerID else {
+            showError("No Layer Selected", "Select a drawing layer before duplicating a cel.")
+            return
+        }
+        guard let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              let exposed = layer.exposedCel(atFrame: currentFrame) else {
+            showError("No Cel to Duplicate", "Draw a cel or move after an existing drawing first.")
+            return
+        }
+        guard exposed.frame != currentFrame else {
+            showError("Cel Starts Here", "Move to a later frame to place a duplicate drawing.")
+            return
+        }
+        let previous = document
+        guard document.duplicateCel(forLayer: selectedLayerID, fromFrame: exposed.frame, toFrame: currentFrame) else {
+            showError("Could Not Duplicate Cel", "The frame is outside this document's range.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func deleteCel() {
+        guard let selectedLayerID else {
+            showError("No Layer Selected", "Select a drawing layer before deleting a cel.")
+            return
+        }
+        guard let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              let exposed = layer.exposedCel(atFrame: currentFrame) else {
+            showError("No Cel to Delete", "There is no drawing at or before frame \(currentFrame).")
+            return
+        }
+        let previous = document
+        guard document.removeCel(forLayer: selectedLayerID, atFrame: exposed.frame) else {
+            showError("Could Not Delete Cel", "The drawing could not be removed.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    @objc private func decreaseHold() {
+        adjustHold(by: -1)
+    }
+
+    @objc private func increaseHold() {
+        adjustHold(by: 1)
+    }
+
+    private func adjustHold(by delta: Int) {
+        guard let selectedLayerID else {
+            showError("No Layer Selected", "Select a drawing layer before changing a hold.")
+            return
+        }
+        guard let layer = document.layers.first(where: { $0.id == selectedLayerID }),
+              let exposed = layer.exposedCel(atFrame: currentFrame) else {
+            showError("No Cel to Hold", "There is no drawing at or before frame \(currentFrame).")
+            return
+        }
+        let previous = document
+        guard document.adjustExposure(ofLayer: selectedLayerID, atFrame: exposed.frame, delta: delta) else {
+            showError(
+                "Could Not Change Hold",
+                delta > 0
+                    ? "The following drawing cannot move later. Increase the End frame first."
+                    : "The current drawing must stay on screen for at least one frame."
+            )
+            return
+        }
+        recordUndo(previous)
         markChanged()
     }
 
     @objc private func removeLayer() {
         guard let selectedLayerID else { return }
+        let previous = document
         guard document.removeLeafLayer(selectedLayerID) else {
             showError("Layer Has Children", "Delete or reparent child layers before removing this layer.")
             return
         }
-        self.selectedLayerID = document.layers.first?.id
+        recordUndo(previous)
+        self.selectedLayerID = Self.defaultLayerID(in: document)
         markChanged()
     }
 
     @objc private func toggleLayerVisibility() {
         guard let selectedLayerID,
               let index = document.layers.firstIndex(where: { $0.id == selectedLayerID }) else { return }
+        let previous = document
         document.layers[index].isVisible.toggle()
+        recordUndo(previous)
         markChanged()
     }
 
@@ -228,6 +394,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             scale: TwoDPoint(scaleX, scaleY),
             pivot: TwoDPoint(pivotX, pivotY)
         )
+        let previous = document
         guard document.setTransformKey(
             transform,
             forLayer: selectedLayerID,
@@ -237,7 +404,35 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             showError("Invalid Transform", "Transform keys require finite values and non-zero scales.")
             return
         }
+        recordUndo(previous)
         markChanged()
+    }
+
+    @objc private func applyTiming() {
+        let previous = document
+        guard let fps = Double(fpsField.stringValue),
+              let start = Int(startFrameField.stringValue),
+              let end = Int(endFrameField.stringValue),
+              document.setTiming(fps: fps, startFrame: start, endFrame: end) else {
+            showError(
+                "Invalid Timing",
+                "Use a frame rate above 0 and up to 120. The frame range must keep every drawing and transform key inside it."
+            )
+            updateTimingFields()
+            return
+        }
+        recordUndo(previous)
+        currentFrame = min(max(currentFrame, document.startFrame), document.endFrame)
+        markChanged()
+    }
+
+    private func updateTimingFields() {
+        let fpsText = document.fps.rounded() == document.fps
+            ? String(Int(document.fps))
+            : String(format: "%.3f", document.fps)
+        fpsField.stringValue = fpsText
+        startFrameField.stringValue = String(document.startFrame)
+        endFrameField.stringValue = String(document.endFrame)
     }
 
     @objc private func frameFieldChanged() {
@@ -313,6 +508,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func markChanged() {
         isDirty = true
+        clampSelectionAndFrame()
         updateViews()
     }
 
@@ -331,16 +527,31 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         canvasView.selectedLayerID = selectedLayerID
         canvasView.currentFrame = currentFrame
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
+        let visibleRows = min(max(document.flattenedLayers.count, 1), 6)
+        exposureHeightConstraint?.constant = 32 + CGFloat(visibleRows) * 22
         exposureSheet.document = document
         exposureSheet.selectedLayerID = selectedLayerID
         exposureSheet.currentFrame = currentFrame
         updateFrameControls()
+        updateTimingFields()
         updateTransformFields()
         updateTitle()
     }
 
     private func updateFrameControls() {
         frameField.stringValue = String(currentFrame)
+        updateHoldLabel()
+    }
+
+    private func updateHoldLabel() {
+        guard let selectedLayerID,
+              let length = document.exposureLength(forLayer: selectedLayerID, atFrame: currentFrame) else {
+            holdLabel.stringValue = "Hold: –"
+            holdLabel.toolTip = "No drawing is exposed at this frame for the selected layer."
+            return
+        }
+        holdLabel.stringValue = "Hold: \(length) frame\(length == 1 ? "" : "s")"
+        holdLabel.toolTip = "The exposed drawing stays on screen for \(length) frame\(length == 1 ? "" : "s")."
     }
 
     private func updateTransformFields() {
@@ -372,7 +583,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func buildWindow() {
-        window.minSize = NSSize(width: 940, height: 660)
+        window.minSize = NSSize(width: 960, height: 800)
         let content = NSView()
         content.translatesAutoresizingMaskIntoConstraints = false
         window.contentView = content
@@ -396,14 +607,25 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         toolbar.spacing = 6
         toolbar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
         toolbar.addArrangedSubview(makeToolbarRow([
+            makeButton("New Project", #selector(newProjectAction)),
             makeButton("Open…", #selector(openDocument)),
             makeButton("Save", #selector(saveDocumentAction)),
             makeButton("+ Drawing", #selector(addDrawingLayer)),
             makeButton("+ Cutout", #selector(addCutoutLayer)),
             makeButton("+ Child", #selector(addChildLayer)),
-            makeButton("+ Cel", #selector(addCel)),
             makeButton("Delete Layer", #selector(removeLayer)),
             makeButton("Show/Hide", #selector(toggleLayerVisibility)),
+        ]))
+
+        holdLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        holdLabel.textColor = .secondaryLabelColor
+        toolbar.addArrangedSubview(makeToolbarRow([
+            makeButton("New Cel", #selector(addCel)),
+            makeButton("Duplicate Cel", #selector(duplicateCel)),
+            makeButton("Delete Cel", #selector(deleteCel)),
+            makeButton("Hold −", #selector(decreaseHold)),
+            makeButton("Hold +", #selector(increaseHold)),
+            holdLabel,
         ]))
 
         let playbackRow = makeToolbarRow([
@@ -414,6 +636,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             onionCheckbox,
             labeledControl("Brush", brushWidthField),
             colorWell,
+            labeledControl("FPS", fpsField),
+            labeledControl("Start", startFrameField),
+            labeledControl("End", endFrameField),
+            makeButton("Apply Timing", #selector(applyTiming)),
         ])
         toolbar.addArrangedSubview(playbackRow)
         toolbar.addArrangedSubview(makeToolbarRow([
@@ -434,6 +660,13 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         brushWidthField.widthAnchor.constraint(equalToConstant: 44).isActive = true
         brushWidthField.target = self
         brushWidthField.action = #selector(brushSettingsChanged)
+        for field in [fpsField, startFrameField, endFrameField] {
+            field.alignment = .center
+            field.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            field.target = self
+            field.action = #selector(applyTiming)
+        }
+        updateTimingFields()
         onionCheckbox.state = .on
         onionCheckbox.target = self
         onionCheckbox.action = #selector(onionSkinChanged)
@@ -475,33 +708,51 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
         canvasView.translatesAutoresizingMaskIntoConstraints = false
         canvasView.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
-        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: 500).isActive = true
+        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: 430).isActive = true
         canvasView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         canvasView.onionSkinEnabled = true
         canvasView.onStrokeFinished = { [weak self] stroke in
             guard let self, let layerID = self.selectedLayerID else { return }
+            let previous = self.document
             guard self.document.appendStroke(stroke, toLayer: layerID, atFrame: self.currentFrame) else {
                 self.showError("Could Not Draw", "The selected layer or frame is not editable.")
                 return
             }
+            self.recordUndo(previous)
             self.markChanged()
         }
         workspace.addArrangedSubview(canvasView)
-        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 500).isActive = true
+        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 430).isActive = true
         workspace.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
         root.addArrangedSubview(workspace)
 
-        let exposureScroll = NSScrollView()
-        exposureScroll.hasHorizontalScroller = true
-        exposureScroll.hasVerticalScroller = false
-        exposureScroll.borderType = .bezelBorder
         exposureSheet.translatesAutoresizingMaskIntoConstraints = false
-        exposureSheet.heightAnchor.constraint(equalToConstant: 88).isActive = true
-        exposureSheet.frame = NSRect(x: 0, y: 0, width: 1000, height: 88)
-        exposureSheet.onSeek = { [weak self] frame in self?.seek(to: frame) }
-        exposureScroll.documentView = exposureSheet
-        exposureScroll.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
-        root.addArrangedSubview(exposureScroll)
+        exposureSheet.onSelect = { [weak self] frame, layerID in
+            guard let self else { return }
+            if let layerID {
+                self.selectedLayerID = layerID
+            }
+            self.updateViews()
+            self.seek(to: frame)
+        }
+        let exposureContainer = NSView()
+        exposureContainer.translatesAutoresizingMaskIntoConstraints = false
+        exposureContainer.wantsLayer = true
+        exposureContainer.layer?.borderColor = NSColor.separatorColor.cgColor
+        exposureContainer.layer?.borderWidth = 1
+        exposureContainer.layer?.cornerRadius = 4
+        exposureContainer.addSubview(exposureSheet)
+        let heightConstraint = exposureSheet.heightAnchor.constraint(equalToConstant: 110)
+        exposureHeightConstraint = heightConstraint
+        NSLayoutConstraint.activate([
+            heightConstraint,
+            exposureSheet.leadingAnchor.constraint(equalTo: exposureContainer.leadingAnchor),
+            exposureSheet.trailingAnchor.constraint(equalTo: exposureContainer.trailingAnchor),
+            exposureSheet.topAnchor.constraint(equalTo: exposureContainer.topAnchor),
+            exposureSheet.bottomAnchor.constraint(equalTo: exposureContainer.bottomAnchor),
+            exposureContainer.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24),
+        ])
+        root.addArrangedSubview(exposureContainer)
 
         root.setContentHuggingPriority(.defaultLow, for: .vertical)
         root.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -582,10 +833,13 @@ private final class TwoDCanvasView: NSView {
         if onionSkinEnabled, let selectedLayerID,
            let selected = document.layers.first(where: { $0.id == selectedLayerID }) {
             let cels = selected.cels.sorted { $0.frame < $1.frame }
-            if let previous = cels.last(where: { $0.frame < currentFrame }) {
-                drawCel(previous, layer: selected, frame: previous.frame, tint: Vec4(0.2, 0.8, 1, 0.32))
+            let drawingFrame = selected.exposedCel(atFrame: currentFrame)?.frame ?? currentFrame
+            let previous = Array(cels.filter { $0.frame < drawingFrame }.suffix(2))
+            for (index, cel) in previous.enumerated() {
+                let alpha: Float = index == previous.count - 1 ? 0.34 : 0.18
+                drawCel(cel, layer: selected, frame: cel.frame, tint: Vec4(0.2, 0.8, 1, alpha))
             }
-            if let next = cels.first(where: { $0.frame > currentFrame }) {
+            if let next = cels.first(where: { $0.frame > drawingFrame }) {
                 drawCel(next, layer: selected, frame: next.frame, tint: Vec4(1, 0.3, 0.5, 0.3))
             }
         }
@@ -730,74 +984,179 @@ private final class TwoDExposureSheetView: NSView {
     var document = TwoDAnimationDocument() { didSet { needsDisplay = true } }
     var selectedLayerID: UUID? { didSet { needsDisplay = true } }
     var currentFrame = 0 { didSet { needsDisplay = true } }
-    var onSeek: ((Int) -> Void)?
+    var onSelect: ((Int, UUID?) -> Void)?
+
+    private let labelWidth: CGFloat = 124
+    private let headerHeight: CGFloat = 26
+    private let rowHeight: CGFloat = 22
+    private let frameInset: CGFloat = 10
+    private let visibleRowLimit = 6
 
     override var isFlipped: Bool { true }
+
+    private var entries: [(layer: TwoDLayer, depth: Int)] { document.flattenedLayers }
+    private var frameCount: Int { max(document.endFrame - document.startFrame + 1, 1) }
+    private var frameAreaMinX: CGFloat { labelWidth + frameInset }
+    private var frameAreaWidth: CGFloat { max(bounds.width - frameAreaMinX - frameInset, 1) }
+
+    private func slotWidth() -> CGFloat {
+        frameAreaWidth / CGFloat(frameCount)
+    }
+
+    private func slotMinX(for frame: Int) -> CGFloat {
+        frameAreaMinX + CGFloat(frame - document.startFrame) * slotWidth()
+    }
+
+    private func slotCenterX(for frame: Int) -> CGFloat {
+        slotMinX(for: frame) + slotWidth() / 2
+    }
+
+    private func rowTop(for index: Int) -> CGFloat {
+        headerHeight + CGFloat(index) * rowHeight
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor(calibratedWhite: 0.16, alpha: 1).setFill()
         bounds.fill()
-        let ruler = NSRect(x: 12, y: 26, width: max(bounds.width - 24, 1), height: 1)
+
+        NSColor(calibratedWhite: 0.20, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight).fill()
         NSColor(calibratedWhite: 0.38, alpha: 1).setFill()
-        ruler.fill()
-        let label = "Exposure Sheet — \(document.startFrame) to \(document.endFrame)" as NSString
-        label.draw(at: NSPoint(x: 12, y: 7), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-        guard let layer = document.layers.first(where: { $0.id == selectedLayerID }) else { return }
-        let frameCount = document.endFrame - document.startFrame
-        let span = max(frameCount, 1)
-        let inset: CGFloat = 16
-        let usableWidth = max(bounds.width - inset * 2, 1)
-        let tickCount = max(Int(usableWidth / 80), 1)
-        let tickStep = max(1, (frameCount + tickCount - 1) / tickCount)
+        NSRect(x: 0, y: headerHeight - 1, width: bounds.width, height: 1).fill()
+        NSColor(calibratedWhite: 0.30, alpha: 1).setFill()
+        NSRect(x: labelWidth, y: 0, width: 1, height: bounds.height).fill()
+
+        ("Exposure Sheet" as NSString).draw(
+            at: NSPoint(x: 8, y: 7),
+            withAttributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]
+        )
+
+        let slot = slotWidth()
+        let tickStep = max(1, Int(ceil(44 / max(slot, 0.001))))
         var frame = document.startFrame
         while frame <= document.endFrame {
-            let x = inset + CGFloat(frame - document.startFrame) / CGFloat(span) * usableWidth
-            if frame == document.startFrame || frame == document.endFrame
-                || (frame - document.startFrame) % tickStep == 0 {
-                NSColor(calibratedWhite: 0.36, alpha: 1).setStroke()
-                let tick = NSBezierPath()
-                tick.move(to: NSPoint(x: x, y: 27))
-                tick.line(to: NSPoint(x: x, y: 39))
-                tick.stroke()
-                ("\(frame)" as NSString).draw(at: NSPoint(x: x + 2, y: 30), withAttributes: [
+            let x = slotMinX(for: frame)
+            NSColor(calibratedWhite: 0.36, alpha: 1).setStroke()
+            let tick = NSBezierPath()
+            tick.move(to: NSPoint(x: x + 0.5, y: headerHeight - 6))
+            tick.line(to: NSPoint(x: x + 0.5, y: headerHeight))
+            tick.stroke()
+            ("\(frame)" as NSString).draw(
+                at: NSPoint(x: x + 2, y: 5),
+                withAttributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
                     .foregroundColor: NSColor.secondaryLabelColor,
-                ])
-            }
+                ]
+            )
             if document.endFrame - frame < tickStep { break }
             frame += tickStep
         }
-        for cel in layer.cels {
-            let x = inset + CGFloat(cel.frame - document.startFrame) / CGFloat(span) * usableWidth
-            NSColor.systemOrange.setFill()
-            NSBezierPath(ovalIn: NSRect(x: x - 4, y: 52, width: 8, height: 8)).fill()
+
+        let layers = entries
+        let rowsToDraw = min(layers.count, visibleRowLimit)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+
+        for row in 0..<rowsToDraw {
+            let entry = layers[row]
+            let layer = entry.layer
+            let y = rowTop(for: row)
+            if layer.id == selectedLayerID {
+                NSColor(calibratedWhite: 0.24, alpha: 1).setFill()
+                NSRect(x: 0, y: y, width: bounds.width, height: rowHeight).fill()
+            }
+            NSColor(calibratedWhite: 0.25, alpha: 1).setFill()
+            NSRect(x: 0, y: y + rowHeight - 1, width: bounds.width, height: 1).fill()
+
+            let indent = CGFloat(min(entry.depth, 3)) * 6
+            let label = "\(layer.isVisible ? "●" : "○") \(layer.name)" as NSString
+            label.draw(
+                in: NSRect(x: 6 + indent, y: y + 4, width: labelWidth - 12 - indent, height: rowHeight - 6),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: layer.id == selectedLayerID ? .semibold : .regular),
+                    .foregroundColor: layer.isVisible ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+
+            let midY = y + rowHeight / 2
+            let sortedCels = layer.cels.sorted { $0.frame < $1.frame }
+            for cel in sortedCels where (document.startFrame...document.endFrame).contains(cel.frame) {
+                let startX = slotMinX(for: cel.frame)
+                let endX: CGFloat
+                if let nextFrame = sortedCels.first(where: { $0.frame > cel.frame })?.frame {
+                    endX = min(slotMinX(for: nextFrame), frameAreaMinX + frameAreaWidth)
+                } else {
+                    endX = frameAreaMinX + frameAreaWidth
+                }
+                let barWidth = max(endX - startX - 2, 2)
+                let alpha: CGFloat = layer.id == selectedLayerID ? 0.85 : 0.4
+                NSColor.systemOrange.withAlphaComponent(alpha).setFill()
+                NSRect(x: startX + 1, y: midY - 2, width: barWidth, height: 4).fill()
+                NSColor.systemOrange.setFill()
+                let dotSize = min(6, max(slot * 0.6, 3))
+                NSBezierPath(
+                    ovalIn: NSRect(
+                        x: slotCenterX(for: cel.frame) - dotSize / 2,
+                        y: midY - dotSize / 2,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                ).fill()
+            }
+
+            for key in layer.transformKeyframes where (document.startFrame...document.endFrame).contains(key.frame) {
+                let cx = slotCenterX(for: key.frame)
+                NSColor.systemTeal.setFill()
+                NSBezierPath(rect: NSRect(x: cx - 2, y: y + rowHeight - 8, width: 4, height: 4)).fill()
+            }
         }
-        for key in layer.transformKeyframes {
-            let x = inset + CGFloat(key.frame - document.startFrame) / CGFloat(span) * usableWidth
-            NSColor.systemTeal.setFill()
-            NSBezierPath(rect: NSRect(x: x - 3, y: 64, width: 6, height: 6)).fill()
+
+        if layers.isEmpty {
+            ("No layers yet" as NSString).draw(
+                at: NSPoint(x: labelWidth + frameInset, y: headerHeight + 8),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                    .foregroundColor: NSColor.tertiaryLabelColor,
+                ]
+            )
         }
-        let currentX = inset + CGFloat(currentFrame - document.startFrame) / CGFloat(span) * usableWidth
+
+        let clampedFrame = min(max(currentFrame, document.startFrame), document.endFrame)
+        let playheadX = slotCenterX(for: clampedFrame)
+        NSColor.systemYellow.withAlphaComponent(0.10).setFill()
+        NSRect(x: playheadX - slot / 2, y: headerHeight, width: max(slot, 1), height: bounds.height - headerHeight).fill()
         NSColor.systemYellow.setStroke()
         let playhead = NSBezierPath()
-        playhead.move(to: NSPoint(x: currentX, y: 22))
-        playhead.line(to: NSPoint(x: currentX, y: bounds.height - 4))
-        playhead.lineWidth = 2
+        playhead.move(to: NSPoint(x: playheadX, y: 0))
+        playhead.line(to: NSPoint(x: playheadX, y: bounds.height))
+        playhead.lineWidth = 1.5
         playhead.stroke()
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let inset: CGFloat = 16
-        let usableWidth = max(bounds.width - inset * 2, 1)
-        let t = min(max((point.x - inset) / usableWidth, 0), 1)
-        let requestedFrame = Int(
-            (Double(document.startFrame) + Double(t) * Double(max(document.endFrame - document.startFrame, 0))).rounded()
-        )
-        onSeek?(requestedFrame)
+        let layers = entries
+        let row = Int(floor((point.y - headerHeight) / rowHeight))
+        var layerID: UUID?
+        if row >= 0, row < min(layers.count, visibleRowLimit) {
+            layerID = layers[row].layer.id
+        } else if point.y < headerHeight {
+            layerID = selectedLayerID
+        }
+        guard point.x >= frameAreaMinX else {
+            if let layerID {
+                onSelect?(currentFrame, layerID)
+            }
+            return
+        }
+        let slot = max(slotWidth(), 0.001)
+        let rawFrame = document.startFrame + Int((point.x - frameAreaMinX) / slot)
+        let frame = min(max(rawFrame, document.startFrame), document.endFrame)
+        onSelect?(frame, layerID)
     }
 }
 #endif

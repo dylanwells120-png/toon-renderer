@@ -117,16 +117,28 @@ Still to do: transitions, audio source trimming and fades, subtitle/caption
 support, and validation of full-length exports and preview performance on the
 target MacBook Air M2.
 
-## Phase 8 — 2D animation foundation (in progress)
+## Phase 8 — 2D cel animation setup (in progress)
 
 The toolbar **New Project** button (also `File > New Project…`) offers **2D
-Production** or **3D Production**. A 2D production opens a standalone `.toon2d`
-stage with a 1920×1080 canvas, freehand drawing layers and held cels, onion-skin
-previews, an exposure ruler, and timeline playback. A 3D production starts a
-new `.toonproj` project with the default scene as Shot 01. Cutout layers share the same drawing data and
-support parent-child transforms with position, rotation, scale, pivot, and
-keyframes. Documents are validated and saved as JSON.
+Production** or **3D Production**. Starting a 2D production removes the current
+3D scene and hides the 3D window (with its own **New Project** button in the 2D
+window); starting a 3D production closes the 2D window and shows the 3D window
+again. A 2D production opens a standalone `.toon2d`
+cel animation document: a 1920×1080, 24 fps, 48-frame stage with Background and
+Character drawing layers ready at frame 0. Draw freehand strokes on held cels,
+create blank or duplicated cels, delete cels, and change each drawing's hold
+with **Hold −** / **Hold +** (the last drawing's hold changes the end frame).
+Edit FPS and the frame range with **Apply Timing**, and undo/redo 2D edits with
+Cmd+Z / Cmd+Shift+Z while the 2D window is frontmost. Onion skin shows the two
+previous drawings and the next drawing. The exposure sheet shows up to six
+layers with cel marks, hold bars, transform keys and a playhead; click a row
+and frame to select and seek. Timeline playback runs at the document frame
+rate. A 3D production starts a
+new `.toonproj` project with the default scene as Shot 01. Cutout layers share
+the same drawing data and support parent-child transforms with position,
+rotation, scale, pivot, and keyframes. Documents are validated and saved as
+JSON.
 
-Still to do: raster/image import, fill and cleanup tools, exposure-sheet
-editing across multiple layers, reusable rig controls, PNG/movie rendering,
-and integration with `.toonproj` shot and movie assembly workflows.
+Still to do: raster/image import, fill and cleanup tools, direct X-sheet
+editing and scrolling beyond six layers, reusable rig controls, PNG/movie
+rendering, and integration with `.toonproj` shot and movie assembly workflows.

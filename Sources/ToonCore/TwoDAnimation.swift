@@ -220,6 +220,7 @@ public enum TwoDAnimationDocumentError: Error, Equatable, LocalizedError {
 /// use the same artwork data with hierarchical transform keyframes.
 public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public static let currentVersion = 1
+    public static let maximumFrame = 10_000_000
 
     public var version: Int
     public var name: String
@@ -251,6 +252,45 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.endFrame = endFrame
         self.backgroundColor = backgroundColor
         self.layers = layers
+    }
+
+    /// A starter document for traditional cel animation: a 1920×1080, 24 fps,
+    /// 48-frame stage with Background and Character drawing layers and a cel
+    /// on the first frame of each layer.
+    public static func celAnimationTemplate(
+        name: String = "Untitled 2D Animation"
+    ) -> TwoDAnimationDocument {
+        var document = TwoDAnimationDocument(name: name)
+        let firstFrame = document.startFrame
+        document.layers = [
+            TwoDLayer(name: "Background", kind: .drawing, cels: [TwoDCel(frame: firstFrame)]),
+            TwoDLayer(name: "Character", kind: .drawing, cels: [TwoDCel(frame: firstFrame)]),
+        ]
+        return document
+    }
+
+    /// Updates frame rate and frame range together. Fails without changing the
+    /// document when a value is invalid or a cel or key would fall outside
+    /// the new range.
+    @discardableResult
+    public mutating func setTiming(fps: Double, startFrame: Int, endFrame: Int) -> Bool {
+        guard fps.isFinite, fps > 0, fps <= 120,
+              startFrame >= 0, endFrame >= startFrame,
+              endFrame <= Self.maximumFrame,
+              endFrame - startFrame <= 1_000_000 else {
+            return false
+        }
+        let range = startFrame...endFrame
+        guard layers.allSatisfy({ layer in
+            layer.cels.allSatisfy { range.contains($0.frame) }
+                && layer.transformKeyframes.allSatisfy { range.contains($0.frame) }
+        }) else {
+            return false
+        }
+        self.fps = fps
+        self.startFrame = startFrame
+        self.endFrame = endFrame
+        return true
     }
 
     public mutating func addLayer(
@@ -303,6 +343,103 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         } else {
             layers[layerIndex].cels.append(TwoDCel(frame: frame, strokes: [stroke]))
             layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        }
+        return true
+    }
+
+    /// Number of frames the drawing exposed at `frame` stays on screen. The
+    /// last drawing holds through the end of the document.
+    public func exposureLength(forLayer id: UUID, atFrame frame: Int) -> Int? {
+        guard let layer = layers.first(where: { $0.id == id }),
+              let exposed = layer.exposedCel(atFrame: frame) else {
+            return nil
+        }
+        if let nextFrame = layer.cels
+            .map(\.frame)
+            .filter({ $0 > exposed.frame })
+            .min() {
+            return nextFrame - exposed.frame
+        }
+        return endFrame - exposed.frame + 1
+    }
+
+    @discardableResult
+    public mutating func removeCel(forLayer id: UUID, atFrame frame: Int) -> Bool {
+        guard let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) else {
+            return false
+        }
+        layers[layerIndex].cels.remove(at: celIndex)
+        return true
+    }
+
+    /// Copies the cel at `sourceFrame` to `targetFrame`. Fails when the source
+    /// cel is missing, the target frame already starts a cel, or the target
+    /// frame is outside the document range.
+    @discardableResult
+    public mutating func duplicateCel(
+        forLayer id: UUID,
+        fromFrame sourceFrame: Int,
+        toFrame targetFrame: Int
+    ) -> Bool {
+        guard (startFrame...endFrame).contains(targetFrame),
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              let source = layers[layerIndex].cels.first(where: { $0.frame == sourceFrame }),
+              !layers[layerIndex].cels.contains(where: { $0.frame == targetFrame }) else {
+            return false
+        }
+        layers[layerIndex].cels.append(TwoDCel(frame: targetFrame, strokes: source.strokes))
+        layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        return true
+    }
+
+    /// Changes how long the cel at `frame` holds. For a drawing followed by
+    /// another cel, the next cel and every later cel on the layer move by
+    /// `delta` frames. For the last drawing on the layer, the document end
+    /// frame changes by `delta` so the hold still runs through the end. The
+    /// hold must stay at least one frame and no cel may leave the document
+    /// range.
+    @discardableResult
+    public mutating func adjustExposure(
+        ofLayer id: UUID,
+        atFrame frame: Int,
+        delta: Int
+    ) -> Bool {
+        guard delta != 0, let layerIndex = layers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        layers[layerIndex].cels.sort { $0.frame < $1.frame }
+        let cels = layers[layerIndex].cels
+        guard let celIndex = cels.firstIndex(where: { $0.frame == frame }) else {
+            return false
+        }
+        if celIndex + 1 == cels.count {
+            if delta < 0 {
+                let maxContentFrame = layers.reduce(startFrame) { current, layer in
+                    let celMax = layer.cels.map(\.frame).max() ?? current
+                    let keyMax = layer.transformKeyframes.map(\.frame).max() ?? current
+                    return max(current, celMax, keyMax)
+                }
+                guard delta > -(endFrame - frame + 1),
+                      endFrame + delta >= maxContentFrame else { return false }
+            } else {
+                guard delta <= min(
+                    1_000_000 - (endFrame - startFrame),
+                    Self.maximumFrame - endFrame
+                ) else { return false }
+            }
+            endFrame += delta
+            return true
+        }
+        let exposure = cels[celIndex + 1].frame - frame
+        guard let lastFrame = cels.last?.frame else { return false }
+        if delta < 0 {
+            guard delta > -exposure else { return false }
+        } else {
+            guard delta <= endFrame - lastFrame else { return false }
+        }
+        for index in (celIndex + 1)..<cels.count {
+            layers[layerIndex].cels[index].frame += delta
         }
         return true
     }
@@ -385,7 +522,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         guard fps.isFinite, fps > 0, fps <= 120 else {
             throw TwoDAnimationDocumentError.invalidDocument("fps must be greater than 0 and no greater than 120")
         }
-        guard startFrame >= 0, endFrame >= startFrame, endFrame - startFrame <= 1_000_000 else {
+        guard startFrame >= 0, endFrame >= startFrame,
+              endFrame <= Self.maximumFrame,
+              endFrame - startFrame <= 1_000_000 else {
             throw TwoDAnimationDocumentError.invalidDocument("frame range is invalid")
         }
         guard (0...1).contains(backgroundColor.x), (0...1).contains(backgroundColor.y),
