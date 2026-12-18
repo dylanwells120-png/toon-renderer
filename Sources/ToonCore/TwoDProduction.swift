@@ -69,7 +69,8 @@ extension TwoDAnimationDocument {
         atFrame frame: Int
     ) -> Bool {
         guard image.isValid, (startFrame...endFrame).contains(frame),
-              let layerIndex = layers.firstIndex(where: { $0.id == id }) else {
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              layers[layerIndex].kind != .switchGroup else {
             return false
         }
         if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
@@ -95,7 +96,7 @@ extension TwoDAnimationDocument {
     ) -> Bool {
         guard !filePaths.isEmpty, holdFrames >= 1,
               start >= startFrame,
-              layers.contains(where: { $0.id == id }) else { return false }
+              layers.contains(where: { $0.id == id && $0.kind != .switchGroup }) else { return false }
         let size = imageSize ?? TwoDPoint(Float(width), Float(height))
         let images = filePaths.map { TwoDRasterImage(filePath: $0, size: size) }
         guard images.allSatisfy(\.isValid) else { return false }
@@ -426,6 +427,8 @@ public struct CelpackManifest: Codable, Equatable, Sendable {
         public var followDelayFrames: Int?
         public var parallaxFactor: Float
         public var cels: [Cel]
+        /// Switch-selection keys for a switch layer (empty for other kinds).
+        public var switchKeyframes: [TwoDSwitchKeyframe] = []
     }
 
     public var format: String
@@ -470,7 +473,8 @@ extension TwoDAnimationDocument {
                 followSourceLayerID: layer.follow?.sourceLayerID,
                 followDelayFrames: layer.follow?.delayFrames,
                 parallaxFactor: layer.parallaxFactor,
-                cels: cels
+                cels: cels,
+                switchKeyframes: layer.switchKeyframes.sorted { $0.frame < $1.frame }
             )
         }
         let assets = Set(layers.flatMap { $0.cels.flatMap(\.imageFiles) }).sorted()

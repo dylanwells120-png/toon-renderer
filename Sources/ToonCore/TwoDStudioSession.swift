@@ -28,7 +28,7 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_create", "studio_2d_get_state", "studio_2d_get_document",
         "studio_2d_open", "studio_2d_save", "studio_2d_add_layer",
         "studio_2d_draw", "studio_2d_import_raster", "studio_2d_add_mirror_lag",
-        "studio_2d_set_timing", "studio_2d_export_celpack", "studio_2d_build_scene",
+        "studio_2d_set_switch", "studio_2d_set_timing", "studio_2d_export_celpack", "studio_2d_build_scene",
         "studio_2d_import_video", "studio_2d_import_sheet",
         "studio_2d_set_camera", "studio_2d_set_look", "studio_2d_export_movie",
     ]
@@ -68,6 +68,8 @@ public struct TwoDStudioSession: Sendable {
             return try importRaster(arguments)
         case "studio_2d_add_mirror_lag":
             return try addMirrorLag(arguments)
+        case "studio_2d_set_switch":
+            return try setSwitch(arguments)
         case "studio_2d_set_timing":
             try setTiming(arguments)
             return state()
@@ -127,6 +129,26 @@ public struct TwoDStudioSession: Sendable {
                         .first { $0.id == follow.sourceLayerID }?.name as Any? ?? NSNull(),
                     "delay_frames": follow.delayFrames,
                 ]
+            }
+            if layer.kind == .switchGroup {
+                let children = document.switchChildren(of: layer.id)
+                summary["switch_children"] = children.map {
+                    ["id": $0.id.uuidString, "name": $0.name]
+                }
+                summary["switch_keys"] = layer.switchKeyframes
+                    .sorted { $0.frame < $1.frame }
+                    .map { key in
+                        [
+                            "frame": key.frame,
+                            "child_layer_id": key.childLayerID.uuidString,
+                            "child_layer_name": document.layers
+                                .first { $0.id == key.childLayerID }?.name as Any? ?? NSNull(),
+                        ] as [String: Any]
+                    }
+                summary["switch_child_at_start"] = document
+                    .switchChildID(forSwitch: layer.id, atFrame: document.startFrame)
+                    .flatMap { id in document.layers.first { $0.id == id }?.name }
+                    as Any? ?? NSNull()
             }
             return summary
         }
@@ -269,7 +291,7 @@ public struct TwoDStudioSession: Sendable {
         }
         let kindName = Self.string(arguments, "kind") ?? "drawing"
         guard let kind = TwoDLayerKind(rawValue: kindName) else {
-            throw TwoDSceneBuilderError.invalid("kind must be \"drawing\" or \"cutout\"")
+            throw TwoDSceneBuilderError.invalid("kind must be \"drawing\", \"cutout\" or \"switch\"")
         }
         var parentID: UUID?
         if let parent = Self.string(arguments, "parent") {
@@ -291,7 +313,9 @@ public struct TwoDStudioSession: Sendable {
                 }
                 document.layers[index].parallaxFactor = Float(parallax)
             }
-            if Self.bool(arguments, "with_cel") ?? true {
+            if kind == .switchGroup {
+                document.layers[index].cels = []
+            } else if Self.bool(arguments, "with_cel") ?? true {
                 document.layers[index].cels = [TwoDCel(frame: document.startFrame)]
             }
         }
@@ -299,6 +323,88 @@ public struct TwoDStudioSession: Sendable {
         self.document = document
         isDirty = true
         return ["layer_id": id.uuidString, "name": name, "kind": kind.rawValue]
+    }
+
+    /// Keys a switch layer (Moho-style alternatives): pass one `child` at
+    /// `frame` (default start_frame), or `keys: [{frame, child}]` to replace
+    /// the whole track, or `clear: true` to fall back to the first child.
+    private mutating func setSwitch(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        let reference = Self.string(arguments, "layer")
+            ?? Self.string(arguments, "layer_id")
+        guard let reference else {
+            throw TwoDSceneBuilderError.invalid(
+                "pass layer (exact switch layer name) or layer_id"
+            )
+        }
+        let switchID = try document.layerID(namedOrID: reference)
+        guard let switchLayer = document.layers.first(where: { $0.id == switchID }),
+              switchLayer.kind == .switchGroup else {
+            throw TwoDSceneBuilderError.invalid(
+                "layer \"\(reference)\" is not a switch layer; add one with kind \"switch\""
+            )
+        }
+        let children = document.switchChildren(of: switchID)
+        guard !children.isEmpty else {
+            throw TwoDSceneBuilderError.invalid(
+                "switch layer \"\(switchLayer.name)\" has no child layers; add child layers with parent \"\(switchLayer.name)\""
+            )
+        }
+        if Self.bool(arguments, "clear") == true {
+            _ = document.clearSwitchKeys(forSwitch: switchID)
+        } else if let keysValue = arguments["keys"] {
+            let specs = try Self.decode(
+                [TwoDSwitchKeySpec].self, fromJSONObject: keysValue, field: "keys"
+            )
+            var keys: [TwoDSwitchKeyframe] = []
+            for spec in specs {
+                let childID = try document.layerID(namedOrID: spec.child)
+                guard children.contains(where: { $0.id == childID }) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "\"\(spec.child)\" is not a child of switch layer \"\(switchLayer.name)\""
+                    )
+                }
+                keys.append(TwoDSwitchKeyframe(frame: spec.frame, childLayerID: childID))
+            }
+            guard document.replaceSwitchKeys(keys, forSwitch: switchID) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "switch keys need unique frames inside the document range and child layers of \"\(switchLayer.name)\""
+                )
+            }
+        } else if let childReference = Self.string(arguments, "child") {
+            let childID = try document.layerID(namedOrID: childReference)
+            guard children.contains(where: { $0.id == childID }) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "\"\(childReference)\" is not a child of switch layer \"\(switchLayer.name)\""
+                )
+            }
+            let frame = Self.int(arguments, "frame") ?? document.startFrame
+            guard document.setSwitchKey(frame: frame, childLayerID: childID, forSwitch: switchID) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "could not key switch layer \"\(switchLayer.name)\" at frame \(frame); check the frame range"
+                )
+            }
+        } else {
+            throw TwoDSceneBuilderError.invalid("pass child (+ optional frame), keys, or clear=true")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let updated = try documentRequired()
+        return [
+            "layer_id": switchID.uuidString,
+            "layer": switchLayer.name,
+            "switch_keys": updated.layers.first { $0.id == switchID }?
+                .switchKeyframes.sorted { $0.frame < $1.frame }
+                .map { key in
+                    [
+                        "frame": key.frame,
+                        "child_layer_id": key.childLayerID.uuidString,
+                        "child_layer_name": updated.layers
+                            .first { $0.id == key.childLayerID }?.name as Any? ?? NSNull(),
+                    ] as [String: Any]
+                } ?? [],
+        ]
     }
 
     private mutating func draw(_ arguments: [String: Any]) throws -> [String: Any] {

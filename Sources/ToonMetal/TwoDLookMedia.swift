@@ -189,7 +189,7 @@ public enum TwoDLookMedia {
         context.setLineCap(.round)
         context.setLineJoin(.round)
 
-        for entry in document.flattenedLayers where entry.layer.isVisible {
+        for entry in document.flattenedLayers where document.isLayerVisible(entry.layer.id, atFrame: frame) {
             let layer = entry.layer
             guard let cel = document.resolvedCel(forLayer: layer.id, atFrame: frame)
             else { continue }

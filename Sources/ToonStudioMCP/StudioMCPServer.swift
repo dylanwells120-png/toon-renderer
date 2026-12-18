@@ -184,10 +184,10 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_add_layer",
-            "Add a drawing or cutout layer. Names must be unique (MCP addresses layers by name). Layers draw back-to-front in list order; new layers go on top.",
+            "Add a drawing, cutout or switch layer. Names must be unique (MCP addresses layers by name). Layers draw back-to-front in list order; new layers go on top. A switch layer (kind \"switch\") holds child layers as alternatives; give the children parent=<switch name> and choose one per frame with studio_2d_set_switch. Switch layers have no cels of their own.",
             properties: [
                 "name": property("string", "Unique layer name."),
-                "kind": enumeration(["drawing", "cutout"]),
+                "kind": enumeration(["drawing", "cutout", "switch"]),
                 "parent": property("string", "Optional parent layer name or UUID (cutout hierarchy)."),
                 "opacity": property("number", "Layer opacity 0...1 (default 1)."),
                 "visible": property("boolean", "Layer visibility (default true)."),
@@ -244,6 +244,19 @@ enum StudioMCPServer {
             destructive: true
         ),
         tool(
+            "studio_2d_set_switch",
+            "Key a switch layer (Moho-style alternatives such as mouth shapes, hand poses or expressions): its child layers are alternatives and only the chosen child shows at each frame. Pass layer (switch layer name or UUID) with child (child layer name or UUID) and optional frame, or keys: [{frame, child}] to replace the whole track, or clear=true. Children keep their own cels, so one cel per child can hold for the whole timeline.",
+            properties: [
+                "layer": property("string", "Switch layer exact name (or use layer_id)."),
+                "layer_id": property("string", "Switch layer UUID from studio_2d_get_state."),
+                "child": property("string", "Child layer exact name or UUID to show."),
+                "frame": property("integer", "Frame for the switch key (default start_frame)."),
+                "keys": arrayProperty("Replace the switch track with [{frame, child}] keys."),
+                "clear": property("boolean", "Remove all switch keys so the first child shows."),
+            ],
+            destructive: true
+        ),
+        tool(
             "studio_2d_set_timing",
             "Set fps/start_frame/end_frame, and/or change one cel's hold (layer + frame + hold_frames; later cels on the layer shift, the last cel's hold grows the timeline).",
             properties: [
@@ -269,7 +282,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_build_scene",
-            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
+            "Build a complete 2D scene in one call from a structured description and make it the open document. scene = {name, width, height, fps, start_frame, end_frame, background_color, camera:[{frame,center:[x,y],zoom,rotation,interpolation}], look: glass-lung / none /{grain,gate_weave,halation,vignette,grade,saturation,contrast}, layers:[{name, kind, parent, opacity, visible, parallax, follow:{source, delay_frames}, switch_keys:[{frame, child}], cels:[{frame, hold, shapes:[...], images:[{path,x,y,width,height,opacity}]}]}]}. Layers draw back-to-front in list order; layer names must be unique; mirror layers use follow and have no cels. A switch layer (kind \"switch\") has no cels: give its alternative drawings parent=<switch name> and use switch_keys to choose which child shows from each frame (first child shows before the first key). Coordinates are stage pixels, origin top-left, y down; colors are hex or [r,g,b,a]. Optionally saves to path (.toon2d). Replacing the current document requires confirm_discard=true.",
             properties: [
                 "scene": objectProperty("The structured scene description object."),
                 "scene_json": property("string", "The scene description as a JSON string (alternative to scene)."),
@@ -363,7 +376,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

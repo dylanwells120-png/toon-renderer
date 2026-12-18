@@ -150,8 +150,16 @@ fi
 # Commit recorded inside the installed app bundle by install_app.sh.
 app_commit="$(cat "$APP/Contents/Resources/BuildCommit" 2>/dev/null || true)"
 
+# The installed app matches the repo when it was built from the current
+# local HEAD and local HEAD already contains origin/main (nothing to pull).
+# This also stops rebuild/relaunch loops on unpushed local commits.
+is_up_to_date() {
+    [ "$app_commit" = "$local_sha" ] \
+        && git -C "$REPO" merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1
+}
+
 if [ "$MODE" = "check" ]; then
-    if [ "$local_sha" = "$remote_sha" ] && [ "$app_commit" = "$remote_sha" ]; then
+    if is_up_to_date; then
         echo "UP_TO_DATE"
     else
         echo "UPDATE_AVAILABLE $(git -C "$REPO" rev-parse --short origin/main)"
@@ -174,7 +182,7 @@ fi
 # Rebuild when git moved, or when the installed app was built from an older
 # commit (for example after committing and pushing from this same repo).
 local_sha="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
-if [ "$local_sha" = "$remote_sha" ] && [ "$app_commit" = "$local_sha" ]; then
+if is_up_to_date; then
     echo "ALREADY_UP_TO_DATE"
     exit 0
 fi

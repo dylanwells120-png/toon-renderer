@@ -181,12 +181,30 @@ public struct TwoDLagFollow: Codable, Equatable, Sendable {
 public enum TwoDLayerKind: String, Codable, Sendable, CaseIterable {
     case drawing
     case cutout
+    /// A Moho-style switch layer: its child layers are alternatives and
+    /// only the child chosen by a switch key shows at a frame.
+    case switchGroup = "switch"
 
     public var displayName: String {
         switch self {
         case .drawing: "Drawing"
         case .cutout: "Cutout"
+        case .switchGroup: "Switch"
         }
+    }
+}
+
+/// A switch-selection key. From `frame` until the next key, the switch layer
+/// shows the child layer `childLayerID` (Moho-style switch data).
+public struct TwoDSwitchKeyframe: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var frame: Int
+    public var childLayerID: UUID
+
+    public init(id: UUID = UUID(), frame: Int, childLayerID: UUID) {
+        self.id = id
+        self.frame = frame
+        self.childLayerID = childLayerID
     }
 }
 
@@ -267,6 +285,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
     /// Multiplane depth: 1 moves with the camera, 0.5 (background) moves
     /// half as much, 0 is locked to the frame.
     public var parallaxFactor: Float
+    /// Switch-selection keys for a `.switchGroup` layer. Empty for other kinds.
+    public var switchKeyframes: [TwoDSwitchKeyframe]
 
     public init(
         id: UUID = UUID(),
@@ -278,7 +298,8 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         cels: [TwoDCel] = [],
         transformKeyframes: [TwoDTransformKeyframe] = [],
         follow: TwoDLagFollow? = nil,
-        parallaxFactor: Float = 1
+        parallaxFactor: Float = 1,
+        switchKeyframes: [TwoDSwitchKeyframe] = []
     ) {
         self.id = id
         self.name = name
@@ -290,10 +311,12 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         self.transformKeyframes = transformKeyframes
         self.follow = follow
         self.parallaxFactor = parallaxFactor
+        self.switchKeyframes = switchKeyframes
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, parentID, isVisible, opacity, cels, transformKeyframes, follow, parallaxFactor
+        case switchKeyframes
     }
 
     // Custom decoding so `.toon2d` files written before lag-follow layers
@@ -312,6 +335,9 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         ) ?? []
         follow = try container.decodeIfPresent(TwoDLagFollow.self, forKey: .follow)
         parallaxFactor = try container.decodeIfPresent(Float.self, forKey: .parallaxFactor) ?? 1
+        switchKeyframes = try container.decodeIfPresent(
+            [TwoDSwitchKeyframe].self, forKey: .switchKeyframes
+        ) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -326,6 +352,9 @@ public struct TwoDLayer: Codable, Equatable, Sendable, Identifiable {
         try container.encode(transformKeyframes, forKey: .transformKeyframes)
         try container.encodeIfPresent(follow, forKey: .follow)
         try container.encode(parallaxFactor, forKey: .parallaxFactor)
+        if !switchKeyframes.isEmpty {
+            try container.encode(switchKeyframes, forKey: .switchKeyframes)
+        }
     }
 
     public func exposedCel(atFrame frame: Int) -> TwoDCel? {
@@ -505,6 +534,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
               layers.allSatisfy({ layer in
             layer.cels.allSatisfy { range.contains($0.frame) }
                 && layer.transformKeyframes.allSatisfy { range.contains($0.frame) }
+                && layer.switchKeyframes.allSatisfy { range.contains($0.frame) }
         }) else {
             return false
         }
@@ -533,12 +563,144 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         layers.remove(at: index)
+        // Switch keys that pointed at the removed child fall back to the
+        // first remaining child.
+        for layerIndex in layers.indices {
+            layers[layerIndex].switchKeyframes.removeAll { $0.childLayerID == id }
+        }
         return true
+    }
+
+    // MARK: Switch layers (Moho-style alternatives)
+
+    /// Adds a switch layer with child drawing alternatives, in order. The
+    /// first alternative shows by default until a switch key picks another.
+    /// Each child starts with a blank cel at the document start frame.
+    @discardableResult
+    public mutating func addSwitchLayer(
+        name: String,
+        alternativeNames: [String]
+    ) -> UUID? {
+        guard !alternativeNames.isEmpty,
+              alternativeNames.allSatisfy({
+                  !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }) else { return nil }
+        let group = TwoDLayer(name: name, kind: .switchGroup)
+        layers.append(group)
+        for alternative in alternativeNames {
+            layers.append(TwoDLayer(
+                name: alternative,
+                kind: .drawing,
+                parentID: group.id,
+                cels: [TwoDCel(frame: startFrame)]
+            ))
+        }
+        return group.id
+    }
+
+    /// Direct child layers of a switch layer, in document order.
+    public func switchChildren(of id: UUID) -> [TwoDLayer] {
+        layers.filter { $0.parentID == id }
+    }
+
+    /// The child layer a switch layer shows at `frame`: the last switch key
+    /// at or before the frame, else the first child.
+    public func switchChildID(forSwitch id: UUID, atFrame frame: Int) -> UUID? {
+        guard let layer = layers.first(where: { $0.id == id }),
+              layer.kind == .switchGroup else { return nil }
+        let children = layers.filter { $0.parentID == id }
+        guard let firstChild = children.first else { return nil }
+        let childIDs = Set(children.map(\.id))
+        let key = layer.switchKeyframes
+            .filter { $0.frame <= frame && childIDs.contains($0.childLayerID) }
+            .max { $0.frame < $1.frame }
+        return key?.childLayerID ?? firstChild.id
+    }
+
+    /// Keys the switch layer to show `childLayerID` from `frame`. Replaces a
+    /// key already on that frame. Fails for non-switch layers, frames outside
+    /// the document, and layers that are not direct children of the switch.
+    @discardableResult
+    public mutating func setSwitchKey(
+        frame: Int,
+        childLayerID: UUID,
+        forSwitch id: UUID
+    ) -> Bool {
+        guard (startFrame...endFrame).contains(frame),
+              let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .switchGroup,
+              layers.contains(where: { $0.id == childLayerID && $0.parentID == id }) else {
+            return false
+        }
+        let key = TwoDSwitchKeyframe(frame: frame, childLayerID: childLayerID)
+        if let keyIndex = layers[index].switchKeyframes.firstIndex(where: { $0.frame == frame }) {
+            layers[index].switchKeyframes[keyIndex] = key
+        } else {
+            layers[index].switchKeyframes.append(key)
+            layers[index].switchKeyframes.sort { $0.frame < $1.frame }
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func removeSwitchKey(forSwitch id: UUID, atFrame frame: Int) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return false }
+        let before = layers[index].switchKeyframes.count
+        layers[index].switchKeyframes.removeAll { $0.frame == frame }
+        return layers[index].switchKeyframes.count != before
+    }
+
+    /// Replaces the whole switch track. All keys must be in range, unique by
+    /// frame, and point at direct children of the switch layer.
+    @discardableResult
+    public mutating func replaceSwitchKeys(
+        _ keys: [TwoDSwitchKeyframe],
+        forSwitch id: UUID
+    ) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .switchGroup else { return false }
+        let childIDs = Set(layers.filter { $0.parentID == id }.map(\.id))
+        let range = startFrame...endFrame
+        guard keys.allSatisfy({ range.contains($0.frame) && childIDs.contains($0.childLayerID) }),
+              Set(keys.map(\.frame)).count == keys.count else { return false }
+        layers[index].switchKeyframes = keys.sorted { $0.frame < $1.frame }
+        return true
+    }
+
+    /// Clears the switch track so the first child shows again.
+    @discardableResult
+    public mutating func clearSwitchKeys(forSwitch id: UUID) -> Bool {
+        guard let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].kind == .switchGroup else { return false }
+        layers[index].switchKeyframes.removeAll()
+        return true
+    }
+
+    /// Whether a layer is shown at `frame`: it must be visible itself, every
+    /// parent must be visible, and when a parent is a switch layer the layer
+    /// must be the child selected at that frame.
+    public func isLayerVisible(_ id: UUID, atFrame frame: Int) -> Bool {
+        var currentID: UUID? = id
+        var visited = Set<UUID>()
+        while let current = currentID {
+            guard visited.insert(current).inserted,
+                  let layer = layers.first(where: { $0.id == current }),
+                  layer.isVisible else { return false }
+            guard let parentID = layer.parentID else { return true }
+            if let parent = layers.first(where: { $0.id == parentID }),
+               parent.kind == .switchGroup,
+               switchChildID(forSwitch: parentID, atFrame: frame) != current {
+                return false
+            }
+            currentID = parentID
+        }
+        return false
     }
 
     public mutating func setCel(_ cel: TwoDCel, forLayer id: UUID) -> Bool {
         guard (startFrame...endFrame).contains(cel.frame),
               let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              layers[layerIndex].kind != .switchGroup,
               cel.strokes.allSatisfy(\.isValid),
               cel.images.allSatisfy(\.isValid),
               cel.fills.allSatisfy(\.isValid) else {
@@ -559,7 +721,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         atFrame frame: Int
     ) -> Bool {
         guard stroke.isValid, (startFrame...endFrame).contains(frame),
-              let layerIndex = layers.firstIndex(where: { $0.id == id }) else {
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              layers[layerIndex].kind != .switchGroup else {
             return false
         }
         if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
@@ -580,7 +743,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         onLayer id: UUID, atFrame frame: Int
     ) -> TwoDCel.BucketResult? {
         guard (startFrame...endFrame).contains(frame),
-              let layerIndex = layers.firstIndex(where: { $0.id == id })
+              let layerIndex = layers.firstIndex(where: { $0.id == id }),
+              layers[layerIndex].kind != .switchGroup
         else { return nil }
         if !layers[layerIndex].cels.contains(where: { $0.frame == frame }) {
             // Start from the exposed drawing so bucketing a held cel
@@ -697,7 +861,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                 let maxContentFrame = layers.reduce(startFrame) { current, layer in
                     let celMax = layer.cels.map(\.frame).max() ?? current
                     let keyMax = layer.transformKeyframes.map(\.frame).max() ?? current
-                    return max(current, celMax, keyMax)
+                    let switchMax = layer.switchKeyframes.map(\.frame).max() ?? current
+                    return max(current, celMax, keyMax, switchMax)
                 }
                 let maxFrame = max(
                     maxContentFrame,
@@ -843,6 +1008,26 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
                   layer.cels.allSatisfy({ $0.images.allSatisfy(\.isValid) }),
                   layer.cels.allSatisfy({ $0.fills.allSatisfy(\.isValid) }) else {
                 throw TwoDAnimationDocumentError.invalidDocument("layer cels contain invalid frames, strokes or images")
+            }
+            if layer.kind == .switchGroup {
+                guard layer.cels.isEmpty, layer.follow == nil else {
+                    throw TwoDAnimationDocumentError.invalidDocument(
+                        "switch layer must not have cels or a follow source")
+                }
+            }
+            guard layer.switchKeyframes.isEmpty || layer.kind == .switchGroup else {
+                throw TwoDAnimationDocumentError.invalidDocument(
+                    "only switch layers can have switch keys")
+            }
+            guard Set(layer.switchKeyframes.map(\.frame)).count == layer.switchKeyframes.count,
+                  layer.switchKeyframes.allSatisfy({ key in
+                      (startFrame...endFrame).contains(key.frame)
+                          && layers.contains { child in
+                              child.parentID == layer.id && child.id == key.childLayerID
+                          }
+                  }) else {
+                throw TwoDAnimationDocumentError.invalidDocument(
+                    "layer switch keys must be unique-framed and select direct child layers")
             }
             if let follow = layer.follow {
                 guard follow.isValid, follow.sourceLayerID != layer.id,

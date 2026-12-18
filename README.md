@@ -45,14 +45,25 @@ The 2D window keeps the top toolbar to two grouped rows in a panel bar:
 file, layer and **Import ▾** / **Export ▾** commands with **Help** pinned
 right, then cel, hold, mirror-lag and look commands. Toolbar buttons are
 icon-only — hover any icon and a tooltip names the action (with its
-shortcut where it has one); sidebar cards keep their text labels. The left sidebar is a
-scrolling stack of titled cards — Layers, Layer Transform, Drawing Tools,
-Glass Lung Palette. Playback and timing controls sit in a transport bar
-above the exposure sheet, and the sheet hint shows in that row. Onion skin shows the two previous
+shortcut where it has one); sidebar cards keep their text labels. The left
+sidebar is a scrolling stack of titled cards — Layers, Switch Layer, Layer
+Transform, Drawing Tools, Glass Lung Palette. Dragging the dividers resizes
+the sidebar, canvas and timeline panels. Playback and timing controls sit in
+a transport bar above the exposure sheet, and the sheet hint shows in that
+row. Onion skin shows the two previous
 drawings in blue and the next drawing in pink. Cmd+Z / Cmd+Shift+Z undo and
 redo 2D edits while the 2D window is frontmost, and Cmd+S saves the 2D
 document. Add parented cutout layers and key their position, rotation, scale
-and pivot if you need them. Save the stage as a `.toon2d` file. A 3D
+and pivot if you need them. The **Add Switch Layer** toolbar icon adds a Moho-style switch layer with
+three child drawings (closed, half, open): only one child shows at a time.
+Select the switch layer or a child and choose a child in the **Switch Layer**
+card of the sidebar to key it at the current frame; **Key Switch** stores the
+child shown at this frame as a key. Right-click a switch row cell in the exposure sheet to
+**Show** a child or remove its key. Drawing on a hidden child keys the switch
+to it automatically. **Lip Sync…** reads a
+voice clip and keys the switch children in order closed → half → open from
+loudness on twos (amplitude based, not phoneme recognition). Save the stage
+as a `.toon2d` file. A 3D
 production starts a new project with the default scene as Shot 01; save it as
 a `.toonproj` file. Paint fills, camera moves, a film look, and PNG/MP4 rendering for 2D are
 covered by the Glass Lung look pipeline below.
@@ -257,7 +268,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.5.4`) and
+The app version is shown in the window title, in the toolbar (`v0.5.5`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -404,8 +415,15 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `grease` (grease pencil), `paint`, `airbrush`, `eraser` (destination-
   out in its cel), with `size`/`density`/`hardness`/`spacing`/`seed`.
   Shapes may also carry `brush` for their outline.
-- `studio_2d_add_layer`, `studio_2d_set_timing` — layers, fps/frame
-  range, and per-cel hold changes.
+- `studio_2d_add_layer`, `studio_2d_set_timing` — layers (drawing, cutout
+  or `switch`), fps/frame range, and per-cel hold changes. Switch children
+  use `parent` = the switch layer name; switch layers have no cels of their
+  own.
+- `studio_2d_set_switch` — key a switch layer: `child` (+ optional `frame`)
+  shows one child alternative, `keys: [{frame, child}]` replaces the whole
+  switch track, and `clear: true` returns to the first child. `studio_2d_get_state`
+  lists each switch layer's `switch_children`, `switch_keys` and
+  `switch_child_at_start`.
 - `studio_2d_import_raster` — one image, or a `paths` sequence held on
   twos, into a layer.
 - `studio_2d_add_mirror_lag` — a mirror layer showing the source
@@ -772,8 +790,8 @@ On any machine with Swift (Linux or Mac):
 swift test
 ```
 
-The cross-platform `ToonCore` target has 205 tests; macOS adds five MCP tests
-and five movie tests (215 total). They cover:
+The cross-platform `ToonCore` target has 233 tests; macOS adds 3 MCP tests,
+6 Metal tests and 2 bridge tests (244 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -811,6 +829,13 @@ and five movie tests (215 total). They cover:
   transforms and inverse point mapping, constant/linear/ease key interpolation,
   `.toon2d` save/load round trip, layer removal, frame range checks and
   validation of cyclic or missing parents.
+- `TwoDSwitchTests`: switch layers (child alternatives, keyed selection and
+  hold, parent/hidden visibility, no drawing or cels on the switch itself,
+  removal stripping keys, timing and validation, save/load, `.celpack`,
+  scene builder `switch_keys` and `studio_2d_set_switch`), plus lip-sync
+  loudness levels and on-twos key selection. `TwoDSwitchRenderTests` (macOS)
+  renders a switch layer offscreen and checks that only the keyed child is
+  drawn.
 - `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
   request/response and owner locking, headless project creation safeguards,
   and document replacement confirmation.
@@ -850,7 +875,11 @@ and builds do not verify runtime shader compilation or sustained performance):
     the sheet, double-click a held cell to add a cel, drag a cel bar to change
     its hold, right-click for add/duplicate/delete/hold options, press Delete
     on a selected cel, and add more than six layers to check that the sheet
-    scrolls. Change **FPS**, **End** and press **Apply Timing**. Save the
+    scrolls. Press the **Add Switch Layer** icon, draw different marks on its Closed/Half/Open
+    children, use the **Switch** popup and **Key Switch** to change which child
+    shows at different frames, and right-click the switch row to Show a child
+    or remove a key. Try **Lip Sync…** with a short voice clip. Change **FPS**,
+    **End** and press **Apply Timing**. Save the
     `.toon2d` file, then reopen it. Click **New Project** in the 2D window, choose **3D Production**,
     and check that the 2D window closes, the 3D window returns, the title shows
     **Untitled 3D Production — Shot 01**, and Save asks for a `.toonproj` path.
@@ -904,8 +933,10 @@ and builds do not verify runtime shader compilation or sustained performance):
     and **Help** at the top right. Main window: hover toolbar buttons
     (they should lighten), toggle the camera-view button (amber when
     on), Play should be amber and swap to Pause. 2D window: sidebar
-    cards (Layers / Layer Transform / Drawing Tools / Palette) scroll;
-    the active drawing tool is solid amber, palette swatches get an
+    cards (Layers / Switch Layer / Layer Transform / Drawing Tools /
+    Palette) scroll; drag the dividers to resize the sidebar and
+    timeline; the timeline and exposure sheet stay inside the screen.
+    The active drawing tool is solid amber, palette swatches get an
     amber ring when picked, sliders have amber tracks, transport Play
     is amber, exposure-sheet playhead/cel bars are amber. Resize both
     windows to minimum — nothing should overlap or clip; sidebar
@@ -930,20 +961,22 @@ and builds do not verify runtime shader compilation or sustained performance):
 
 ## What was verified, and what was not
 
-The 224 cross-platform `ToonCore` tests pass on Linux (including the 2D
-scene-builder, `studio_2d_*` session logic, and look-pipeline core math —
-palette, flood fill, camera/parallax, grain/weave/grade, video/sheet/movie
-plans — shared by headless and live MCP); the macOS targets still need
-`swift test` / `swift build` on the Mac, and the AVFoundation/CoreGraphics
-media path (`TwoDLookMedia`) needs the manual import/export checks above.
-These checks do not launch the app or exercise runtime
-Metal shader compilation. MCP initialization, tool discovery, a headless
-state call and clean stdin-close exit have been smoke-tested. Live GUI bridge
-behavior, the app's visual output, Blender scripts, and sustained performance
-on the target MacBook Air M2 still need the manual checks above. The movie
-encoder and audio muxer have automated smoke coverage; full scene rendering
-through the Movie Assembly window still needs a manual check. The 2D stage
-model has automated tests, but its window was not clicked through. The
+The 233 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
+tests, 6 Metal tests and 2 bridge tests (244 total). They cover the 2D
+scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
+look-pipeline core math — palette, flood fill, camera/parallax,
+grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The
+AVFoundation/CoreGraphics media path (`TwoDLookMedia`) still needs the
+manual import/export checks above. These checks do not launch the app or
+exercise runtime Metal shader compilation. MCP initialization, tool
+discovery, a headless state call and clean stdin-close exit have been
+smoke-tested. Live GUI bridge behavior, the app's visual output, Blender
+scripts, and sustained performance on the target MacBook Air M2 still need
+the manual checks above. The movie encoder and audio muxer have automated
+smoke coverage; full scene rendering through the Movie Assembly window still
+needs a manual check. The 2D window was launched and clicked through on the
+Mac for the 0.9.0 panel pass: switch/lip-sync flow, resizable sidebar and
+timeline dividers, and screen-fit layout at default and minimum size. The
 **New Project** picker and the new 3D production flow are not covered by
 automated tests.
 
@@ -965,6 +998,8 @@ automated tests.
 - Movie Assembly currently exports H.264 `.mov` files with hard cuts and
   simple audio clips. It has no transitions, audio fades/source trimming, or
   subtitles.
+- 2D lip sync is amplitude based: loudness picks the switch child in order
+  closed → half → open on twos. It is not phoneme recognition.
 - MCP scene editing is currently full-document JSON replacement rather than
   dedicated per-object, rig-joint, material and keyframe tools. Live GUI
   control still needs a runtime smoke test with the installed app.

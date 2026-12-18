@@ -612,10 +612,22 @@ public struct TwoDLagSpec: Codable, Equatable, Sendable {
     }
 }
 
+/// One switch key as written by an AI caller: show the child layer named
+/// `child` from `frame`.
+public struct TwoDSwitchKeySpec: Codable, Equatable, Sendable {
+    public var frame: Int
+    public var child: String
+
+    public init(frame: Int, child: String) {
+        self.frame = frame
+        self.child = child
+    }
+}
+
 public struct TwoDLayerSpec: Codable, Equatable, Sendable {
     public var name: String
     public var kind: TwoDLayerKind
-    /// Name of the parent layer, for cutout hierarchies.
+    /// Name of the parent layer, for cutout hierarchies or switch children.
     public var parent: String?
     public var opacity: Float?
     public var visible: Bool?
@@ -626,6 +638,8 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
     /// Multiplane depth 0...2 (1 = with camera, 0.5 = background).
     public var parallax: Float?
     public var cels: [TwoDCelSpec]
+    /// Switch-selection keys for a `switch` layer (children are alternatives).
+    public var switchKeys: [TwoDSwitchKeySpec]?
 
     public init(
         name: String,
@@ -635,7 +649,8 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         visible: Bool? = nil,
         follow: TwoDLagSpec? = nil,
         parallax: Float? = nil,
-        cels: [TwoDCelSpec] = []
+        cels: [TwoDCelSpec] = [],
+        switchKeys: [TwoDSwitchKeySpec]? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -645,10 +660,12 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         self.follow = follow
         self.parallax = parallax
         self.cels = cels
+        self.switchKeys = switchKeys
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, kind, parent, opacity, visible, follow, parallax, cels
+        case switchKeys = "switch_keys"
     }
 
     public init(from decoder: Decoder) throws {
@@ -661,6 +678,7 @@ public struct TwoDLayerSpec: Codable, Equatable, Sendable {
         follow = try container.decodeIfPresent(TwoDLagSpec.self, forKey: .follow)
         parallax = try container.decodeIfPresent(Float.self, forKey: .parallax)
         cels = try container.decodeIfPresent([TwoDCelSpec].self, forKey: .cels) ?? []
+        switchKeys = try container.decodeIfPresent([TwoDSwitchKeySpec].self, forKey: .switchKeys)
     }
 }
 
@@ -869,6 +887,26 @@ public enum TwoDSceneBuilder {
                     "mirror layer \"\(layer.name)\" follows another layer and cannot have its own cels"
                 )
             }
+            if layer.kind == .switchGroup, !layer.cels.isEmpty {
+                throw TwoDSceneBuilderError.invalid(
+                    "switch layer \"\(layer.name)\" cannot have its own cels; give the cels to its child layers"
+                )
+            }
+            if let switchKeys = layer.switchKeys, !switchKeys.isEmpty {
+                guard layer.kind == .switchGroup else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "layer \"\(layer.name)\" has switch_keys but is not a switch layer (kind \"switch\")"
+                    )
+                }
+                for key in switchKeys {
+                    guard key.frame >= startFrame else {
+                        throw TwoDSceneBuilderError.invalid(
+                            "layer \"\(layer.name)\" switch key frame \(key.frame) is before start_frame \(startFrame)"
+                        )
+                    }
+                    endFrame = max(endFrame, key.frame)
+                }
+            }
         }
 
         for key in spec.camera ?? [] {
@@ -970,6 +1008,31 @@ public enum TwoDSceneBuilder {
                 }
             }
         }
+        // Switch keys resolve children after every parent link is set.
+        for (index, layerSpec) in spec.layers.enumerated() {
+            guard let switchKeys = layerSpec.switchKeys, !switchKeys.isEmpty else { continue }
+            let switchID = document.layers[index].id
+            var built: [TwoDSwitchKeyframe] = []
+            for key in switchKeys {
+                guard let childID = idsByName[key.child], key.child != layerSpec.name else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "switch layer \"\(layerSpec.name)\" key at frame \(key.frame) child \"\(key.child)\" is not another layer in the scene"
+                    )
+                }
+                guard document.layers.contains(where: { $0.id == childID && $0.parentID == switchID }) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "switch layer \"\(layerSpec.name)\" key child \"\(key.child)\" must have parent \"\(layerSpec.name)\""
+                    )
+                }
+                built.append(TwoDSwitchKeyframe(frame: key.frame, childLayerID: childID))
+            }
+            guard Set(built.map(\.frame)).count == built.count else {
+                throw TwoDSceneBuilderError.invalid(
+                    "switch layer \"\(layerSpec.name)\" has two switch keys on the same frame"
+                )
+            }
+            document.layers[index].switchKeyframes = built.sorted { $0.frame < $1.frame }
+        }
         do {
             try document.validate()
         } catch {
@@ -1038,6 +1101,11 @@ extension TwoDAnimationDocument {
         guard layers[layerIndex].follow == nil else {
             throw TwoDSceneBuilderError.invalid(
                 "layer \"\(layers[layerIndex].name)\" is a mirror/lag layer and cannot be drawn on; draw on its source layer"
+            )
+        }
+        guard layers[layerIndex].kind != .switchGroup else {
+            throw TwoDSceneBuilderError.invalid(
+                "layer \"\(layers[layerIndex].name)\" is a switch layer and cannot be drawn on; draw on one of its child layers"
             )
         }
         var strokes: [TwoDStroke] = []

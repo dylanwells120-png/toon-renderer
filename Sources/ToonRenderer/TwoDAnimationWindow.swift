@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import AVFoundation
 import UniformTypeIdentifiers
 import ToonCore
 import ToonMetal
@@ -60,6 +61,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let onionCheckbox = NSButton(checkboxWithTitle: "Onion Skin", target: nil, action: nil)
     private let brushWidthField = NSTextField(string: "4")
     private let colorWell = NSColorWell()
+    private let switchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var switchChildIDs: [UUID] = []
     private var drawingTool: TwoDDrawingTool = .greasePencil
     private var toolSettings: [TwoDBrushKind: TwoDBrushSettings] = Dictionary(
         uniqueKeysWithValues: TwoDBrushKind.allCases.map { ($0, $0.defaultSettings) })
@@ -77,7 +80,6 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let fpsField = NSTextField(string: "24")
     private let startFrameField = NSTextField(string: "0")
     private let endFrameField = NSTextField(string: "47")
-    private var exposureHeightConstraint: NSLayoutConstraint?
     private var undoStack: [TwoDAnimationDocument] = []
     private var redoStack: [TwoDAnimationDocument] = []
     private let undoLimit = 100
@@ -96,8 +98,11 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         self.documentURL = documentURL
         selectedLayerID = Self.defaultLayerID(in: document)
         currentFrame = document.startFrame
+        let visibleFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let initialWidth = min(1320, max(1100, visibleFrame.width - 40))
+        let initialHeight = min(940, max(560, visibleFrame.height - 56))
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 940),
+            contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -111,6 +116,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func show() {
         window.center()
+        if let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            var frame = window.frame
+            frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
+            frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
+            window.setFrame(frame, display: false)
+        }
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -315,15 +326,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     @objc private func addChildLayer() {
         guard let selectedLayerID else {
-            showError("No Parent Layer", "Select a layer before adding a child cutout.")
+            showError("No Parent Layer", "Select a layer before adding a child layer.")
             return
         }
-        addLayer(kind: .cutout, parentID: selectedLayerID)
+        let parentKind = document.layers.first(where: { $0.id == selectedLayerID })?.kind
+        addLayer(kind: parentKind == .switchGroup ? .drawing : .cutout, parentID: selectedLayerID)
     }
 
     private func addLayer(kind: TwoDLayerKind, parentID: UUID?) {
         let number = document.layers.filter { $0.kind == kind }.count + 1
-        let name = kind == .drawing ? "Drawing \(number)" : "Cutout \(number)"
+        let name: String
+        switch kind {
+        case .drawing: name = "Drawing \(number)"
+        case .cutout: name = "Cutout \(number)"
+        case .switchGroup: name = "Switch \(number)"
+        }
         let previous = document
         guard let id = document.addLayer(name: name, kind: kind, parentID: parentID) else {
             showError("Could Not Add Layer", "The requested parent layer is not in this document.")
@@ -332,6 +349,217 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         recordUndo(previous)
         selectedLayerID = id
         markChanged()
+    }
+
+    /// Adds a Moho-style switch layer with three mouth-ready child drawings
+    /// (closed → half → open). Only one child shows at a time.
+    @objc private func addSwitchLayer() {
+        var number = document.layers.filter { $0.kind == .switchGroup }.count + 1
+        while document.layers.contains(where: { $0.name == "Switch \(number)" }) {
+            number += 1
+        }
+        let childNames = ["Closed", "Half", "Open"].map { "Switch \(number) \($0)" }
+        let previous = document
+        guard let switchID = document.addSwitchLayer(
+            name: "Switch \(number)", alternativeNames: childNames
+        ) else {
+            showError("Could Not Add Switch", "The switch layer could not be created.")
+            return
+        }
+        recordUndo(previous)
+        selectedLayerID = document.switchChildren(of: switchID).first?.id ?? switchID
+        markChanged()
+    }
+
+    /// The selected switch layer, or the switch layer that owns the selected
+    /// child layer (or one of its descendants).
+    private func switchGroup(forSelectedLayer id: UUID?) -> TwoDLayer? {
+        guard let id else { return nil }
+        var current = document.layers.first(where: { $0.id == id })
+        if current?.kind == .switchGroup { return current }
+        while let layer = current, let parentID = layer.parentID {
+            guard let parent = document.layers.first(where: { $0.id == parentID }) else { return nil }
+            if parent.kind == .switchGroup { return parent }
+            current = parent
+        }
+        return nil
+    }
+
+    private func updateSwitchControls() {
+        let group = switchGroup(forSelectedLayer: selectedLayerID)
+        let children = group.map { document.switchChildren(of: $0.id) } ?? []
+        switchChildIDs = children.map(\.id)
+        let titles = children.isEmpty ? ["—"] : children.map(\.name)
+        if switchPopup.itemTitles != titles {
+            switchPopup.removeAllItems()
+            switchPopup.addItems(withTitles: titles)
+        }
+        switchPopup.isEnabled = !children.isEmpty
+        if let group,
+           let current = document.switchChildID(forSwitch: group.id, atFrame: currentFrame),
+           let index = children.firstIndex(where: { $0.id == current }) {
+            switchPopup.selectItem(at: index)
+        } else {
+            switchPopup.selectItem(at: 0)
+        }
+        switchPopup.toolTip = group.map {
+            "Choose the child drawing '\($0.name)' shows at this frame"
+        } ?? "Select a switch layer or one of its children"
+    }
+
+    @objc private func switchPopupChanged() {
+        guard let group = switchGroup(forSelectedLayer: selectedLayerID) else { return }
+        let index = switchPopup.indexOfSelectedItem
+        guard switchChildIDs.indices.contains(index) else { return }
+        setSwitchChild(
+            switchLayerID: group.id, atFrame: currentFrame, childLayerID: switchChildIDs[index]
+        )
+    }
+
+    @objc private func keySwitchAction() {
+        switchPopupChanged()
+    }
+
+    private func setSwitchChild(switchLayerID: UUID, atFrame frame: Int, childLayerID: UUID) {
+        let previous = document
+        guard document.setSwitchKey(
+            frame: frame, childLayerID: childLayerID, forSwitch: switchLayerID
+        ) else {
+            showError("Could Not Set Switch", "Select a switch layer and one of its child layers.")
+            return
+        }
+        guard document != previous else {
+            updateSwitchControls()
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    private func removeSwitchKey(switchLayerID: UUID, atFrame frame: Int) {
+        let previous = document
+        guard document.removeSwitchKey(forSwitch: switchLayerID, atFrame: frame) else { return }
+        recordUndo(previous)
+        markChanged()
+    }
+
+    /// Lip sync from a voice clip: loudness picks the switch children in order
+    /// closed → half → open, with keys on twos. Amplitude based, not phoneme
+    /// recognition.
+    @objc private func runLipSync() {
+        guard let group = switchGroup(forSelectedLayer: selectedLayerID) else {
+            showError("No Switch Layer", "Add a switch layer or select one of its children before running lip sync.")
+            return
+        }
+        let children = document.switchChildren(of: group.id)
+        guard !children.isEmpty else {
+            showError("No Switch Children", "The switch layer has no child drawings.")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a voice clip. Loudness picks the switch children in order: closed → half → open."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let audio = try Self.readMonoSamples(from: url)
+            let frameCount = document.endFrame - document.startFrame + 1
+            let levels = TwoDSwitchLipSync.frameLevels(
+                samples: audio.samples, sampleRate: audio.sampleRate,
+                fps: document.fps, frameCount: frameCount
+            )
+            let keys = TwoDSwitchLipSync.switchKeys(
+                levels: levels, startFrame: document.startFrame,
+                endFrame: document.endFrame,
+                childLayerIDs: children.map(\.id),
+                holdFrames: 2, threshold: 0.08
+            )
+            let previous = document
+            guard document.replaceSwitchKeys(keys, forSwitch: group.id) else {
+                showError("Could Not Apply Lip Sync", "The switch keys could not be placed on this switch layer.")
+                return
+            }
+            recordUndo(previous)
+            markChanged()
+            let alert = NSAlert()
+            alert.messageText = "Lip Sync Applied"
+            alert.informativeText = "\(keys.count) switch key\(keys.count == 1 ? "" : "s") set on '\(group.name)' with \(children.count) child drawing\(children.count == 1 ? "" : "s") (closed → half → open)."
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } catch {
+            showError("Could Not Read Audio", error.localizedDescription)
+        }
+    }
+
+    private static func readMonoSamples(from url: URL) throws -> (samples: [Float], sampleRate: Double) {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let frameLength = AVAudioFrameCount(file.length)
+        guard frameLength > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameLength) else {
+            throw NSError(
+                domain: "ToonStudio", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "The audio file is empty or cannot be read."]
+            )
+        }
+        try file.read(into: buffer)
+        guard let channels = buffer.floatChannelData else {
+            throw NSError(
+                domain: "ToonStudio", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "The audio file must decode as PCM float samples."]
+            )
+        }
+        let length = Int(buffer.frameLength)
+        let channelCount = Int(format.channelCount)
+        var samples = [Float](repeating: 0, count: length)
+        for channel in 0..<channelCount {
+            let data = channels[channel]
+            for index in 0..<length {
+                samples[index] += data[index]
+            }
+        }
+        let scale = 1 / Float(max(channelCount, 1))
+        for index in samples.indices {
+            samples[index] *= scale
+        }
+        return (samples, format.sampleRate)
+    }
+
+    /// The selected layer when it accepts drawing edits. Shows an error for
+    /// switch groups and mirror layers.
+    private func editableLayerForDrawing() -> UUID? {
+        guard let selectedLayerID,
+              let layer = document.layers.first(where: { $0.id == selectedLayerID }) else { return nil }
+        if layer.kind == .switchGroup {
+            showError("Switch Layer Not Drawable", "Select a child drawing of the switch layer, not the switch layer itself.")
+            return nil
+        }
+        if layer.follow != nil {
+            showError("Layer Not Drawable", "Mirror layers follow their source layer. Draw on the source layer.")
+            return nil
+        }
+        return selectedLayerID
+    }
+
+    /// Drawing on a switch child (or a descendant of one) that is not chosen
+    /// at this frame keys its switch layer to that alternative, so the new
+    /// stroke is visible.
+    private func autoKeySelectedSwitchChild() {
+        guard let selectedLayerID else { return }
+        var childID = selectedLayerID
+        var parentID = document.layers.first(where: { $0.id == selectedLayerID })?.parentID
+        while let currentParent = parentID,
+              let parent = document.layers.first(where: { $0.id == currentParent }) {
+            if parent.kind == .switchGroup {
+                if document.switchChildID(forSwitch: parent.id, atFrame: currentFrame) != childID {
+                    _ = document.setSwitchKey(
+                        frame: currentFrame, childLayerID: childID, forSwitch: parent.id
+                    )
+                }
+                return
+            }
+            childID = parent.id
+            parentID = parent.parentID
+        }
     }
 
     @objc private func addCel() {
@@ -838,8 +1066,6 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         canvasView.selectedLayerID = selectedLayerID
         canvasView.currentFrame = currentFrame
         canvasView.onionSkinEnabled = onionCheckbox.state == .on
-        let visibleRows = min(max(document.flattenedLayers.count, 1), 6)
-        exposureHeightConstraint?.constant = 32 + CGFloat(visibleRows) * 22
         exposureSheet.document = document
         exposureSheet.selectedLayerID = selectedLayerID
         exposureSheet.currentFrame = currentFrame
@@ -851,6 +1077,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func updateFrameControls() {
         frameField.stringValue = String(currentFrame)
+        updateSwitchControls()
         updateHoldLabel()
     }
 
@@ -894,25 +1121,20 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func buildWindow() {
-        window.minSize = NSSize(width: 1100, height: 860)
+        window.minSize = NSSize(width: 1100, height: 600)
         StudioTheme.apply(to: window)
+        let sidebarMinWidth: CGFloat = 272
+        let sidebarMaxWidth: CGFloat = 300
+        let canvasMinWidth: CGFloat = 360
+        let topAreaMinHeight: CGFloat = 220
+        let timelineMinHeight: CGFloat = 160
+        let panelMargin: CGFloat = 12
+        let sidebarDividerWidth: CGFloat = 8
+        let timelineDividerHeight: CGFloat = 10
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 850))
         content.wantsLayer = true
         content.layer?.backgroundColor = StudioTheme.background.cgColor
         window.contentView = content
-
-        let root = NSStackView()
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = StudioTheme.spacingM
-        root.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(root)
-        NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            root.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
-        ])
 
         holdLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         holdLabel.textColor = StudioTheme.textSecondary
@@ -945,6 +1167,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         onionCheckbox.toolTip = "Show neighbouring cels ghosted on the canvas"
         onionCheckbox.target = self
         onionCheckbox.action = #selector(onionSkinChanged)
+
+        StudioTheme.stylePopup(switchPopup)
+        switchPopup.target = self
+        switchPopup.action = #selector(switchPopupChanged)
+        switchPopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        switchPopup.addItem(withTitle: "—")
 
         colorWell.color = .black
         colorWell.colorWellStyle = .minimal
@@ -989,6 +1217,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeSeparator(),
             makeButton("Add Drawing Layer", symbol: "square.3.layers.3d", #selector(addDrawingLayer)),
             makeButton("Add Cutout Layer", symbol: "scissors", #selector(addCutoutLayer)),
+            makeButton("Add Switch Layer", symbol: "arrow.left.arrow.right", #selector(addSwitchLayer)),
             makeButton("Add Child Layer", symbol: "arrow.turn.down.right", #selector(addChildLayer)),
             makeButton("Delete Layer", symbol: "trash", #selector(removeLayer)),
             makeButton("Show/Hide Layer", symbol: "eye", #selector(toggleLayerVisibility)),
@@ -1030,16 +1259,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             makeSeparator(),
             lookButton,
         ]))
+        let toolbarBarHeight = toolbar.fittingSize.height + StudioTheme.spacingM * 2
         let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
-        root.addArrangedSubview(toolbarBar)
-        toolbarBar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
         fileRow.widthAnchor.constraint(equalTo: toolbar.widthAnchor).isActive = true
-
-        let workspace = NSStackView()
-        workspace.orientation = .horizontal
-        workspace.alignment = .top
-        workspace.spacing = StudioTheme.spacingM
-        workspace.translatesAutoresizingMaskIntoConstraints = false
+        toolbarBar.heightAnchor.constraint(equalToConstant: toolbarBarHeight).isActive = true
 
         // Sidebar: titled section cards in a scroll view, so the panel
         // stays tidy at any window height.
@@ -1082,6 +1305,15 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         transformStack.orientation = .vertical
         transformStack.alignment = .leading
         transformStack.spacing = StudioTheme.spacingS
+        let switchButtons = makeToolbarRow([
+            makeButton("Key Switch", symbol: "key.fill", #selector(keySwitchAction), iconOnly: false),
+            makeButton("Lip Sync…", symbol: "waveform", #selector(runLipSync), iconOnly: false),
+        ])
+        let switchStack = NSStackView(views: [switchPopup, switchButtons])
+        switchStack.orientation = .vertical
+        switchStack.alignment = .leading
+        switchStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Switch Layer", content: switchStack))
         sidebar.addArrangedSubview(StudioTheme.sectionCard(title: "Layer Transform", content: transformStack))
 
         let toolGrid = NSGridView(views: [
@@ -1122,33 +1354,34 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: sidebarScroll.contentView.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: sidebarScroll.contentView.topAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 264),
-            sidebarScroll.widthAnchor.constraint(equalToConstant: 264),
+            sidebar.widthAnchor.constraint(equalTo: sidebarScroll.contentView.widthAnchor),
+            sidebarScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: sidebarMinWidth),
+            sidebarScroll.widthAnchor.constraint(lessThanOrEqualToConstant: sidebarMaxWidth),
         ])
-        workspace.addArrangedSubview(sidebarScroll)
-        sidebarScroll.heightAnchor.constraint(equalTo: workspace.heightAnchor).isActive = true
 
         canvasView.translatesAutoresizingMaskIntoConstraints = false
-        canvasView.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
-        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
+        canvasView.widthAnchor.constraint(greaterThanOrEqualToConstant: canvasMinWidth).isActive = true
+        canvasView.heightAnchor.constraint(greaterThanOrEqualToConstant: topAreaMinHeight).isActive = true
         canvasView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         canvasView.onionSkinEnabled = true
         canvasView.onStrokeFinished = { [weak self] stroke in
-            guard let self, let layerID = self.selectedLayerID else { return }
+            guard let self, let layerID = self.editableLayerForDrawing() else { return }
             let previous = self.document
             guard self.document.appendStroke(stroke, toLayer: layerID, atFrame: self.currentFrame) else {
                 self.showError("Could Not Draw", "The selected layer or frame is not editable.")
                 return
             }
+            self.autoKeySelectedSwitchChild()
             self.recordUndo(previous)
             self.markChanged()
         }
         canvasView.onFill = { [weak self] point in
-            guard let self, let layerID = self.selectedLayerID else { return }
+            guard let self, let layerID = self.editableLayerForDrawing() else { return }
             let previous = self.document
             guard self.document.bucketFill(
                 at: point, color: self.canvasView.brushColor,
                 onLayer: layerID, atFrame: self.currentFrame) != nil else { return }
+            self.autoKeySelectedSwitchChild()
             self.recordUndo(previous)
             self.markChanged()
         }
@@ -1162,11 +1395,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             self.brushSettingsChanged()
         }
         canvasView.onEraseStroke = { [weak self] stroke in
-            guard let self, let layerID = self.selectedLayerID else { return }
+            guard let self, let layerID = self.editableLayerForDrawing() else { return }
             let previous = self.document
             guard let removed = self.document.eraseItems(
                 intersecting: stroke, onLayer: layerID,
                 atFrame: self.currentFrame), removed > 0 else { return }
+            self.autoKeySelectedSwitchChild()
             self.recordUndo(previous)
             self.markChanged()
         }
@@ -1178,13 +1412,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             self.brushSlidersChanged()
         }
         selectTool(.greasePencil)
-        workspace.addArrangedSubview(canvasView)
-        workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 480).isActive = true
-        canvasView.heightAnchor.constraint(equalTo: workspace.heightAnchor).isActive = true
-        root.addArrangedSubview(workspace)
-        workspace.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
-        let sheetHint = StudioTheme.caption("Sheet: double-click = new cel · drag bar = hold · right-click = options")
+        let sheetHint = StudioTheme.caption("Sheet: double-click = new cel · drag bar = hold · right-click = options (switch row: show child)")
         let previousButton = makeButton("Previous Frame", symbol: "chevron.left", #selector(previousFrame))
         let nextButton = makeButton("Next Frame", symbol: "chevron.right", #selector(nextFrame))
         let transport = makeToolbarRow([
@@ -1204,8 +1433,6 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             sheetHint,
         ])
         let transportBar = StudioTheme.card(wrapping: transport, padding: StudioTheme.spacingM)
-        root.addArrangedSubview(transportBar)
-        transportBar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
 
         exposureSheet.translatesAutoresizingMaskIntoConstraints = false
         exposureSheet.onSelect = { [weak self] frame, layerID in
@@ -1228,6 +1455,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         exposureSheet.onAdjustHold = { [weak self] layerID, celFrame, delta in
             self?.adjustHold(forLayer: layerID, celFrame: celFrame, by: delta)
         }
+        exposureSheet.onSetSwitchChild = { [weak self] layerID, frame, childID in
+            self?.setSwitchChild(switchLayerID: layerID, atFrame: frame, childLayerID: childID)
+        }
+        exposureSheet.onRemoveSwitchKey = { [weak self] layerID, frame in
+            self?.removeSwitchKey(switchLayerID: layerID, atFrame: frame)
+        }
         let exposureContainer = NSView()
         exposureContainer.translatesAutoresizingMaskIntoConstraints = false
         exposureContainer.wantsLayer = true
@@ -1237,20 +1470,80 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         exposureContainer.layer?.cornerRadius = StudioTheme.cornerRadius
         exposureContainer.layer?.masksToBounds = true
         exposureContainer.addSubview(exposureSheet)
-        let heightConstraint = exposureSheet.heightAnchor.constraint(equalToConstant: 110)
-        exposureHeightConstraint = heightConstraint
         NSLayoutConstraint.activate([
-            heightConstraint,
             exposureSheet.leadingAnchor.constraint(equalTo: exposureContainer.leadingAnchor),
             exposureSheet.trailingAnchor.constraint(equalTo: exposureContainer.trailingAnchor),
             exposureSheet.topAnchor.constraint(equalTo: exposureContainer.topAnchor),
             exposureSheet.bottomAnchor.constraint(equalTo: exposureContainer.bottomAnchor),
         ])
-        root.addArrangedSubview(exposureContainer)
-        exposureContainer.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
+        let bottomPanel = NSStackView()
+        bottomPanel.orientation = .vertical
+        bottomPanel.alignment = .leading
+        bottomPanel.spacing = StudioTheme.spacingM
+        bottomPanel.translatesAutoresizingMaskIntoConstraints = false
+        bottomPanel.addArrangedSubview(transportBar)
+        bottomPanel.addArrangedSubview(exposureContainer)
+        transportBar.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor).isActive = true
+        exposureContainer.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor).isActive = true
+        transportBar.setContentHuggingPriority(.required, for: .vertical)
+        exposureContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        exposureContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        exposureContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
 
-        root.setContentHuggingPriority(.defaultLow, for: .vertical)
-        root.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        let sidebarDivider = PanelDividerView(vertical: true)
+        let timelineDivider = PanelDividerView(vertical: false)
+        let sidebarWidth = sidebarScroll.widthAnchor.constraint(equalToConstant: 280)
+        let timelineHeight = bottomPanel.heightAnchor.constraint(equalToConstant: 200)
+        timelineHeight.priority = .defaultHigh
+        let minTimelineTopChrome = toolbarBarHeight + panelMargin + StudioTheme.spacingM
+            + topAreaMinHeight + timelineDividerHeight + panelMargin
+        var sidebarDragStart: CGFloat = sidebarWidth.constant
+        var timelineDragStart: CGFloat = timelineHeight.constant
+        sidebarDivider.onBegin = { sidebarDragStart = sidebarScroll.frame.width }
+        sidebarDivider.onDrag = { [weak content] delta in
+            guard let content else { return }
+            let available = content.bounds.width - panelMargin * 2 - sidebarDividerWidth - canvasMinWidth
+            let maxWidth = min(sidebarMaxWidth, max(sidebarMinWidth, available))
+            sidebarWidth.constant = min(max(sidebarDragStart + delta, sidebarMinWidth), maxWidth)
+        }
+        timelineDivider.onBegin = { timelineDragStart = bottomPanel.frame.height }
+        timelineDivider.onDrag = { [weak content] delta in
+            guard let content else { return }
+            let maxHeight = max(timelineMinHeight, content.bounds.height - minTimelineTopChrome)
+            timelineHeight.constant = min(max(timelineDragStart + delta, timelineMinHeight), maxHeight)
+        }
+        content.addSubview(toolbarBar)
+        content.addSubview(sidebarScroll)
+        content.addSubview(sidebarDivider)
+        content.addSubview(canvasView)
+        content.addSubview(timelineDivider)
+        content.addSubview(bottomPanel)
+        NSLayoutConstraint.activate([
+            toolbarBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: panelMargin),
+            toolbarBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -panelMargin),
+            toolbarBar.topAnchor.constraint(equalTo: content.topAnchor, constant: panelMargin),
+            sidebarScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: panelMargin),
+            sidebarScroll.topAnchor.constraint(equalTo: toolbarBar.bottomAnchor, constant: StudioTheme.spacingM),
+            sidebarScroll.bottomAnchor.constraint(equalTo: timelineDivider.topAnchor),
+            sidebarScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: topAreaMinHeight),
+            sidebarWidth,
+            sidebarDivider.leadingAnchor.constraint(equalTo: sidebarScroll.trailingAnchor),
+            sidebarDivider.widthAnchor.constraint(equalToConstant: sidebarDividerWidth),
+            sidebarDivider.topAnchor.constraint(equalTo: sidebarScroll.topAnchor),
+            sidebarDivider.bottomAnchor.constraint(equalTo: sidebarScroll.bottomAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: sidebarDivider.trailingAnchor),
+            canvasView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -panelMargin),
+            canvasView.topAnchor.constraint(equalTo: sidebarScroll.topAnchor),
+            canvasView.bottomAnchor.constraint(equalTo: sidebarScroll.bottomAnchor),
+            timelineDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: panelMargin),
+            timelineDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -panelMargin),
+            timelineDivider.heightAnchor.constraint(equalToConstant: timelineDividerHeight),
+            timelineDivider.bottomAnchor.constraint(equalTo: bottomPanel.topAnchor),
+            bottomPanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: panelMargin),
+            bottomPanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -panelMargin),
+            bottomPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -panelMargin),
+            timelineHeight,
+        ])
         updateTitle()
     }
 
@@ -1817,9 +2110,7 @@ private final class TwoDCanvasView: NSView {
     }
 
     private func isEffectivelyVisible(_ id: UUID) -> Bool {
-        guard let layer = document.layers.first(where: { $0.id == id }), layer.isVisible else { return false }
-        guard let parentID = layer.parentID else { return true }
-        return isEffectivelyVisible(parentID)
+        document.isLayerVisible(id, atFrame: currentFrame)
     }
 
     private func effectiveOpacity(for id: UUID) -> Float {
@@ -2037,6 +2328,8 @@ private final class TwoDExposureSheetView: NSView {
     var onDuplicateCel: ((UUID, Int) -> Void)?
     var onDeleteCel: ((UUID, Int) -> Void)?
     var onAdjustHold: ((UUID, Int, Int) -> Void)?
+    var onSetSwitchChild: ((UUID, Int, UUID) -> Void)?
+    var onRemoveSwitchKey: ((UUID, Int) -> Void)?
 
     var document = TwoDAnimationDocument() {
         didSet {
@@ -2096,9 +2389,15 @@ private final class TwoDExposureSheetView: NSView {
         rowsView.onAdjustHold = { [weak self] layerID, celFrame, delta in
             self?.onAdjustHold?(layerID, celFrame, delta)
         }
+        rowsView.onSetSwitchChild = { [weak self] layerID, frame, childID in
+            self?.onSetSwitchChild?(layerID, frame, childID)
+        }
+        rowsView.onRemoveSwitchKey = { [weak self] layerID, frame in
+            self?.onRemoveSwitchKey?(layerID, frame)
+        }
         scrollView.documentView = rowsView
         addSubview(scrollView)
-        toolTip = "Click to select. Double-click a frame to add a cel. Drag a cel bar to change its hold. Right-click for add, duplicate, delete or hold options."
+        toolTip = "Click to select. Double-click a frame to add a cel. Drag a cel bar to change its hold. Right-click for add, duplicate, delete, hold or switch options."
     }
 
     required init?(coder: NSCoder) { nil }
@@ -2210,6 +2509,8 @@ private final class TwoDExposureRowsView: NSView {
     var onDuplicateCel: ((UUID, Int) -> Void)?
     var onDeleteCel: ((UUID, Int) -> Void)?
     var onAdjustHold: ((UUID, Int, Int) -> Void)?
+    var onSetSwitchChild: ((UUID, Int, UUID) -> Void)?
+    var onRemoveSwitchKey: ((UUID, Int) -> Void)?
 
     let labelWidth: CGFloat = 124
     let rowHeight: CGFloat = 22
@@ -2279,6 +2580,29 @@ private final class TwoDExposureRowsView: NSView {
             )
 
             let midY = y + rowHeight / 2
+            if layer.kind == .switchGroup {
+                let keys = layer.switchKeyframes.sorted { $0.frame < $1.frame }
+                for (index, key) in keys.enumerated()
+                    where (document.startFrame...document.endFrame).contains(key.frame) {
+                    let startX = slotMinX(for: key.frame, in: width)
+                    let nextFrame = index + 1 < keys.count
+                        ? keys[index + 1].frame : document.endFrame + 1
+                    let endX = min(slotMinX(for: nextFrame, in: width), maxX)
+                    let alpha: CGFloat = layer.id == selectedLayerID ? 0.85 : 0.45
+                    NSColor.systemPurple.withAlphaComponent(alpha).setFill()
+                    NSRect(x: startX + 1, y: midY - 2,
+                           width: max(endX - startX - 2, 2), height: 4).fill()
+                    let cx = slotCenterX(for: key.frame, in: width)
+                    let diamond = NSBezierPath()
+                    diamond.move(to: NSPoint(x: cx, y: midY - 4))
+                    diamond.line(to: NSPoint(x: cx + 4, y: midY))
+                    diamond.line(to: NSPoint(x: cx, y: midY + 4))
+                    diamond.line(to: NSPoint(x: cx - 4, y: midY))
+                    diamond.close()
+                    NSColor.systemPurple.setFill()
+                    diamond.fill()
+                }
+            }
             let sortedCels = layer.cels.sorted { $0.frame < $1.frame }
             for cel in sortedCels where (document.startFrame...document.endFrame).contains(cel.frame) {
                 let startX = slotMinX(for: cel.frame, in: width)
@@ -2369,6 +2693,7 @@ private final class TwoDExposureRowsView: NSView {
         let frame = min(max(raw, document.startFrame), document.endFrame)
         onSelect?(frame, layerID)
         guard let layer = document.layers.first(where: { $0.id == layerID }) else { return }
+        if layer.kind == .switchGroup { return }
         if event.clickCount >= 2 {
             if layer.cel(exactlyAtFrame: frame) == nil {
                 onAddCel?(layerID, frame)
@@ -2409,7 +2734,8 @@ private final class TwoDExposureRowsView: NSView {
             let maxContentFrame = document.layers.reduce(document.startFrame) { current, layer in
                 let celMax = layer.cels.map(\.frame).max() ?? current
                 let keyMax = layer.transformKeyframes.map(\.frame).max() ?? current
-                return max(current, celMax, keyMax)
+                let switchMax = layer.switchKeyframes.map(\.frame).max() ?? current
+                return max(current, celMax, keyMax, switchMax)
             }
             let minDelta = max(-(document.endFrame - celFrame), maxContentFrame - document.endFrame)
             let maxDelta = max(0, min(
@@ -2451,6 +2777,28 @@ private final class TwoDExposureRowsView: NSView {
             entry.isEnabled = enabled
             menu.addItem(entry)
         }
+        if layer.kind == .switchGroup {
+            let children = document.switchChildren(of: layer.id)
+            if !children.isEmpty {
+                let selectedChild = document.switchChildID(forSwitch: layer.id, atFrame: frame)
+                for child in children {
+                    let item = NSMenuItem(
+                        title: "Show \(child.name)",
+                        action: #selector(contextShowSwitchChild(_:)),
+                        keyEquivalent: ""
+                    )
+                    item.target = self
+                    item.representedObject = child.id.uuidString
+                    item.state = child.id == selectedChild ? .on : .off
+                    menu.addItem(item)
+                }
+                menu.addItem(.separator())
+                let hasKey = layer.switchKeyframes.contains { $0.frame == frame }
+                add("Remove Switch Key at Frame \(frame)",
+                    #selector(contextRemoveSwitchKey), enabled: hasKey)
+                return menu
+            }
+        }
         add("New Cel at Frame \(frame)", #selector(contextNewCel), enabled: !exact)
         add("Duplicate Exposed Cel to Frame \(frame)", #selector(contextDuplicateCel), enabled: !exact && exposed != nil)
         add("Delete Cel at Frame \(frame)", #selector(contextDeleteCel), enabled: exact)
@@ -2478,6 +2826,20 @@ private final class TwoDExposureRowsView: NSView {
         onDeleteCel?(layerID, contextFrame)
     }
 
+    @objc private func contextShowSwitchChild(_ sender: NSMenuItem) {
+        guard let layerID = contextLayerID,
+              let raw = sender.representedObject as? String,
+              let childID = UUID(uuidString: raw) else { return }
+        onSelect?(contextFrame, layerID)
+        onSetSwitchChild?(layerID, contextFrame, childID)
+    }
+
+    @objc private func contextRemoveSwitchKey() {
+        guard let layerID = contextLayerID else { return }
+        onSelect?(contextFrame, layerID)
+        onRemoveSwitchKey?(layerID, contextFrame)
+    }
+
     @objc private func contextIncreaseHold() {
         contextAdjustHold(by: 1)
     }
@@ -2501,6 +2863,65 @@ private final class TwoDExposureRowsView: NSView {
             return
         }
         super.keyDown(with: event)
+    }
+}
+
+@MainActor
+private final class PanelDividerView: NSView {
+    let isVertical: Bool
+    var onBegin: (() -> Void)?
+    var onDrag: ((CGFloat) -> Void)?
+    private var startPoint = NSPoint.zero
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var trackingArea: NSTrackingArea?
+
+    init(vertical: Bool) {
+        self.isVertical = vertical
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: isVertical ? .resizeLeftRight : .resizeUpDown)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        startPoint = event.locationInWindow
+        onBegin?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = event.locationInWindow
+        onDrag?(isVertical ? point.x - startPoint.x : point.y - startPoint.y)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect: NSRect
+        if isVertical {
+            rect = NSRect(x: bounds.midX - 0.5, y: 4, width: 1, height: max(bounds.height - 8, 0))
+        } else {
+            rect = NSRect(x: 4, y: bounds.midY - 0.5, width: max(bounds.width - 8, 0), height: 1)
+        }
+        (hovered ? StudioTheme.accent : StudioTheme.hairline).setFill()
+        rect.fill()
     }
 }
 #endif

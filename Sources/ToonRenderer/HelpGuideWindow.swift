@@ -74,7 +74,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
     private static func attributedGuide() -> NSAttributedString {
         let result = NSMutableAttributedString()
         let titleStyle = NSMutableParagraphStyle()
-        titleStyle.spaceAfter = 14
+        titleStyle.paragraphSpacing = 14
         result.append(NSAttributedString(
             string: StudioGuide.title + "\n",
             attributes: [
@@ -85,8 +85,8 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
         ))
         for section in StudioGuide.sections {
             let headingStyle = NSMutableParagraphStyle()
-            headingStyle.spaceBefore = 18
-            headingStyle.spaceAfter = 6
+            headingStyle.paragraphSpacingBefore = 18
+            headingStyle.paragraphSpacing = 6
             result.append(NSAttributedString(
                 string: section.title + "\n",
                 attributes: [
@@ -103,7 +103,7 @@ final class HelpGuideWindow: NSObject, NSWindowDelegate {
                 }
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = 3
-                style.spaceAfter = 4
+                style.paragraphSpacing = 4
                 var text = line
                 if line.hasPrefix("- ") {
                     text = "•  " + line.dropFirst(2)

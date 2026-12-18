@@ -217,10 +217,29 @@ Catwalk sample carries a push-in + parallax + look. Old `.toon2d` files
 without fills/parallax/camera/look keys still decode. Needs Mac
 verification: build, canvas look preview, import/export click-through.
 
+Moho-inspired switch layers and lip sync (2026-12-18): the 2D stage adds
+**switch layers** (`kind: "switch"`, `TwoDLayerKind.switchGroup`): child
+layers are alternatives (mouths, hands, expressions) and a keyed switch
+track (`TwoDSwitchKeyframe`) picks the one child that shows at each frame,
+holding until the next key. `document.isLayerVisible(_:atFrame:)` resolves
+the selected child for both the canvas and the PNG/MP4 exporter; the
+exposure sheet draws switch bars/diamonds and right-click can show a child
+or remove its key. The 2D toolbar adds an **Add Switch Layer** icon button (three ready children:
+closed, half, open), and the sidebar **Switch Layer** card holds the
+**Switch** popup, **Key Switch** and **Lip Sync…**.
+Drawing on a hidden child keys its switch automatically. **Lip Sync…** reads
+a voice clip with AVFoundation, measures loudness per frame
+(`TwoDSwitchLipSync.frameLevels`) and keys the switch children closed → half
+→ open on twos (amplitude based, not phoneme recognition). `.celpack`
+includes switch keys, and MCP gains `studio_2d_set_switch`,
+`studio_2d_add_layer` accepts `kind: "switch"`, and
+`studio_2d_build_scene` accepts switch layers with `switch_keys`.
+
 Still to do: paint-bucket UI on raster cels (flood fill is core-only),
-2D audio tracks for movie export, reusable rig controls, lip-sync visemes,
-a scene-library panel in the 2D window, and integration with `.toonproj`
-shot and movie assembly workflows.
+2D audio tracks for movie export, reusable rig controls, phoneme-level
+lip sync (amplitude-based mouth switching is in), a scene-library panel in
+the 2D window, and integration with `.toonproj` shot and movie assembly
+workflows.
 
 ## Interface redesign (0.7.0, 2026-12-18)
 
@@ -235,7 +254,7 @@ selection ring), amber transport Play, themed inspector/timeline/
 exposure sheet/movie windows/Help guide. No controls or shortcuts
 removed. Version bumped 0.6.0 → 0.7.0 per the every-update rule. Needs
 Mac eyeball (README check 16): layout at min size, hover/selected
-states, sidebar scrolling.
+states, sidebar scrolling — checked in the 0.9.0 panel pass.
 
 ## Glass Lung template / New 2D Anime Project (0.8.0, 2026-12-18)
 
@@ -258,3 +277,20 @@ starts unchanged. Guide + README updated (manual check 17). Version
 0.7.0 → 0.8.0 per the every-update rule. Needs Mac eyeball: template
 window layout/scroll at min size, Open Scene from the installed bundle,
 Start from Template layer/look state.
+
+## Resizable 2D panels (0.9.0, 2026-12-18)
+
+Dylan: the 2D window was taller than the screen and the timeline sat behind
+the Dock; each panel needs to resize. The 2D window now opens at a height
+that fits the screen's visible area and clamps its frame inside it. The
+sidebar, canvas and bottom timeline/exposure sheet are separate panels with
+draggable dividers: drag the vertical divider to resize the sidebar, and
+drag the horizontal divider to grow or shrink the timeline and exposure
+sheet. Minimum sizes keep the canvas and timeline usable, and the sidebar
+still scrolls. The Switch Layer card sits under Layers so it is visible
+without scrolling, and the controls moved there so the toolbar stays two
+rows. Also fixed the 0.7.0 Help guide build error
+(`NSMutableParagraphStyle` uses `paragraphSpacing` / `paragraphSpacingBefore`)
+that made the in-app update fail, and corrected `scripts/app_update.sh
+--check` so unpushed local commits do not trigger a rebuild/relaunch loop.
+Version bumped 0.8.2 → 0.9.0.
