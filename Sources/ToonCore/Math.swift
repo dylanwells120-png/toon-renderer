@@ -4,7 +4,7 @@ import Foundation
 // Matrices are column-major, the same layout as Metal's float4x4, and are
 // right-handed with clip-space depth 0...1 (Metal and glTF conventions).
 
-public struct Vec3: Equatable, Sendable {
+public struct Vec3: Equatable, Sendable, Codable {
     public var x: Float
     public var y: Float
     public var z: Float
@@ -110,7 +110,7 @@ public struct Vec3: Equatable, Sendable {
     }
 }
 
-public struct Vec4: Equatable, Sendable {
+public struct Vec4: Equatable, Sendable, Codable {
     public var x: Float
     public var y: Float
     public var z: Float
@@ -132,7 +132,7 @@ public struct Vec4: Equatable, Sendable {
     }
 }
 
-public struct Quaternion: Equatable, Sendable {
+public struct Quaternion: Equatable, Sendable, Codable {
     public var x: Float
     public var y: Float
     public var z: Float

@@ -1,0 +1,52 @@
+# Toon Studio roadmap
+
+Turn ToonRenderer into a stop-motion animation studio for claymation shows on
+Dylan's Mac. Tim Burton claymation look stays the house style; the studio
+workflow comes first. Every phase is built as a Swift Package Manager app and
+committed to `main`.
+
+## Phase 1 — Scene editor (done)
+
+A studio window with a Metal preview and a left sidebar. The sidebar lists
+meshes, lights and cameras. Pick a row to edit position, rotation and scale of
+a mesh, or move and rotate a camera, or set a light's color, intensity and
+direction. `+ Light` and `+ Camera` add new items; the key light and active
+camera can be switched. The **Clay Look** tab edits the selected material
+(base color, roughness) and the clay look (subsurface, specular, bump,
+fingerprint and tool marks, shadows, ambient, exposure, warm tint, vignette,
+depth of field). **Open Scene…** and **Save Scene…** read and write a
+`.toonscene` JSON file that points at the `.glb` geometry and stores every
+edit. `--scene <file>` opens or renders a scene file from the command line.
+
+## Phase 2 — Timeline and shots
+
+The window gets a timeline strip under the preview: frame ruler, play head,
+keyframe diamonds, and transport controls (play/pause, step, jump, frame
+range). Keyframes hold object transform and camera values; drag the play head
+to scrub, press play for a real-time preview at 24 fps with stop-motion
+stepping on 2s (or 1s for hero frames). A project holds several shots, each
+with its own frame range and camera; a shot list switches between them and
+`swift run` renders any shot range.
+
+## Phase 3 — Characters and props
+
+Rigged characters exported from Blender (`GLBLoader` reads skin weights and
+joints) appear in the list with a joint tree. Select a joint and rotate it to
+pose the character; "Capture Pose" stores the pose on the current frame as a
+stop-motion snap. A set and prop library panel browses local `.glb` folders
+with thumbnails and adds models to the current scene.
+
+## Phase 4 — Render queue
+
+A render queue panel queues single frames, PNG frame ranges and shot video
+exports with audio tracks. Jobs run in the background with a progress bar and
+per-frame status, can be cancelled, and use the same Metal pipelines as the
+preview. Finished shots get a thumbnail and a "Play result" preview in the
+window. PNG sequences and `.mp4` files go to `out/`.
+
+## Phase 5 — Episode project files
+
+One project file per episode (`.toonproj`, JSON) holds the scenes, shots,
+timelines, render settings, character poses and queue presets. Opening a
+project restores every shot, camera and setting; saving is atomic. Scenes and
+shots can be copied between episodes from the project menu.

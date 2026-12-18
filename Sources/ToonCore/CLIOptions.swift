@@ -5,6 +5,8 @@ public enum CLIMode: Equatable, Sendable {
     case window
     /// Render one frame to a PNG file and exit.
     case renderFrame
+    /// Import a `.glb` and save an editable scene file, then exit.
+    case saveScene
 }
 
 public enum CLIOptionError: Error, Equatable, CustomStringConvertible, LocalizedError {
@@ -34,6 +36,8 @@ public enum CLIOptionError: Error, Equatable, CustomStringConvertible, Localized
 /// export mode: the app renders one frame to a PNG and exits.
 public struct CLIOptions: Equatable, Sendable {
     public var glbPath: String = "samples/sakerton_state_a_set01.glb"
+    /// Optional scene file (`.toonscene`) to open in the window or render.
+    public var scenePath: String? = nil
     public var mode: CLIMode = .window
     public var frame: Int = 0
     public var outputPath: String = "out/frame_0000.png"
@@ -61,12 +65,16 @@ public struct CLIOptions: Equatable, Sendable {
 
     public static let usage = """
     Usage:
-      ToonRenderer [options]                 Open the window (real-time view)
+      ToonRenderer [options]                 Open the editor window
       ToonRenderer --out <file.png> [options] Render one frame to a PNG and exit
+      ToonRenderer --save-scene <file> [options] Save an editable scene file and exit
 
     Options:
       --glb <path>          .glb file exported from Blender
                             (default: samples/sakerton_state_a_set01.glb)
+      --scene <file>        open a saved scene file (.toonscene) in the editor,
+                            or render from it with --out
+      --save-scene <file>   import --glb and save it as a scene file, then exit
       --out <path>          render one frame to this PNG file, then exit
       --frame <n>           frame number to show or render (default: 0)
       --width <px>          export width in pixels (default: 1920)
@@ -91,6 +99,12 @@ public struct CLIOptions: Equatable, Sendable {
       Space       play / pause
       Left/Right  step one frame
       R           render the current frame to out/frame_<n>.png
+
+    Scene editor:
+      Pick an object, light or camera in the list to edit its transform,
+      color, intensity or lens. The Clay Look tab edits materials and look
+      settings. Use Open Scene and Save Scene to keep your edits in a
+      .toonscene file.
     """
 
     public static func parse(_ arguments: [String]) throws -> CLIOptions {
@@ -110,9 +124,16 @@ public struct CLIOptions: Equatable, Sendable {
             switch argument {
             case "--glb":
                 options.glbPath = try nextValue(for: argument)
+            case "--scene":
+                options.scenePath = try nextValue(for: argument)
+            case "--save-scene":
+                options.outputPath = try nextValue(for: argument)
+                options.mode = .saveScene
             case "--out":
                 options.outputPath = try nextValue(for: argument)
-                options.mode = .renderFrame
+                if options.mode != .saveScene {
+                    options.mode = .renderFrame
+                }
             case "--frame":
                 let value = try nextValue(for: argument)
                 guard let number = Int(value), number >= 0 else {

@@ -34,7 +34,7 @@ public struct AABB: Equatable, Sendable {
 }
 
 /// A surface material. Colors are linear RGB, as glTF stores them.
-public struct Material: Equatable, Sendable {
+public struct Material: Equatable, Sendable, Codable {
     public var name: String
     public var baseColor: Vec4
     /// glTF `roughnessFactor`. The clay default is 0.62 (MAT_Sakerton_Clay).

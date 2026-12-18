@@ -81,7 +81,7 @@ public final class MetalRenderer {
     public let device: MTLDevice
     public let colorPixelFormat: MTLPixelFormat
     public let depthPixelFormat: MTLPixelFormat = .depth32Float
-    public let scene: Scene
+    public var scene: Scene
     public var settings: RenderSettings
 
     /// Background color. Values are written as-is (sRGB), like the PNG bytes.

@@ -36,9 +36,87 @@ func makeCamera(scene: Scene, options: CLIOptions) -> OrbitCamera {
     return camera
 }
 
+/// Renders one frame from a saved scene file.
+func renderSavedScene(sceneURL: URL, outputPath: String) throws {
+    let doc = try SceneDocument.load(from: sceneURL)
+    let glbURL = doc.resolveGLBURL(relativeTo: sceneURL)
+    let base = try GLBLoader.load(contentsOf: glbURL)
+    let renderScene = doc.makeScene(base: base)
+
+    var camera: OrbitCamera
+    if let sceneCamera = doc.activeCamera {
+        camera = sceneCamera.orbitCamera(sceneCenter: base.bounds.center)
+    } else {
+        camera = OrbitCamera.defaultView(for: base.bounds)
+    }
+    camera.fstop = doc.fstop
+    camera.dofEnabled = doc.dofEnabled
+
+    let timeline = Timeline(
+        fps: doc.fps,
+        startFrame: doc.startFrame,
+        endFrame: doc.endFrame,
+        currentFrame: options.frame,
+        stepSize: doc.stepSize,
+        stepOffset: doc.stepOffset
+    )
+    let animator = StopMotionAnimator(enabled: options.animationEnabled && doc.animationEnabled)
+    let animatedScene = animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)
+    let outputURL = URL(fileURLWithPath: outputPath)
+    try FrameExporter.writePNG(
+        scene: animatedScene,
+        camera: camera,
+        width: doc.width,
+        height: doc.height,
+        to: outputURL,
+        settings: doc.renderSettings
+    )
+    print(
+        "Rendered frame \(options.frame) (pose \(timeline.steppedCurrentFrame), \(doc.style.rawValue) style, on \(doc.stepSize)s) "
+            + "from scene '\(sceneURL.lastPathComponent)' to \(outputURL.path) (\(doc.width)x\(doc.height))"
+    )
+}
+
 switch options.mode {
+case .saveScene:
+    do {
+        let scene = try GLBLoader.load(contentsOf: URL(fileURLWithPath: options.glbPath))
+        let settings = makeSettings(options)
+        var doc = SceneDocument(
+            importing: scene,
+            name: scene.name,
+            glbPath: options.glbPath,
+            settings: settings
+        )
+        doc.fps = options.fps
+        doc.startFrame = options.startFrame
+        doc.endFrame = options.endFrame
+        doc.stepSize = options.stepSize
+        doc.stepOffset = options.stepOffset
+        doc.animationEnabled = options.animationEnabled
+        doc.dofEnabled = options.dofEnabled
+        doc.fstop = options.fstop
+        doc.width = options.width
+        doc.height = options.height
+        let outputURL = URL(fileURLWithPath: options.outputPath)
+        try doc.save(to: outputURL)
+        print(
+            "Saved scene '\(doc.name)' to \(outputURL.path) "
+                + "(\(doc.objects.count) objects, \(doc.materials.count) materials, "
+                + "\(doc.lights.count) lights, \(doc.cameras.count) cameras)"
+        )
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("ToonRenderer: \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+
 case .renderFrame:
     do {
+        if let scenePath = options.scenePath {
+            try renderSavedScene(sceneURL: URL(fileURLWithPath: scenePath), outputPath: options.outputPath)
+            exit(0)
+        }
         let scene = try GLBLoader.load(contentsOf: URL(fileURLWithPath: options.glbPath))
         let camera = makeCamera(scene: scene, options: options)
         let timeline = Timeline(

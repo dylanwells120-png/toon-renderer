@@ -6,13 +6,13 @@ import Foundation
 ///   soft subsurface feel, warm film lighting, soft shadows and depth of field.
 /// - `.toon` is the original cel-shaded look with flat light bands, a hard rim
 ///   light and inverted-hull ink outlines. It is kept so nothing is lost.
-public enum RenderStyle: String, CaseIterable, Sendable {
+public enum RenderStyle: String, CaseIterable, Sendable, Codable {
     case clay
     case toon
 }
 
 /// Art direction knobs for the toon look.
-public struct ToonStyle: Equatable, Sendable {
+public struct ToonStyle: Equatable, Sendable, Codable {
     /// How far the outline hull is pushed out, in world units.
     public var outlineWidth: Float
     /// Strength of the rim light (0 turns it off).
@@ -41,7 +41,7 @@ public struct ToonStyle: Equatable, Sendable {
 /// roughness 0.62, subsurface weight 0.12, specular IOR level 0.35, subtle
 /// fingerprint bump) and the film's warm practical lighting (2700K key,
 /// cool dusk fill, soft shadows, shallow macro depth of field).
-public struct ClayStyle: Equatable, Sendable {
+public struct ClayStyle: Equatable, Sendable, Codable {
     /// Multiplies each material's roughness (glTF `roughnessFactor`).
     public var roughnessScale: Float
     /// Subsurface weight: 0.10...0.14 in the film. 0 turns it off.
@@ -123,7 +123,7 @@ public struct ClayStyle: Equatable, Sendable {
 }
 
 /// Everything the renderer needs to draw a scene in a chosen style.
-public struct RenderSettings: Equatable, Sendable {
+public struct RenderSettings: Equatable, Sendable, Codable {
     public var mode: RenderStyle
     public var clay: ClayStyle
     public var toon: ToonStyle

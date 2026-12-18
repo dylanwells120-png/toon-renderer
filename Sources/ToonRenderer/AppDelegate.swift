@@ -3,17 +3,23 @@ import AppKit
 import Metal
 import MetalKit
 import QuartzCore
+import UniformTypeIdentifiers
 import ToonCore
 import ToonMetal
 
-/// Owns the window, the timeline and the camera for the interactive view.
+/// Owns the studio window: scene editor sidebar, Metal preview, timeline and
+/// the editable scene document.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private let options: CLIOptions
-    private let settings: RenderSettings
     private let animator: StopMotionAnimator
 
-    private var scene: Scene?
+    /// Geometry loaded from the `.glb` file. Meshes stay fixed; objects in the
+    /// document place them.
+    private var baseScene: Scene?
+    private var document: SceneDocument?
+    private var currentSceneURL: URL?
+
     private var renderer: MetalRenderer?
     private var commandQueue: MTLCommandQueue?
     private var camera: OrbitCamera = OrbitCamera(target: .zero, azimuth: 0.55, elevation: 0.22, distance: 5)
@@ -21,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private var window: NSWindow?
     private var renderView: RenderView?
+    private var editorPanel: SceneEditorPanel?
+    private var titleLabel: NSTextField?
     private var frameLabel: NSTextField?
     private var statusLabel: NSTextField?
     private var playButton: NSButton?
@@ -30,7 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     init(options: CLIOptions) {
         self.options = options
-        self.settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
         self.animator = StopMotionAnimator(enabled: options.animationEnabled)
         super.init()
     }
@@ -38,12 +45,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     // MARK: - App lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let sceneURL = URL(fileURLWithPath: options.glbPath)
-        let loadedScene: Scene
+        let loadedDocument: SceneDocument
+        let loadedBase: Scene
+        let loadedURL: URL?
         do {
-            loadedScene = try GLBLoader.load(contentsOf: sceneURL)
+            if let scenePath = options.scenePath {
+                let url = URL(fileURLWithPath: scenePath)
+                let doc = try SceneDocument.load(from: url)
+                let glbURL = doc.resolveGLBURL(relativeTo: url)
+                let base = try GLBLoader.load(contentsOf: glbURL)
+                loadedDocument = doc
+                loadedBase = base
+                loadedURL = url
+            } else {
+                let url = URL(fileURLWithPath: options.glbPath)
+                let base = try GLBLoader.load(contentsOf: url)
+                let settings = RenderSettings(mode: options.style, clay: ClayStyle(), toon: ToonStyle())
+                var doc = SceneDocument(
+                    importing: base,
+                    name: base.name,
+                    glbPath: options.glbPath,
+                    settings: settings
+                )
+                doc.fps = options.fps
+                doc.startFrame = options.startFrame
+                doc.endFrame = options.endFrame
+                doc.stepSize = options.stepSize
+                doc.stepOffset = options.stepOffset
+                doc.animationEnabled = options.animationEnabled
+                doc.dofEnabled = options.dofEnabled
+                doc.fstop = options.fstop
+                doc.width = options.width
+                doc.height = options.height
+                loadedDocument = doc
+                loadedBase = base
+                loadedURL = nil
+            }
         } catch {
-            presentFatalError("Could not load scene", "\(options.glbPath): \(error.localizedDescription)")
+            presentFatalError("Could not load scene", error.localizedDescription)
             return
         }
 
@@ -56,29 +95,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             return
         }
 
+        let renderScene = loadedDocument.makeScene(base: loadedBase)
         let metalRenderer: MetalRenderer
         do {
-            metalRenderer = try MetalRenderer(device: device, scene: loadedScene, settings: settings)
+            metalRenderer = try MetalRenderer(
+                device: device,
+                scene: renderScene,
+                settings: loadedDocument.renderSettings
+            )
         } catch {
             presentFatalError("Could not start the renderer", error.localizedDescription)
             return
         }
 
-        scene = loadedScene
+        baseScene = loadedBase
+        document = loadedDocument
+        currentSceneURL = loadedURL
         renderer = metalRenderer
         commandQueue = queue
-        camera = initialCamera(for: loadedScene)
-        timeline = Timeline(
-            fps: options.fps,
-            startFrame: options.startFrame,
-            endFrame: options.endFrame,
-            currentFrame: options.frame,
-            stepSize: options.stepSize,
-            stepOffset: options.stepOffset
-        )
+        camera = makeOrbitCamera(doc: loadedDocument, base: loadedBase)
+        timeline = makeTimeline(for: loadedDocument, currentFrame: options.frame)
 
-        buildWindow(device: device, renderer: metalRenderer)
+        buildWindow(device: device, renderer: metalRenderer, document: loadedDocument)
         installKeyMonitor()
+        updateTitle()
         updateLabels()
         renderView?.needsDisplay = true
         NSApp.activate(ignoringOtherApps: true)
@@ -98,7 +138,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     // MARK: - Window
 
-    private func buildWindow(device: MTLDevice, renderer: MetalRenderer) {
+    private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
+        let toolbar = NSStackView()
+        toolbar.orientation = .horizontal
+        toolbar.alignment = .centerY
+        toolbar.spacing = 8
+        toolbar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+
+        let openButton = NSButton(title: "Open Scene…", target: self, action: #selector(openScene))
+        openButton.bezelStyle = .rounded
+        let saveButton = NSButton(title: "Save Scene…", target: self, action: #selector(saveScene))
+        saveButton.bezelStyle = .rounded
+
+        let titleLabel = NSTextField(labelWithString: "")
+        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.titleLabel = titleLabel
+
+        toolbar.addArrangedSubview(openButton)
+        toolbar.addArrangedSubview(saveButton)
+        toolbar.addArrangedSubview(titleLabel)
+
+        let panel = SceneEditorPanel()
+        panel.document = document
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.onChange = { [weak self] newDocument, cameraAffected in
+            self?.editorDidChange(newDocument, cameraAffected: cameraAffected)
+        }
+        editorPanel = panel
+
+        // Bottom playback bar
         let controlBar = NSStackView()
         controlBar.orientation = .horizontal
         controlBar.alignment = .centerY
@@ -123,11 +195,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         frameLabel.setContentHuggingPriority(.required, for: .horizontal)
         self.frameLabel = frameLabel
 
-        let statusLabel = NSTextField(labelWithString: "Drag: orbit · Scroll: zoom · Space: play/pause · ←/→: step · R: render")
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        self.statusLabel = statusLabel
+        let statusText = NSTextField(labelWithString: "Pick an object in the list to edit it. Drag: orbit · Scroll: zoom · Space: play/pause · ←/→: step · R: render")
+        statusText.textColor = .secondaryLabelColor
+        statusText.lineBreakMode = .byTruncatingTail
+        statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.statusLabel = statusText
 
         controlBar.addArrangedSubview(play)
         controlBar.addArrangedSubview(back)
@@ -135,9 +207,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         controlBar.addArrangedSubview(frameLabel)
         controlBar.addArrangedSubview(render)
         controlBar.addArrangedSubview(reset)
-        controlBar.addArrangedSubview(statusLabel)
+        controlBar.addArrangedSubview(statusText)
 
-        let view = RenderView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700), device: device)
+        let view = RenderView(frame: NSRect(x: 0, y: 0, width: 1060, height: 700), device: device)
         view.translatesAutoresizingMaskIntoConstraints = false
         view.delegate = self
         view.colorPixelFormat = .bgra8Unorm
@@ -160,33 +232,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
         renderView = view
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 760))
-        root.addSubview(controlBar)
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 860))
+        root.addSubview(toolbar)
+        root.addSubview(panel)
         root.addSubview(view)
+        root.addSubview(controlBar)
         NSLayoutConstraint.activate([
-            controlBar.topAnchor.constraint(equalTo: root.topAnchor),
+            toolbar.topAnchor.constraint(equalTo: root.topAnchor),
+            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            panel.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            panel.widthAnchor.constraint(equalToConstant: 340),
+            panel.bottomAnchor.constraint(equalTo: controlBar.topAnchor),
+
+            view.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: panel.trailingAnchor),
+            view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: controlBar.topAnchor),
+
             controlBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             controlBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            view.topAnchor.constraint(equalTo: controlBar.bottomAnchor),
-            view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            controlBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 1400, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "ToonRenderer — \(URL(fileURLWithPath: options.glbPath).lastPathComponent) [\(options.style.rawValue)]"
         window.contentView = root
-        window.setContentSize(NSSize(width: 1280, height: 760))
-        window.contentMinSize = NSSize(width: 720, height: 420)
+        window.setContentSize(NSSize(width: 1400, height: 860))
+        window.contentMinSize = NSSize(width: 960, height: 560)
         window.center()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
         self.window = window
+        updateTitle()
     }
 
     private func presentFatalError(_ title: String, _ message: String) {
@@ -200,26 +284,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         exit(1)
     }
 
-    // MARK: - Camera
+    private func presentError(_ title: String, _ message: String) {
+        statusLabel?.stringValue = "\(title): \(message)"
+        statusLabel?.textColor = .systemRed
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
 
-    private func initialCamera(for scene: Scene) -> OrbitCamera {
+    // MARK: - Document
+
+    private func makeOrbitCamera(doc: SceneDocument, base: Scene) -> OrbitCamera {
         var result: OrbitCamera
-        if let sceneCamera = scene.camera {
-            result = OrbitCamera.from(camera: sceneCamera, sceneCenter: scene.bounds.center)
+        if let sceneCamera = doc.activeCamera {
+            result = sceneCamera.orbitCamera(sceneCenter: base.bounds.center)
         } else {
-            result = OrbitCamera.defaultView(for: scene.bounds)
+            result = OrbitCamera.defaultView(for: base.bounds)
         }
-        result.fstop = options.fstop
-        result.focusDistance = options.focusDistance
-        result.dofEnabled = options.dofEnabled
+        result.fstop = doc.fstop
+        result.dofEnabled = doc.dofEnabled
         return result
+    }
+
+    private func makeTimeline(for doc: SceneDocument, currentFrame: Int) -> Timeline {
+        Timeline(
+            fps: doc.fps,
+            startFrame: doc.startFrame,
+            endFrame: doc.endFrame,
+            currentFrame: currentFrame,
+            stepSize: doc.stepSize,
+            stepOffset: doc.stepOffset
+        )
+    }
+
+    private func applyDocument(_ newDocument: SceneDocument, base: Scene, url: URL?) {
+        stopTimer()
+        baseScene = base
+        document = newDocument
+        currentSceneURL = url
+        if let renderer = renderer {
+            let renderScene = newDocument.makeScene(base: base)
+            renderer.scene = renderScene
+            renderer.settings = newDocument.renderSettings
+            renderView?.clearColor = renderer.clearColor
+        }
+        camera = makeOrbitCamera(doc: newDocument, base: base)
+        timeline = makeTimeline(for: newDocument, currentFrame: timeline.currentFrame)
+        editorPanel?.document = newDocument
+        updateTitle()
+        updateLabels()
+        renderView?.needsDisplay = true
+    }
+
+    private func editorDidChange(_ newDocument: SceneDocument, cameraAffected: Bool) {
+        let cameraNeedsReset = cameraAffected && document?.activeCamera != newDocument.activeCamera
+        document = newDocument
+        if let base = baseScene, let renderer = renderer {
+            let renderScene = newDocument.makeScene(base: base)
+            renderer.scene = renderScene
+            renderer.settings = newDocument.renderSettings
+            renderView?.clearColor = renderer.clearColor
+            if cameraNeedsReset || document?.activeCamera == nil {
+                camera = makeOrbitCamera(doc: newDocument, base: base)
+            }
+        }
+        updateTitle()
+        updateLabels()
+        renderView?.needsDisplay = true
+    }
+
+    private func updateTitle() {
+        guard let doc = document else { return }
+        let fileName = URL(fileURLWithPath: doc.glbPath).lastPathComponent
+        window?.title = "Toon Studio — \(doc.name) [\(doc.style.rawValue)]"
+        titleLabel?.stringValue = "\(doc.name) · \(fileName) · \(doc.objects.count) objects"
+    }
+
+    @objc private func openScene() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json, .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let doc = try SceneDocument.load(from: url)
+            let glbURL = doc.resolveGLBURL(relativeTo: url)
+            let base = try GLBLoader.load(contentsOf: glbURL)
+            applyDocument(doc, base: base, url: url)
+            statusLabel?.stringValue = "Opened \(url.lastPathComponent)"
+            statusLabel?.textColor = .secondaryLabelColor
+        } catch {
+            presentError("Could not open scene", error.localizedDescription)
+        }
+    }
+
+    @objc private func saveScene() {
+        guard let doc = document else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json]
+        if let currentURL = currentSceneURL {
+            panel.directoryURL = currentURL.deletingLastPathComponent()
+            panel.nameFieldStringValue = currentURL.lastPathComponent
+        } else {
+            panel.nameFieldStringValue = "\(doc.name).toonscene"
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try doc.save(to: url)
+            currentSceneURL = url
+            statusLabel?.stringValue = "Saved \(url.path)"
+            statusLabel?.textColor = .secondaryLabelColor
+        } catch {
+            presentError("Could not save scene", error.localizedDescription)
+        }
     }
 
     /// The scene with the stop-motion idle motion applied at the held pose
     /// for the current frame ("on twos" by default).
     private func animatedScene() -> Scene? {
-        guard let scene = scene else { return nil }
-        return animator.animatedScene(scene, time: timeline.steppedCurrentTime)
+        guard let doc = document, let base = baseScene else { return nil }
+        let renderScene = doc.makeScene(base: base)
+        guard doc.animationEnabled else { return renderScene }
+        return animator.animatedScene(renderScene, time: timeline.steppedCurrentTime)
     }
 
     // MARK: - Controls
@@ -247,27 +436,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     }
 
     @objc private func resetView() {
-        guard let scene = scene else { return }
-        camera = initialCamera(for: scene)
+        guard let doc = document, let base = baseScene else { return }
+        camera = makeOrbitCamera(doc: doc, base: base)
         renderView?.needsDisplay = true
     }
 
     @objc private func renderCurrentFrame() {
-        guard let animated = animatedScene() else { return }
+        guard let animated = animatedScene(), let renderer = renderer else { return }
         let frame = timeline.currentFrame
         let outputURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("out", isDirectory: true)
             .appendingPathComponent(String(format: "frame_%04ld.png", frame))
+        let width = document?.width ?? options.width
+        let height = document?.height ?? options.height
+        let style = document?.style.rawValue ?? options.style.rawValue
         do {
             try FrameExporter.writePNG(
                 scene: animated,
                 camera: camera,
-                width: 1920,
-                height: 1080,
+                width: width,
+                height: height,
                 to: outputURL,
-                settings: settings
+                settings: renderer.settings
             )
-            statusLabel?.stringValue = "Saved \(outputURL.path) (1920×1080, \(options.style.rawValue))"
+            statusLabel?.stringValue = "Saved \(outputURL.path) (\(width)×\(height), \(style))"
             statusLabel?.textColor = .secondaryLabelColor
         } catch {
             statusLabel?.stringValue = "Render failed: \(error.localizedDescription)"
@@ -321,8 +513,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private func startTimer() {
         stopTimer()
         lastTickTime = CACurrentMediaTime()
-        // Target/selector instead of a closure: the timer fires on the main
-        // run loop, so it stays on the main actor without extra hops.
         let timer = Timer(
             timeInterval: 1.0 / 60.0,
             target: self,
