@@ -164,12 +164,41 @@ public struct TwoDShaderParameters: Codable, Equatable, Sendable {
     // Lenient decoding so older/partial JSON keeps working with the kind defaults.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        strength = try container.decodeIfPresent(Float.self, forKey: .strength) ?? 0.75
-        threshold = try container.decodeIfPresent(Float.self, forKey: .threshold) ?? 0.35
-        color = try container.decodeIfPresent(Vec4.self, forKey: .color)
+        strength = Self.clampUnit(
+            try container.decodeIfPresent(Float.self, forKey: .strength) ?? 0.75, fallback: 0.75)
+        threshold = Self.clampUnit(
+            try container.decodeIfPresent(Float.self, forKey: .threshold) ?? 0.35, fallback: 0.35)
+        let rawColor = try container.decodeIfPresent(Vec4.self, forKey: .color)
             ?? Vec4(0.075, 0.062, 0.094, 1)
-        direction = try container.decodeIfPresent(Float.self, forKey: .direction) ?? 0
-        density = try container.decodeIfPresent(Float.self, forKey: .density) ?? 0.5
+        color = Vec4(
+            Self.clampUnit(rawColor.x, fallback: 0), Self.clampUnit(rawColor.y, fallback: 0),
+            Self.clampUnit(rawColor.z, fallback: 0), Self.clampUnit(rawColor.w, fallback: 1))
+        direction = Self.clampDirection(
+            try container.decodeIfPresent(Float.self, forKey: .direction) ?? 0)
+        density = Self.clampUnit(
+            try container.decodeIfPresent(Float.self, forKey: .density) ?? 0.5, fallback: 0.5)
+    }
+
+    static func clampUnit(_ value: Float, fallback: Float) -> Float {
+        value.isFinite ? min(max(value, 0), 1) : fallback
+    }
+
+    static func clampDirection(_ value: Float) -> Float {
+        value.isFinite ? min(max(value, -180), 180) : 0
+    }
+
+    /// Copy with every field forced into its valid range (NaN/inf fall
+    /// back to neutral values). Used when loading partial/legacy JSON and
+    /// by UI controls so a stray value can never poison a stack.
+    public var clamped: TwoDShaderParameters {
+        TwoDShaderParameters(
+            strength: Self.clampUnit(strength, fallback: 0.75),
+            threshold: Self.clampUnit(threshold, fallback: 0.35),
+            color: Vec4(
+                Self.clampUnit(color.x, fallback: 0), Self.clampUnit(color.y, fallback: 0),
+                Self.clampUnit(color.z, fallback: 0), Self.clampUnit(color.w, fallback: 1)),
+            direction: Self.clampDirection(direction),
+            density: Self.clampUnit(density, fallback: 0.5))
     }
 
     public var isValid: Bool {
@@ -221,7 +250,7 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
             if let value = patch.color { merged.color = value }
             if let value = patch.direction { merged.direction = value }
             if let value = patch.density { merged.density = value }
-            parameters = merged
+            parameters = merged.clamped
         } else {
             parameters = kind.defaultParameters
         }
@@ -244,6 +273,49 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isValid: Bool { parameters.isValid }
+}
+
+/// One-tap shader stack presets for the Shaders window. Applying a
+/// preset replaces the target stack (undoable in the app).
+public struct TwoDShaderPreset: Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var summary: String
+    public var kinds: [TwoDShaderKind]
+
+    public func makeStack() -> [TwoDShaderEntry] {
+        kinds.map { TwoDShaderEntry(kind: $0) }
+    }
+
+    public static let all: [TwoDShaderPreset] = [
+        TwoDShaderPreset(
+            id: "anime-ink", name: "Anime Ink",
+            summary: "Ink outline over flat cel bands.",
+            kinds: [.posterize, .outline]),
+        TwoDShaderPreset(
+            id: "manga-tone", name: "Manga Tone",
+            summary: "Ink lines with halftone screentone shading.",
+            kinds: [.outline, .halftone]),
+        TwoDShaderPreset(
+            id: "dream-bloom", name: "Dream Bloom",
+            summary: "Soft glow with a gentle channel split.",
+            kinds: [.bloom, .chromaticAberration]),
+        TwoDShaderPreset(
+            id: "action-lines", name: "Action Lines",
+            summary: "Radial speed lines with ink edges.",
+            kinds: [.outline, .speedLines]),
+        TwoDShaderPreset(
+            id: "film-finish", name: "Film Finish",
+            summary: "Cel bands, slight aberration and moving grain.",
+            kinds: [.posterize, .chromaticAberration, .filmGrain]),
+    ]
+
+    public static func named(_ raw: String) -> TwoDShaderPreset? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .replacingOccurrences(of: "_", with: "-")
+        return all.first { $0.id == key || $0.name.lowercased() == raw.lowercased() }
+    }
 }
 
 public extension TwoDAnimationDocument {
@@ -278,6 +350,15 @@ public extension TwoDAnimationDocument {
             shaders = stack
         }
         return true
+    }
+
+    /// Replaces a stack with a preset's entries.
+    @discardableResult
+    mutating func applyShaderPreset(
+        _ preset: TwoDShaderPreset, forLayer layerID: UUID?
+    ) -> Bool {
+        if let layerID, !layers.contains(where: { $0.id == layerID }) { return false }
+        return setShaderStack(preset.makeStack(), forLayer: layerID)
     }
 
     /// Appends a shader to the frame stack or a layer stack.

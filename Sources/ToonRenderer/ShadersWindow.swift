@@ -40,6 +40,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var upButton: NSButton?
     private var downButton: NSButton?
     private var clearButton: NSButton?
+    private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var presetButton: NSButton?
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private var previewTimer: Timer?
+    private var isApplyingOwnEdit = false
 
     /// True when the stack targets the selected layer instead of the frame.
     private var targetIsLayer = false
@@ -55,6 +60,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func show() {
         if window == nil { buildWindow() }
+        if let window { Self.clampToScreen(window) }
         refresh()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -62,7 +68,26 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func windowWillClose(_ notification: Notification) {
         endGesture()
-        window = nil
+        previewTimer?.invalidate()
+        previewTimer = nil
+        // Keep the window and its controls alive: rebuilding used to
+        // re-add table columns and duplicate every slider on reopen.
+    }
+
+    /// Keeps the whole window inside the screen's visible frame
+    /// (menu bar / Dock excluded), shrinking it when the display is
+    /// smaller than the window.
+    static func clampToScreen(_ window: NSWindow) {
+        let screen = window.screen ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return }
+        var frame = window.frame
+        frame.size.width = min(frame.width, visible.width)
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = min(max(frame.origin.x, visible.minX),
+                             visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY),
+                             visible.maxY - frame.height)
+        if frame != window.frame { window.setFrame(frame, display: true) }
     }
 
     private func context() -> Context? { contextProvider?() }
@@ -74,13 +99,22 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     // MARK: Layout
 
     private func buildWindow() {
+        let visible = NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let size = NSSize(
+            width: min(620, max(visible.width - 32, 360)),
+            height: min(760, max(visible.height - 32, 420)))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 840),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false)
         window.title = "Shaders"
         StudioTheme.apply(to: window)
-        window.minSize = NSSize(width: 560, height: 640)
+        window.minSize = NSSize(width: 400, height: 460)
+        window.maxSize = NSSize(width: visible.width, height: visible.height)
+        window.setFrameAutosaveName("ToonStudio.ShadersWindow")
+        window.center()
+        Self.clampToScreen(window)
         window.delegate = self
         window.isReleasedWhenClosed = false
         self.window = window
@@ -109,9 +143,10 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         previewView.layer?.borderColor = StudioTheme.hairline.cgColor
         previewView.layer?.borderWidth = 1
         previewView.translatesAutoresizingMaskIntoConstraints = false
+        previewView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
-            previewView.widthAnchor.constraint(equalToConstant: 440),
-            previewView.heightAnchor.constraint(equalToConstant: 248),
+            previewView.heightAnchor.constraint(equalToConstant: 220),
+            previewView.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
         ])
         previewLabel.font = StudioTheme.caption( "").font
         previewLabel.textColor = StudioTheme.textTertiary
@@ -120,6 +155,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         previewStack.orientation = .vertical
         previewStack.alignment = .leading
         previewStack.spacing = StudioTheme.spacingXS
+        previewStack.distribution = .fill
 
         // Stack editor
         StudioTheme.stylePopup(kindPopup)
@@ -134,7 +170,21 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         StudioTheme.style(clearButton, as: .secondary)
         self.clearButton = clearButton
         let addRow = StudioTheme.row([kindPopup, addButton, clearButton])
-        kindPopup.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        kindPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        kindPopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        StudioTheme.stylePopup(presetPopup)
+        presetPopup.removeAllItems()
+        presetPopup.addItems(withTitles: TwoDShaderPreset.all.map(\.name))
+        presetPopup.toolTip = "Preset stack to apply to the current target"
+        let presetButton = ThemedButton(
+            title: "Apply Preset", target: self, action: #selector(applyPreset))
+        StudioTheme.style(presetButton, as: .secondary)
+        presetButton.toolTip = "Replace this stack with the preset (undoable)"
+        self.presetButton = presetButton
+        let presetRow = StudioTheme.row([presetPopup, presetButton])
+        presetPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        presetPopup.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         stackTable.headerView = nil
         stackTable.delegate = self
@@ -144,12 +194,14 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let onColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("on"))
         onColumn.width = 36
         let nameColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("shader"))
-        nameColumn.width = 340
+        nameColumn.width = 300
+        nameColumn.minWidth = 120
+        nameColumn.resizingMask = .autoresizingMask
         stackTable.addTableColumn(onColumn)
         stackTable.addTableColumn(nameColumn)
         stackScroll.documentView = stackTable
         StudioTheme.styleTable(stackTable, in: stackScroll)
-        stackScroll.heightAnchor.constraint(equalToConstant: 148).isActive = true
+        stackScroll.heightAnchor.constraint(equalToConstant: 132).isActive = true
 
         let upButton = ThemedButton(title: "Move Up", target: self, action: #selector(moveUp))
         StudioTheme.style(upButton, as: .secondary)
@@ -164,7 +216,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         emptyLabel.font = StudioTheme.caption("").font
         emptyLabel.textColor = StudioTheme.textTertiary
 
-        let stackContent = NSStackView(views: [addRow, stackScroll, reorderRow, emptyLabel])
+        let stackContent = NSStackView(views: [addRow, presetRow, stackScroll, reorderRow, emptyLabel])
         stackContent.orientation = .vertical
         stackContent.alignment = .leading
         stackContent.spacing = StudioTheme.spacingS
@@ -176,7 +228,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         detailSummary.font = StudioTheme.caption("").font
         detailSummary.textColor = StudioTheme.textSecondary
         detailSummary.maximumNumberOfLines = 3
-        detailSummary.preferredMaxLayoutWidth = 520
+        detailSummary.preferredMaxLayoutWidth = 480
         StudioTheme.styleCheckbox(enableCheckbox)
         enableCheckbox.target = self
         enableCheckbox.action = #selector(toggleEnabled)
@@ -194,7 +246,8 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             let slider = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: self, action: #selector(sliderChanged(_:)))
             slider.isContinuous = true
             StudioTheme.styleSlider(slider)
-            slider.widthAnchor.constraint(equalToConstant: 300).isActive = true
+            slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+            slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
             slider.tag = sliders.count
             let value = NSTextField(labelWithString: "")
             value.font = StudioTheme.monoFont
@@ -215,35 +268,52 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         ]))
         let detailCard = StudioTheme.sectionCard(title: "Shader Controls", content: detailStack)
 
+        statusLabel.font = StudioTheme.caption("").font
+        statusLabel.textColor = StudioTheme.textSecondary
+        statusLabel.isHidden = true
         let root = NSStackView(views: [
-            intro, targetRow, previewStack, stackCard, detailCard,
+            intro, targetRow, previewStack, stackCard, detailCard, statusLabel,
         ])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = StudioTheme.spacingM
         root.translatesAutoresizingMaskIntoConstraints = false
+        // Scrollable content: the controls are taller than small
+        // displays, so nothing may be cut off below the screen.
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
         let content = NSView()
         content.wantsLayer = true
         content.layer?.backgroundColor = StudioTheme.background.cgColor
+        content.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
+        scroll.documentView = content
         NSLayoutConstraint.activate([
             root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            root.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -16),
+            root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             root.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            root.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
-            targetRow.widthAnchor.constraint(equalToConstant: 520),
-            previewStack.widthAnchor.constraint(equalToConstant: 520),
-            stackCard.widthAnchor.constraint(equalToConstant: 520),
-            detailCard.widthAnchor.constraint(equalToConstant: 520),
+            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
-        window.contentView = content
+        window.contentView = scroll
     }
 
     // MARK: Refresh
 
     /// Reloads the stack, controls and live preview from the open document.
     func refresh() {
-        guard window != nil, let context = context() else { return }
+        guard window != nil else { return }
+        if isApplyingOwnEdit { schedulePreview(); return }
+        guard let context = context() else {
+            statusLabel.stringValue =
+                "Open a 2D scene to edit its shader stacks."
+            statusLabel.isHidden = false
+            previewView.image = nil
+            return
+        }
         isUpdatingControls = true
         defer { isUpdatingControls = false }
 
@@ -334,7 +404,23 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             context.document.layers.first { $0.id == id }?.name
         }.map { "Layer: \($0)" } ?? "Whole Frame"
         previewLabel.stringValue = "Live preview — frame \(context.currentFrame), \(targetName)"
-        renderPreview()
+        if let error = TwoDShaderPipeline.lastError, context.document.hasEnabledShaders {
+            statusLabel.stringValue = error
+            statusLabel.isHidden = false
+        } else {
+            statusLabel.isHidden = true
+        }
+        schedulePreview()
+    }
+
+    /// Coalesces preview renders: slider drags and document refreshes
+    /// used to re-render synchronously on every tick.
+    private func schedulePreview() {
+        previewTimer?.invalidate()
+        previewTimer = Timer.scheduledTimer(
+            withTimeInterval: 0.08, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.renderPreview() }
+        }
     }
 
     private func renderPreview() {
@@ -353,6 +439,9 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 size: NSSize(width: image.width, height: image.height))
         } else {
             previewView.image = nil
+            statusLabel.stringValue = TwoDShaderPipeline.lastError
+                ?? "Preview could not render this frame."
+            statusLabel.isHidden = false
         }
     }
 
@@ -410,8 +499,29 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let kind = kinds[index]
         var document = context.document
         let layerID = targetLayerID(context)
-        guard let id = document.addShader(kind, forLayer: layerID) else { return }
+        guard let id = document.addShader(kind, forLayer: layerID) else {
+            statusLabel.stringValue =
+                "Could not add shader — the stack is full (\(TwoDAnimationDocument.maximumShaderCount) max) or the layer is gone."
+            statusLabel.isHidden = false
+            return
+        }
         selectedShaderID = id
+        commit(document, context: context, coalesce: false)
+        refresh()
+    }
+
+    @objc private func applyPreset() {
+        guard let context = context() else { return }
+        let presets = TwoDShaderPreset.all
+        let index = min(max(presetPopup.indexOfSelectedItem, 0), presets.count - 1)
+        var document = context.document
+        let layerID = targetLayerID(context)
+        guard document.applyShaderPreset(presets[index], forLayer: layerID) else {
+            statusLabel.stringValue = "Could not apply preset — the target layer is gone."
+            statusLabel.isHidden = false
+            return
+        }
+        selectedShaderID = document.shaderStack(forLayer: layerID).first?.id
         commit(document, context: context, coalesce: false)
         refresh()
     }
@@ -507,7 +617,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             }
         }) else { return }
         commit(document, context: context, coalesce: true)
-        renderPreview()
+        schedulePreview()
     }
 
     @objc private func colorChanged() {
@@ -521,8 +631,8 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         guard document.updateShader(id: id, forLayer: layerID, {
             $0.parameters.color = vec
         }) else { return }
-        commit(document, context: context, coalesce: false)
-        refresh()
+        commit(document, context: context, coalesce: true)
+        schedulePreview()
     }
 
     // MARK: Commit + undo coalescing
@@ -531,6 +641,8 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         _ newDocument: TwoDAnimationDocument, context: Context, coalesce: Bool
     ) {
         guard newDocument != context.document else { return }
+        isApplyingOwnEdit = true
+        defer { isApplyingOwnEdit = false }
         if coalesce {
             if gestureBase == nil {
                 gestureBase = context.document

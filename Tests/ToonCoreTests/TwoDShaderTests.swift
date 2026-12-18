@@ -194,6 +194,42 @@ final class TwoDShaderTests: XCTestCase {
         XCTAssertThrowsError(try document.validate())
     }
 
+    func testShaderParameterClampingAndLenientDecode() throws {
+        let wild = TwoDShaderParameters(
+            strength: 4, threshold: -2, color: Vec4(2, -1, .nan, 9),
+            direction: 720, density: .infinity)
+        let clamped = wild.clamped
+        XCTAssertTrue(clamped.isValid)
+        XCTAssertEqual(clamped.strength, 1)
+        XCTAssertEqual(clamped.threshold, 0)
+        XCTAssertEqual(clamped.direction, 180)
+        XCTAssertEqual(clamped.density, 0.5, accuracy: 0.0001)
+        // Out-of-range JSON loads clamped instead of poisoning the doc.
+        let json = #"{"kind":"outline","parameters":{"strength":9,"direction":-999}}"#
+        let entry = try JSONDecoder().decode(
+            TwoDShaderEntry.self, from: Data(json.utf8))
+        XCTAssertTrue(entry.isValid)
+        XCTAssertEqual(entry.parameters.strength, 1)
+        XCTAssertEqual(entry.parameters.direction, -180)
+    }
+
+    func testShaderPresetsApplyAndReplace() throws {
+        XCTAssertFalse(TwoDShaderPreset.all.isEmpty)
+        for preset in TwoDShaderPreset.all {
+            XCTAssertFalse(preset.kinds.isEmpty, preset.id)
+            XCTAssertTrue(preset.makeStack().allSatisfy(\.isValid), preset.id)
+            XCTAssertEqual(TwoDShaderPreset.named(preset.id)?.id, preset.id)
+            XCTAssertEqual(TwoDShaderPreset.named(preset.name)?.id, preset.id)
+        }
+        var document = TwoDAnimationDocument(name: "Preset")
+        _ = document.addShader(.filmGrain)
+        let preset = try XCTUnwrap(TwoDShaderPreset.named("anime ink"))
+        XCTAssertTrue(document.applyShaderPreset(preset, forLayer: nil))
+        XCTAssertEqual(document.shaders.map(\.kind), [.posterize, .outline])
+        XCTAssertFalse(document.applyShaderPreset(preset, forLayer: UUID()))
+        try document.validate()
+    }
+
     // MARK: MCP session tools
 
     func testSessionShaderTools() throws {

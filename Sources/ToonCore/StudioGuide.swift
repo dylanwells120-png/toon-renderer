@@ -216,6 +216,8 @@ public enum StudioGuide {
             - Pick a shader, click Add Shader, and it lands at the end of the stack. Clear Stack removes every shader from that target.
             - Select an entry to edit its controls: Enabled checkbox, Strength, Threshold, Density, Direction and Color. The summary under the name explains what each slider does for that shader.
             - Move Up / Move Down change the order (the stack runs top to bottom), Remove deletes the selected shader, and the live preview shows the result at the current frame.
+            - Presets (Anime Ink, Manga Tone, Dream Bloom, Action Lines, Film Finish) replace the current target's stack in one undoable step.
+            - The window fits inside the screen and its controls scroll on small displays; if Metal or a shader fails, the error shows at the bottom of the window.
             - MCP tools: studio_2d_shaders_get, studio_2d_shader_add, studio_2d_shader_update, studio_2d_shader_remove and studio_2d_shaders_clear.
             """
         ),

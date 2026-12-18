@@ -379,7 +379,9 @@ public enum TwoDLookMedia {
                 if let soloImage = renderFrameRaw(
                     document: soloDoc, frame: frame, width: width, height: height,
                     documentDirectory: documentDirectory, cache: cache,
-                    performance: performance, onlyLayerIDs: [layer.id],
+                    performance: performance,
+                    onlyLayerIDs: Set([layer.id] + document.layers
+                        .filter { $0.parentID == layer.id }.map(\.id)),
                     skipLookPass: true) {
                     let shaded = TwoDShaderPipeline.applyShaderStack(
                         layerShaders, to: soloImage, frame: frame)

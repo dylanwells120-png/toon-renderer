@@ -38,6 +38,19 @@ public enum TwoDShaderPipeline {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cachedResources: Resources?
     private nonisolated(unsafe) static var failedToCreate = false
+    private nonisolated(unsafe) static var storedLastError: String?
+
+    /// Why the shader pipeline last failed (compile/device/command),
+    /// for surfacing in the UI instead of failing silently.
+    public static var lastError: String? {
+        lock.lock(); defer { lock.unlock() }
+        return storedLastError
+    }
+
+    private static func recordError(_ message: String) {
+        lock.lock(); storedLastError = message; lock.unlock()
+        NSLog("TwoDShaderPipeline: %@", message)
+    }
 
     private static func resources() -> Resources? {
         lock.lock()
@@ -47,12 +60,14 @@ public enum TwoDShaderPipeline {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else {
             failedToCreate = true
+            storedLastError = "Metal is not available on this Mac, so shaders cannot render."
             return nil
         }
         do {
             let library = try device.makeLibrary(source: source, options: nil)
             guard let function = library.makeFunction(name: "twoDShader") else {
                 failedToCreate = true
+                storedLastError = "The shader kernel failed to build (missing entry point)."
                 return nil
             }
             let pipeline = try device.makeComputePipelineState(function: function)
@@ -60,7 +75,7 @@ public enum TwoDShaderPipeline {
             cachedResources = created
             return created
         } catch {
-            NSLog("TwoDShaderPipeline setup failed: %@", String(describing: error))
+            storedLastError = "Shader compile failed: \(error.localizedDescription)"
             failedToCreate = true
             return nil
         }
@@ -167,7 +182,7 @@ public enum TwoDShaderPipeline {
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         guard commandBuffer.status == .completed else {
-            NSLog("TwoDShaderPipeline command buffer failed: %@", String(describing: commandBuffer.error))
+            recordError("Shader render failed: \(commandBuffer.error?.localizedDescription ?? "unknown Metal error")")
             return nil
         }
 
@@ -343,7 +358,7 @@ public enum TwoDShaderPipeline {
             float4 rS = sampleBilinear(src, uv + off, size);
             float4 bS = sampleBilinear(src, uv - off, size);
             outRgb = float3(rS.r, c.g, bS.b);
-            outA = alpha;
+            outA = max(alpha, max(rS.a, bS.a));
         } else if (p.kind == 4u) {
             // Radial speed lines converging on the frame center.
             float2 d = uv - 0.5;
@@ -397,7 +412,7 @@ public enum TwoDShaderPipeline {
             outRgb = mix(rgb, ink * alpha, clamp(amount, 0.0, 1.0));
         }
 
-        outRgb = clamp(outRgb, float3(0.0), float3(max(alpha, 0.0)));
+        outRgb = clamp(outRgb, float3(0.0), float3(max(outA, 0.0)));
         dst.write(float4(outRgb, outA), gid);
     }
     """#

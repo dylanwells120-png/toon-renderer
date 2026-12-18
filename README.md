@@ -140,7 +140,12 @@ Glow**, **Chromatic Aberration**, **Speed Lines**, **Film Grain** and
 **Halftone Screentone**. Add a shader to the stack, select an entry to
 edit **Enabled**, **Strength**, **Threshold**, **Density**, **Direction**
 and **Color**, reorder with **Move Up / Move Down**, **Remove** one or
-**Clear Stack**. A live preview renders through the same Metal look
+**Clear Stack**, or replace the stack with a preset (**Anime Ink**,
+**Manga Tone**, **Dream Bloom**, **Action Lines**, **Film Finish**).
+The window opens clamped inside the screen, remembers its frame, and
+its controls scroll, so nothing is cut off on small displays; shader
+compile/render errors show in the window instead of failing silently.
+A live preview renders through the same Metal look
 pipeline at the current frame. Stacks save in the `.toon2d` document,
 undo with Cmd+Z, and apply in canvas preview, PNG renders and movie
 export. MCP: `studio_2d_shaders_get`, `studio_2d_shader_add`,
@@ -1518,6 +1523,14 @@ and builds do not verify runtime shader compilation or sustained performance):
     swap the app and relaunch. On launch with a newer commit on `main`, a
     small notice with **Install Update** / **Later** appears; closing it
     does nothing.
+
+33. Shaders window fix (0.35.4): Window > Shaders… opens fully
+    inside the screen (also after moving/resizing and reopening —
+    no duplicated controls), controls scroll at minimum size, every
+    control works (target, add, preset, reorder, remove, clear,
+    enable, sliders, color), slider drags stay smooth, outline /
+    bloom / speed-lines on a transparent layer draw outside the art,
+    and the preview matches canvas and movie export.
 
 ## What was verified, and what was not
 
