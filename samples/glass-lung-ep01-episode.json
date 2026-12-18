@@ -129,10 +129,10 @@
     },
     {
       "id" : "utility-crawl",
-      "notes" : "Drawn in the studio: Kai low-crawls the round utility tunnel through steam under the cable trunk, reaches for hanging cables, starts up the ladder toward the light. No rendered clip yet.",
-      "sampleFile" : "glass-lung-utility-crawl.toon2d",
+      "notes" : "Cel artwork complete: 4 keys + 4 inbetweens in samples/glass-lung-sheet15-cels.toon2d (images in samples/glass-lung-cels/sheet15/): Kai low-crawls the round steam tunnel, passes the red steam valve, squeezes under the cable trunk, emerges to the ladder and climbs into the warm light shaft. Shape sample glass-lung-utility-crawl.toon2d is timing reference only. No rendered clip yet.",
+      "sampleFile" : "glass-lung-sheet15-cels.toon2d",
       "sheetFile" : "15_sheet_the_utility_crawl.png",
-      "status" : "drawn",
+      "status" : "cels",
       "title" : "The Utility Crawl"
     },
     {

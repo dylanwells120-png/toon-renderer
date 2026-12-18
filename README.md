@@ -243,14 +243,16 @@ clip; labelled "cels from finished clip" so nobody mistakes extraction
 for hand keys). Generated cel-by-cel artwork: catwalk (8 cels, 128f),
 Sheet 10 (8 cels, 116f), Sheets 11/12 (4 key cels each, inbetweens
 pending), Sheet 13 Stairwell Flight (8 cels, 108f), Sheet 14 The
-Lower Hatch (8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet14/`).
+Lower Hatch (8 cels, 116f, JPEGs in `samples/glass-lung-cels/sheet14/`),
+Sheet 15 The Utility Crawl (8 cels, 116f, JPEGs in
+`samples/glass-lung-cels/sheet15/`).
 Cel JPEGs live in
-`samples/glass-lung-cels/<scene>/` (~40MB total)
+`samples/glass-lung-cels/<scene>/` (~48MB total)
 and are referenced relative to the `.toon2d`, so keep them together.
 Each scene has a full-frame **Cels** layer with timing-chart holds, an
 empty **Paint / fixes** layer on top for brush work, the Glass Lung look
 on, and a gentle push-in on the catwalk discovery / Sheet 11 inspection /
-Sheet 14 sealed-inside hold.
+Sheet 14 sealed-inside hold / Sheet 15 warm light-shaft hold.
 Open one, press Play, retime holds on the exposure sheet, paint over,
 then **Export ▾ → Movie…**. The shape-drawn samples below are
 timing/blocking reference only. Regenerate cel scenes with
@@ -297,14 +299,11 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   cels, holds, mirror-lag links, and every referenced asset file, for other
   tools in the pipeline. Asset files are referenced, not copied.
 - `samples/glass-lung-ep01-episode.json` is the Ep01 scene library
-  (7 finished clips; catwalk + Sheets 10–14 as cel artwork, status
+  (7 finished clips; catwalk + Sheets 10–15 as cel artwork, status
   `cels`, sampleFiles pointing at the `*-cels.toon2d` scenes above —
   catwalk rendered video still blocked on the video limit, Sheets 11/12
-  key cels only with inbetweens pending; Sheet 15 shape-drawn in
-  the studio as `samples/glass-lung-utility-crawl.toon2d`, status
-  `drawn`, timing
-  reference only; Sheets 16–27 not started; plus the Kai/Mara character
-  locks). Regenerate the shape samples with
+  key cels only with inbetweens pending; Sheets 16–27 not started;
+  plus the Kai/Mara character locks). Regenerate the shape samples with
   `TOON_WRITE_GLASS_LUNG_SAMPLES=1 swift test` and the library with
   `TOON_WRITE_EPISODE_JSON=1 swift test`. In code it is
   `EpisodeManifest.glassLungEp01()` in `Sources/ToonCore/TwoDProduction.swift`,

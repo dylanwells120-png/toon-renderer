@@ -424,3 +424,16 @@ sealed-inside hold. Template manifest now marks The Lower Hatch
 it in story order after Sheet 13 (shape sample
 `glass-lung-lower-hatch.toon2d` stays as timing reference only).
 Guide/README updated. Version 0.15.0 -> 0.16.0 build 24.
+
+## Sheet 15 The Utility Crawl cel scene (0.17.0, 2026-12-18)
+
+Sheet 15 complete: 8 cels (4 keys + 4 inbetweens, holds
+16/8/16/8/16/12/16/24 = 116f, 4.83s) shipped as
+`samples/glass-lung-sheet15-cels.toon2d` with JPEGs in
+`samples/glass-lung-cels/sheet15/`, timing-chart holds, Glass Lung
+look, Paint / fixes layer, and a slow push-in across the warm
+light-shaft hold. Template manifest now marks The Utility Crawl
+"Cel artwork complete" with Open Scene; Assemble Episode includes
+it in story order after Sheet 14 (shape sample
+`glass-lung-utility-crawl.toon2d` stays as timing reference only).
+Guide/README updated. Version 0.16.0 -> 0.17.0 build 25.

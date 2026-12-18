@@ -43,8 +43,8 @@ public enum GlassLungTemplate {
     public static var look: TwoDFilmLook { .glassLung }
 
     /// Scenes that can be opened in the studio right now (a `.toon2d`
-    /// sample ships in samples/): the cel-art scenes plus the Sheet 15
-    /// timing-reference scenes.
+    /// sample ships in samples/): the finished-clip cel versions plus
+    /// the cel-art scenes.
     public static var openableScenes: [EpisodeScene] {
         scenes.filter { $0.sampleFile != nil }
     }
@@ -74,7 +74,7 @@ public enum GlassLungTemplate {
     }
 
     /// Progress summary, e.g. "7 finished clips (1:42), all with cel
-    /// versions · 6 cel scenes · 1 timing-reference scene · 12 not
+    /// versions · 7 cel scenes · 0 timing-reference scenes · 12 not
     /// started".
     public static var progressSummary: String {
         let manifest = manifest

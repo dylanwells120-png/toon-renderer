@@ -143,8 +143,8 @@ public enum GlassLungCelScenes {
     /// Every scene that exists as cel artwork, in story order: the 7
     /// finished clips converted back into editable cel scenes (frames
     /// extracted at 4 drawings/sec, each cel holding 6 frames at 24 fps,
-    /// so timing matches the clip), then catwalk + Sheets 10-14
-    /// generated cel by cel. Holds for catwalk/Sheet 10/13/14 come from
+    /// so timing matches the clip), then catwalk + Sheets 10-15
+    /// generated cel by cel. Holds for catwalk/Sheet 10/13/14/15 come from
     /// their timing charts; Sheets 11/12 are keys only (16f each) until
     /// their inbetweens are generated.
     public static let all: [GlassLungCelScene] =
@@ -273,6 +273,24 @@ public enum GlassLungCelScenes {
                 .init(file: "cel_008_sealed_inside.jpg", holdFrames: 24, isKey: true),
             ],
             // Slow push-in across the sealed-inside hold.
+            pushIn: (startFrame: 92, endZoom: 1.10)
+        ),
+        GlassLungCelScene(
+            id: "utility-crawl",
+            title: "Glass Lung EP01 - Sheet 15 The Utility Crawl (cels)",
+            sampleFile: "glass-lung-sheet15-cels.toon2d",
+            folder: "glass-lung-cels/sheet15",
+            cels: [
+                .init(file: "cel_001_crawl_entry_steam_tunnel.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_002_low_crawl_advance.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_003_red_steam_valve_pass.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_004_squeeze_cable_trunk_start.jpg", holdFrames: 8, isKey: false),
+                .init(file: "cel_005_under_cable_trunk.jpg", holdFrames: 16, isKey: true),
+                .init(file: "cel_006_emerge_reach_ladder.jpg", holdFrames: 12, isKey: false),
+                .init(file: "cel_007_climb_ladder.jpg", holdFrames: 16, isKey: false),
+                .init(file: "cel_008_into_warm_light_shaft.jpg", holdFrames: 24, isKey: true),
+            ],
+            // Slow push-in across the warm light-shaft hold.
             pushIn: (startFrame: 92, endZoom: 1.10)
         ),
     ]
