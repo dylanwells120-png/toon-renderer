@@ -70,6 +70,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Toon Studio records voiceover dialogue onto the Dialogue audio track when you press Record in the Audio panel.</string>
 </dict>
 </plist>
 PLIST

@@ -357,7 +357,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_export_movie",
-            "Render the 2D document to a PNG sequence + H.264 MP4 (raster cels, paint fills, camera/parallax, film look; the document soundtrack is muxed in when attached, and the response reports has_audio/audio_file). Works live and headless. Long exports stream in bounded batches and replace the destination only on success. Without path, returns the render plan only. Existing MP4 requires overwrite=true.",
+            "Render the 2D document to a PNG sequence + H.264 MP4 (raster cels, paint fills, camera/parallax, film look; every audible audio-track clip is mixed in with volume/pan/fades/loop, and the response reports has_audio/audio_tracks/audio_clips). Works live and headless. Long exports stream in bounded batches and replace the destination only on success. Without path, returns the render plan only. Existing MP4 requires overwrite=true.",
             properties: [
                 "path": property("string", "Absolute output .mp4 path."),
                 "frames_directory": property("string", "PNG sequence folder (default <movie>-frames beside the MP4)."),
@@ -472,6 +472,48 @@ enum StudioMCPServer {
             ],
             destructive: true
         ),
+        tool(
+            "studio_2d_audio_list",
+            "List the 2D scene audio timeline: Dialogue/Music/SFX/Ambience + custom tracks with clips (start/trim/duration/volume/pan/fades/loop/mute), markers/cues, master volume, normalize, assemble crossfade, and truthful mix status (has_audio, audible/missing clip counts, peak gain estimate).",
+            properties: [:]
+        ),
+        tool(
+            "studio_2d_audio_add_clip",
+            "Add an audio clip to a track (Dialogue/Music/SFX/Ambience by name or kind, or a new custom track name). Frames are timeline frames at the document fps. Path may be absolute (stored relative when portable) or document-relative. Optional master_volume/normalize update the mix section.",
+            properties: [
+                "path": property("string", "Audio file path (absolute or document-relative)."),
+                "track": property("string", "Track name or kind: dialogue/music/sfx/ambience/custom name (default Music)."),
+                "track_id": property("string", "Track UUID from studio_2d_audio_list."),
+                "create_track": property("boolean", "Create the named track when missing (default true)."),
+                "name": property("string", "Clip display name (default file name)."),
+                "start_frame": property("integer", "First timeline frame (default start_frame)."),
+                "duration_frames": property("integer", "Timeline duration in frames (default source duration or scene length)."),
+                "source_duration_frames": property("integer", "Source file length in timeline frames, when known."),
+                "trim_in_frames": property("integer", "Frames trimmed from the source head."),
+                "trim_out_frames": property("integer", "Frames trimmed from the source tail."),
+                "volume": property("number", "Linear gain 0...2 (default 1)."),
+                "pan": property("number", "Pan -1 (left) ... 1 (right), default 0."),
+                "fade_in_frames": property("integer", "Fade-in length in frames."),
+                "fade_out_frames": property("integer", "Fade-out length in frames."),
+                "muted": property("boolean", "Start muted."),
+                "loop": property("boolean", "Loop the trimmed segment to fill duration_frames."),
+                "master_volume": property("number", "Also set master volume 0...2."),
+                "normalize": property("boolean", "Also set loudness normalize on export."),
+            ],
+            required: ["path"],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_audio_add_marker",
+            "Add a named marker/cue at a timeline frame (line starts, SFX hits). Markers show in the Audio panel cue list with Prev/Next jump.",
+            properties: [
+                "name": property("string", "Cue name, e.g. 'Kai line 2'."),
+                "frame": property("integer", "Timeline frame (default start_frame)."),
+                "note": property("string", "Optional cue note."),
+            ],
+            required: ["name"],
+            destructive: true
+        ),
     ]
 
     static func makeServer(executor: StudioMCPToolExecutor) async -> Server {
@@ -479,7 +521,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out)."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the studio cannot generate images itself; the Copilot panel writes request packages (brief + locks + references) under copilot-requests/ — use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, generate the cels into its results/ folder, then studio_2d_copilot_fulfill imports them on twos. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)

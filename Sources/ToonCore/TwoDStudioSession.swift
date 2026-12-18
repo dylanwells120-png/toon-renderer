@@ -41,6 +41,8 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_copilot_fulfill",
         "studio_2d_sculpt", "studio_2d_flood_fill",
         "studio_2d_add_fx", "studio_2d_set_transform_key",
+        "studio_2d_audio_list", "studio_2d_audio_add_clip",
+        "studio_2d_audio_add_marker",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -112,6 +114,12 @@ public struct TwoDStudioSession: Sendable {
             return try addFX(arguments)
         case "studio_2d_set_transform_key":
             return try setTransformKey(arguments)
+        case "studio_2d_audio_list":
+            return try audioList()
+        case "studio_2d_audio_add_clip":
+            return try audioAddClip(arguments)
+        case "studio_2d_audio_add_marker":
+            return try audioAddMarker(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -220,6 +228,7 @@ public struct TwoDStudioSession: Sendable {
                 ] as [String: Any]
             },
             "look": Self.lookDictionary(document.look),
+            "audio": audioDictionary(document),
             "layers": layers,
         ]
     }
@@ -958,6 +967,18 @@ public struct TwoDStudioSession: Sendable {
                 document: document,
                 documentDirectory: documentURL?.deletingLastPathComponent()
             ).message,
+            "audio_tracks": TwoDMovieAudioStatus.resolve(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+            ).trackCount,
+            "audio_clips": document.audioTimeline.clipCount,
+            "audio_audible_clips": TwoDMovieAudioStatus.resolve(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+            ).audibleClipCount,
+            "audio_markers": document.audioTimeline.markers.count,
+            "audio_master_volume": Double(document.audioTimeline.masterVolume),
+            "audio_normalize": document.audioTimeline.normalizeOnExport,
         ]
     }
 
@@ -1398,6 +1419,176 @@ public struct TwoDStudioSession: Sendable {
                 "interpolation": interpolation.rawValue,
                 "position": [Double(transform.position.x),
                              Double(transform.position.y)]]
+    }
+
+
+    // MARK: Audio timeline tools
+
+    /// Mix status shared by get_state and studio_2d_audio_list.
+    func audioDictionary(_ document: TwoDAnimationDocument) -> [String: Any] {
+        let timeline = document.audioTimeline
+        let status = TwoDMovieAudioStatus.resolve(
+            document: document,
+            documentDirectory: documentURL?.deletingLastPathComponent())
+        return [
+            "has_audio": status.hasAudio,
+            "status": status.message,
+            "track_count": status.trackCount,
+            "clip_count": timeline.clipCount,
+            "audible_clip_count": status.audibleClipCount,
+            "missing_clip_count": status.missingClipCount,
+            "master_volume": Double(timeline.masterVolume),
+            "normalize_on_export": timeline.normalizeOnExport,
+            "assemble_crossfade_frames": timeline.assembleCrossfadeFrames,
+            "peak_gain_estimate": Double(TwoDAudioMix.maxPeakGainEstimate(
+                timeline: timeline,
+                startFrame: document.startFrame,
+                endFrame: document.endFrame)),
+            "tracks": timeline.tracks.map { track in
+                [
+                    "id": track.id.uuidString,
+                    "name": track.name,
+                    "kind": track.kind.rawValue,
+                    "volume": Double(track.volume),
+                    "pan": Double(track.pan),
+                    "muted": track.isMuted,
+                    "solo": track.isSolo,
+                    "clips": track.clips.map { clip in
+                        [
+                            "id": clip.id.uuidString,
+                            "name": clip.name,
+                            "path": clip.path,
+                            "start_frame": clip.startFrame,
+                            "end_frame": clip.endFrame,
+                            "duration_frames": clip.durationFrames,
+                            "trim_in_frames": clip.trimInFrames,
+                            "trim_out_frames": clip.trimOutFrames,
+                            "source_duration_frames": clip.sourceDurationFrames,
+                            "volume": Double(clip.volume),
+                            "pan": Double(clip.pan),
+                            "fade_in_frames": clip.fadeInFrames,
+                            "fade_out_frames": clip.fadeOutFrames,
+                            "muted": clip.isMuted,
+                            "loop": clip.loop,
+                        ] as [String: Any]
+                    },
+                ] as [String: Any]
+            },
+            "markers": timeline.sortedMarkers.map { marker in
+                [
+                    "id": marker.id.uuidString,
+                    "name": marker.name,
+                    "frame": marker.frame,
+                    "note": marker.note,
+                ] as [String: Any]
+            },
+        ]
+    }
+
+    private func audioList() throws -> [String: Any] {
+        audioDictionary(try documentRequired())
+    }
+
+    /// Add a clip to a track (by name, kind, or track_id; a new
+    /// custom track is created when `track` names none of the
+    /// existing ones and create_track is not false). Path may be
+    /// absolute (stored relative when portable) or document-relative.
+    private mutating func audioAddClip(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let rawPath = try Self.requiredString(arguments, "path")
+        let stored = rawPath.hasPrefix("/")
+            ? storedPath(for: URL(fileURLWithPath: rawPath))
+            : rawPath
+        let trackName = Self.string(arguments, "track") ?? "Music"
+        var track = document.audioTimeline.track(named: trackName)
+        if track == nil, let rawID = Self.string(arguments, "track_id"),
+           let id = UUID(uuidString: rawID) {
+            track = document.audioTimeline.track(id: id)
+        }
+        if track == nil {
+            guard Self.bool(arguments, "create_track") != false,
+                  let id = document.audioTimeline.addTrack(name: trackName)
+            else {
+                throw TwoDSceneBuilderError.invalid(
+                    "no audio track named \"\(trackName)\"")
+            }
+            track = document.audioTimeline.track(id: id)
+        }
+        guard let track else {
+            throw TwoDSceneBuilderError.invalid("audio track not found")
+        }
+        let duration = Self.int(arguments, "duration_frames")
+            ?? Self.int(arguments, "source_duration_frames")
+            ?? (document.endFrame - document.startFrame + 1)
+        let clip = TwoDAudioClip(
+            name: Self.string(arguments, "name") ?? "",
+            path: stored,
+            startFrame: Self.int(arguments, "start_frame")
+                ?? Self.int(arguments, "frame") ?? document.startFrame,
+            trimInFrames: Self.int(arguments, "trim_in_frames") ?? 0,
+            trimOutFrames: Self.int(arguments, "trim_out_frames") ?? 0,
+            sourceDurationFrames: Self.int(
+                arguments, "source_duration_frames") ?? 0,
+            durationFrames: duration,
+            volume: Self.double(arguments, "volume").map(Float.init) ?? 1,
+            pan: Self.double(arguments, "pan").map(Float.init) ?? 0,
+            fadeInFrames: Self.int(arguments, "fade_in_frames") ?? 0,
+            fadeOutFrames: Self.int(arguments, "fade_out_frames") ?? 0,
+            isMuted: Self.bool(arguments, "muted") ?? false,
+            loop: Self.bool(arguments, "loop") ?? false)
+        guard clip.isValid else {
+            throw TwoDSceneBuilderError.invalid(
+                "audio clip settings are invalid (volume 0...2, pan "
+                    + "-1...1, duration >= 1, trims inside the source)")
+        }
+        guard document.audioTimeline.addClip(clip, toTrack: track.id) else {
+            throw TwoDSceneBuilderError.invalid("could not add audio clip")
+        }
+        if let master = Self.double(arguments, "master_volume") {
+            guard (0...2).contains(master) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "master_volume must be 0...2")
+            }
+            document.audioTimeline.masterVolume = Float(master)
+        }
+        if let normalize = Self.bool(arguments, "normalize") {
+            document.audioTimeline.normalizeOnExport = normalize
+        }
+        document.syncLegacyAudioPath()
+        try document.validate()
+        self.document = document
+        isDirty = true
+        var result = audioDictionary(document)
+        result["added_clip_id"] = clip.id.uuidString
+        result["track"] = track.name
+        return result
+    }
+
+    private mutating func audioAddMarker(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let name = try Self.requiredString(arguments, "name")
+        let frame = Self.int(arguments, "frame")
+            ?? Self.int(arguments, "start_frame") ?? document.startFrame
+        guard (document.startFrame...document.endFrame).contains(frame) else {
+            throw TwoDSceneBuilderError.invalid(
+                "marker frame \(frame) is outside the scene range "
+                    + "\(document.startFrame)...\(document.endFrame)")
+        }
+        guard let id = document.audioTimeline.addMarker(
+            name: name, frame: frame,
+            note: Self.string(arguments, "note") ?? "") else {
+            throw TwoDSceneBuilderError.invalid("marker is invalid")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        var result = audioDictionary(document)
+        result["added_marker_id"] = id.uuidString
+        return result
     }
 
     // MARK: Helpers

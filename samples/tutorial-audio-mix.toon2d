@@ -1,0 +1,612 @@
+{
+  "audioTimeline" : {
+    "assembleCrossfadeFrames" : 12,
+    "markers" : [
+      {
+        "frame" : 0,
+        "id" : "7E570000-0000-4000-8000-2FBFE7780321",
+        "name" : "Line 1 start",
+        "note" : ""
+      },
+      {
+        "frame" : 48,
+        "id" : "7E570000-0000-4000-8000-2FBFE7780322",
+        "name" : "Door slam (SFX hit)",
+        "note" : "Place the slam clip here"
+      },
+      {
+        "frame" : 72,
+        "id" : "7E570000-0000-4000-8000-2FBFE7780323",
+        "name" : "Music swell",
+        "note" : ""
+      }
+    ],
+    "masterVolume" : 0.9,
+    "normalizeOnExport" : true,
+    "tracks" : [
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000001",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "dialogue",
+        "name" : "Dialogue",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000002",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "music",
+        "name" : "Music",
+        "pan" : 0,
+        "volume" : 0.55
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000003",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "sfx",
+        "name" : "SFX",
+        "pan" : 0.25,
+        "volume" : 0.8
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000004",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "ambience",
+        "name" : "Ambience",
+        "pan" : 0,
+        "volume" : 0.35
+      }
+    ]
+  },
+  "backgroundColor" : {
+    "w" : 1,
+    "x" : 0.08627451,
+    "y" : 0.14117648,
+    "z" : 0.16862746
+  },
+  "cameraKeyframes" : [
+
+  ],
+  "endFrame" : 95,
+  "fps" : 24,
+  "height" : 1080,
+  "layers" : [
+    {
+      "cels" : [
+        {
+          "fills" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8509804,
+                "y" : 0.73333335,
+                "z" : 0.6509804
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE7780066",
+              "points" : [
+                {
+                  "x" : 760,
+                  "y" : 240
+                },
+                {
+                  "x" : 900,
+                  "y" : 170
+                },
+                {
+                  "x" : 1060,
+                  "y" : 190
+                },
+                {
+                  "x" : 1160,
+                  "y" : 330
+                },
+                {
+                  "x" : 1140,
+                  "y" : 560
+                },
+                {
+                  "x" : 1020,
+                  "y" : 700
+                },
+                {
+                  "x" : 860,
+                  "y" : 700
+                },
+                {
+                  "x" : 740,
+                  "y" : 540
+                }
+              ],
+              "shadeColor" : {
+                "w" : 1,
+                "x" : 0.18039216,
+                "y" : 0.3529412,
+                "z" : 0.36862746
+              },
+              "shadeOffset" : {
+                "x" : 14,
+                "y" : 18
+              }
+            }
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE7780064",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.043137256,
+                "y" : 0.06666667,
+                "z" : 0.078431375
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE7780065",
+              "points" : [
+                {
+                  "x" : 760,
+                  "y" : 240
+                },
+                {
+                  "x" : 900,
+                  "y" : 170
+                },
+                {
+                  "x" : 1060,
+                  "y" : 190
+                },
+                {
+                  "x" : 1160,
+                  "y" : 330
+                },
+                {
+                  "x" : 1140,
+                  "y" : 560
+                },
+                {
+                  "x" : 1020,
+                  "y" : 700
+                },
+                {
+                  "x" : 860,
+                  "y" : 700
+                },
+                {
+                  "x" : 740,
+                  "y" : 540
+                },
+                {
+                  "x" : 760,
+                  "y" : 240
+                }
+              ],
+              "width" : 10
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780001",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Head (drawn)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "isVisible" : true,
+      "kind" : "switch",
+      "name" : "Mouth (switch)",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "switchKeyframes" : [
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780002",
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802BC"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780003",
+          "frame" : 8,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802BD"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780004",
+          "frame" : 16,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802BE"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780005",
+          "frame" : 24,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802BF"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780006",
+          "frame" : 32,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C0"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780003",
+          "frame" : 40,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C1"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780002",
+          "frame" : 48,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C2"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780004",
+          "frame" : 56,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C3"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780006",
+          "frame" : 64,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C4"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780005",
+          "frame" : 72,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C5"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780003",
+          "frame" : 80,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C6"
+        },
+        {
+          "childLayerID" : "7E570000-0000-4000-8000-2FBFE7780002",
+          "frame" : 88,
+          "id" : "7E570000-0000-4000-8000-2FBFE77802C7"
+        }
+      ],
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE77800C8",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8901961,
+                "y" : 0.23137255,
+                "z" : 0.18039216
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE77800C9",
+              "points" : [
+                {
+                  "x" : 880,
+                  "y" : 590
+                },
+                {
+                  "x" : 960,
+                  "y" : 600
+                },
+                {
+                  "x" : 1040,
+                  "y" : 590
+                }
+              ],
+              "width" : 12
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780002",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mouth Closed",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE778012C",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8901961,
+                "y" : 0.23137255,
+                "z" : 0.18039216
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE778012D",
+              "points" : [
+                {
+                  "x" : 880,
+                  "y" : 580
+                },
+                {
+                  "x" : 960,
+                  "y" : 560
+                },
+                {
+                  "x" : 1040,
+                  "y" : 580
+                },
+                {
+                  "x" : 960,
+                  "y" : 630
+                },
+                {
+                  "x" : 880,
+                  "y" : 580
+                }
+              ],
+              "width" : 12
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780003",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mouth Half",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE7780190",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8901961,
+                "y" : 0.23137255,
+                "z" : 0.18039216
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE7780191",
+              "points" : [
+                {
+                  "x" : 870,
+                  "y" : 560
+                },
+                {
+                  "x" : 960,
+                  "y" : 540
+                },
+                {
+                  "x" : 1050,
+                  "y" : 560
+                },
+                {
+                  "x" : 1030,
+                  "y" : 660
+                },
+                {
+                  "x" : 960,
+                  "y" : 690
+                },
+                {
+                  "x" : 890,
+                  "y" : 660
+                },
+                {
+                  "x" : 870,
+                  "y" : 560
+                }
+              ],
+              "width" : 12
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780004",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mouth Open",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE77801F4",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8901961,
+                "y" : 0.23137255,
+                "z" : 0.18039216
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE77801F5",
+              "points" : [
+                {
+                  "x" : 850,
+                  "y" : 585
+                },
+                {
+                  "x" : 920,
+                  "y" : 570
+                },
+                {
+                  "x" : 1000,
+                  "y" : 570
+                },
+                {
+                  "x" : 1070,
+                  "y" : 585
+                },
+                {
+                  "x" : 1000,
+                  "y" : 615
+                },
+                {
+                  "x" : 920,
+                  "y" : 615
+                },
+                {
+                  "x" : 850,
+                  "y" : 585
+                }
+              ],
+              "width" : 12
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780005",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mouth Wide",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "transformKeyframes" : [
+
+      ]
+    },
+    {
+      "cels" : [
+        {
+          "fills" : [
+
+          ],
+          "frame" : 0,
+          "id" : "7E570000-0000-4000-8000-2FBFE7780258",
+          "images" : [
+
+          ],
+          "strokes" : [
+            {
+              "color" : {
+                "w" : 1,
+                "x" : 0.8901961,
+                "y" : 0.23137255,
+                "z" : 0.18039216
+              },
+              "id" : "7E570000-0000-4000-8000-2FBFE7780259",
+              "points" : [
+                {
+                  "x" : 930,
+                  "y" : 565
+                },
+                {
+                  "x" : 990,
+                  "y" : 565
+                },
+                {
+                  "x" : 1005,
+                  "y" : 600
+                },
+                {
+                  "x" : 990,
+                  "y" : 635
+                },
+                {
+                  "x" : 930,
+                  "y" : 635
+                },
+                {
+                  "x" : 915,
+                  "y" : 600
+                },
+                {
+                  "x" : 930,
+                  "y" : 565
+                }
+              ],
+              "width" : 12
+            }
+          ]
+        }
+      ],
+      "id" : "7E570000-0000-4000-8000-2FBFE7780006",
+      "isVisible" : true,
+      "kind" : "drawing",
+      "name" : "Mouth Round",
+      "opacity" : 1,
+      "parallaxFactor" : 1,
+      "parentID" : "7E570000-0000-4000-8000-2FBFE7780007",
+      "transformKeyframes" : [
+
+      ]
+    }
+  ],
+  "look" : {
+    "contrast" : 1.06,
+    "gateWeavePixels" : 1.5,
+    "gradeAmount" : 0.55,
+    "grainAmount" : 0.35,
+    "grainSeed" : 404,
+    "halationAmount" : 0.45,
+    "saturation" : 0.92,
+    "vignetteAmount" : 0.4
+  },
+  "name" : "Tutorial — Audio Mixing + Lip Sync",
+  "startFrame" : 0,
+  "version" : 1,
+  "width" : 1920
+}

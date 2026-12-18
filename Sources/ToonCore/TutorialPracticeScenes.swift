@@ -29,13 +29,15 @@ public enum TutorialPracticeScenes {
 
     private static func doc(
         name: String, endFrame: Int, layers: [TwoDLayer],
-        camera: [TwoDCameraKeyframe] = []
+        camera: [TwoDCameraKeyframe] = [],
+        audio: TwoDAudioTimeline? = nil
     ) -> TwoDAnimationDocument {
         TwoDAnimationDocument(
             name: name, width: 1920, height: 1080, fps: 24,
             startFrame: 0, endFrame: endFrame,
             backgroundColor: color("wall-dark"),
-            layers: layers, cameraKeyframes: camera, look: .glassLung)
+            layers: layers, cameraKeyframes: camera, look: .glassLung,
+            audioTimeline: audio)
     }
 
     private static func celLayer(
@@ -324,9 +326,95 @@ public enum TutorialPracticeScenes {
                           endFrame: 47, layers: layers, camera: camera))
     }
 
+
+    /// Audio mixing practice: five viseme mouths (closed/half/open/
+    /// wide/round) on a switch layer, the four standard audio tracks
+    /// preset for a mix, and cue markers to jump between. No binary
+    /// audio ships — record or import your own voice/music clips.
+    public static var audioMixPractice: Practice {
+        let seed = "tutorial-audio"
+        let head = TwoDLayer(
+            id: uuid(seed, 1), name: "Head (drawn)", kind: .drawing,
+            cels: [TwoDCel(
+                id: uuid(seed, 100), frame: 0,
+                strokes: [stroke(seed, 101, [
+                    (760, 240), (900, 170), (1060, 190), (1160, 330),
+                    (1140, 560), (1020, 700), (860, 700), (740, 540),
+                    (760, 240)], "ink", width: 10)],
+                fills: [fill(seed, 102, [
+                    (760, 240), (900, 170), (1060, 190), (1160, 330),
+                    (1140, 560), (1020, 700), (860, 700), (740, 540)],
+                    "kai-skin", shade: "teal-grey")])])
+        func mouth(_ index: Int, _ name: String,
+                   _ points: [(Float, Float)]) -> TwoDLayer {
+            TwoDLayer(
+                id: uuid(seed, index), name: name, kind: .drawing,
+                parentID: uuid(seed, 7),
+                cels: [TwoDCel(
+                    id: uuid(seed, index * 100), frame: 0,
+                    strokes: [stroke(seed, index * 100 + 1, points,
+                                     "clock-red", width: 12)])])
+        }
+        let closed = mouth(2, "Mouth Closed", [(880, 590), (960, 600), (1040, 590)])
+        let half = mouth(3, "Mouth Half", [
+            (880, 580), (960, 560), (1040, 580), (960, 630), (880, 580)])
+        let open = mouth(4, "Mouth Open", [
+            (870, 560), (960, 540), (1050, 560), (1030, 660),
+            (960, 690), (890, 660), (870, 560)])
+        let wide = mouth(5, "Mouth Wide", [
+            (850, 585), (920, 570), (1000, 570), (1070, 585),
+            (1000, 615), (920, 615), (850, 585)])
+        let round = mouth(6, "Mouth Round", [
+            (930, 565), (990, 565), (1005, 600), (990, 635),
+            (930, 635), (915, 600), (930, 565)])
+        let pattern = [closed, half, open, wide, round, half,
+                       closed, open, round, wide, half, closed]
+        let switchLayer = TwoDLayer(
+            id: uuid(seed, 7), name: "Mouth (switch)", kind: .switchGroup,
+            switchKeyframes: pattern.enumerated().map { i, child in
+                TwoDSwitchKeyframe(
+                    id: uuid(seed, 700 + i), frame: i * 8, childLayerID: child.id)
+            })
+        var audio = TwoDAudioTimeline.standard
+        // A sensible starting mix: dialogue front and center, music
+        // under, SFX slightly right, ambience wide and quiet.
+        for index in audio.tracks.indices {
+            switch audio.tracks[index].kind {
+            case .dialogue: audio.tracks[index].volume = 1
+            case .music: audio.tracks[index].volume = 0.55
+            case .sfx:
+                audio.tracks[index].volume = 0.8
+                audio.tracks[index].pan = 0.25
+            case .ambience: audio.tracks[index].volume = 0.35
+            case .custom: break
+            }
+        }
+        audio.masterVolume = 0.9
+        audio.normalizeOnExport = true
+        audio.assembleCrossfadeFrames = 12
+        audio.markers = [
+            TwoDAudioMarker(
+                id: uuid(seed, 801), name: "Line 1 start", frame: 0),
+            TwoDAudioMarker(
+                id: uuid(seed, 802), name: "Door slam (SFX hit)",
+                frame: 48, note: "Place the slam clip here"),
+            TwoDAudioMarker(
+                id: uuid(seed, 803), name: "Music swell", frame: 72),
+        ]
+        return Practice(
+            id: seed, title: "Tutorial — Audio Mixing + Lip Sync",
+            sampleFile: "tutorial-audio-mix.toon2d", lessonID: 21,
+            document: doc(
+                name: "Tutorial — Audio Mixing + Lip Sync",
+                endFrame: 95,
+                layers: [head, switchLayer, closed, half, open, wide, round],
+                audio: audio))
+    }
+
     public static var all: [Practice] {
         [drawingToolsPractice, cutoutRigPractice, switchLipSyncPractice,
-         mirrorLagPractice, fxPractice, cameraParallaxPractice]
+         mirrorLagPractice, fxPractice, cameraParallaxPractice,
+         audioMixPractice]
     }
 
     public static func practice(sampleFile: String) -> Practice? {

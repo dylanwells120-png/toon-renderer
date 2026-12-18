@@ -58,7 +58,7 @@ final class TutorialCoverageTests: XCTestCase {
     }
 
     func testPracticeScenesValidateAndMatchLessons() throws {
-        XCTAssertEqual(TutorialPracticeScenes.all.count, 6)
+        XCTAssertEqual(TutorialPracticeScenes.all.count, 7)
         for practice in TutorialPracticeScenes.all {
             try practice.document.validate()
             XCTAssertEqual(practice.document.look, .glassLung, practice.id)
@@ -86,6 +86,14 @@ final class TutorialCoverageTests: XCTestCase {
         let switchDoc = TutorialPracticeScenes.switchLipSyncPractice.document
         XCTAssertTrue(switchDoc.layers.contains {
             $0.kind == .switchGroup && $0.switchKeyframes.count >= 8
+        })
+        let audio = TutorialPracticeScenes.audioMixPractice.document
+        XCTAssertEqual(audio.audioTimeline.tracks.count, 4)
+        XCTAssertEqual(audio.audioTimeline.markers.count, 3)
+        XCTAssertTrue(audio.audioTimeline.normalizeOnExport)
+        XCTAssertTrue(audio.layers.contains {
+            $0.kind == .switchGroup
+                && audio.switchChildren(of: $0.id).count == 5
         })
         let camera = TutorialPracticeScenes.cameraParallaxPractice.document
         XCTAssertEqual(camera.cameraKeyframes.count, 2)

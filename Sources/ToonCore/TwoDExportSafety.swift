@@ -104,39 +104,100 @@ public enum TwoDAtomicReplace {
 /// The real audio outcome of a movie export, for UI/MCP reporting.
 public struct TwoDMovieAudioStatus: Equatable, Sendable {
     public var hasAudio: Bool
-    /// Soundtrack file name when audio was muxed in.
+    /// First soundtrack file name when audio was muxed in.
     public var fileName: String?
     /// Human/automation-readable summary.
     public var message: String
+    /// Tracks that contain at least one clip.
+    public var trackCount: Int
+    /// Total clips on the timeline.
+    public var clipCount: Int
+    /// Clips that will actually sound (file present, not muted,
+    /// solo respected).
+    public var audibleClipCount: Int
+    /// Clips whose files could not be found.
+    public var missingClipCount: Int
 
-    public init(hasAudio: Bool, fileName: String?, message: String) {
+    public init(
+        hasAudio: Bool, fileName: String?, message: String,
+        trackCount: Int = 0, clipCount: Int = 0,
+        audibleClipCount: Int = 0, missingClipCount: Int = 0
+    ) {
         self.hasAudio = hasAudio
         self.fileName = fileName
         self.message = message
+        self.trackCount = trackCount
+        self.clipCount = clipCount
+        self.audibleClipCount = audibleClipCount
+        self.missingClipCount = missingClipCount
     }
 
-    /// Resolve the document's soundtrack the same way the exporter
-    /// does: absolute as-is, relative against the document folder, and
-    /// only when the file actually exists.
+    /// Resolve a stored clip path the same way the exporter does.
+    public static func resolveURL(
+        path: String, documentDirectory: URL?
+    ) -> URL? {
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        return documentDirectory?.appendingPathComponent(path)
+    }
+
+    /// Truthful status for the whole multi-track timeline: audio is
+    /// only claimed when at least one audible clip's file exists.
     public static func resolve(
         document: TwoDAnimationDocument, documentDirectory: URL?
     ) -> TwoDMovieAudioStatus {
-        guard let path = document.audioFilePath, !path.isEmpty else {
+        let timeline = document.audioTimeline
+        let trackCount = timeline.tracks.filter { !$0.clips.isEmpty }.count
+        var audible = 0
+        var missing = 0
+        var firstFile: String?
+        for track in timeline.tracks {
+            for clip in track.clips {
+                let url = resolveURL(
+                    path: clip.path, documentDirectory: documentDirectory)
+                let exists = url.map {
+                    FileManager.default.fileExists(atPath: $0.path)
+                } ?? false
+                if !exists { missing += 1 }
+                if exists, timeline.isTrackAudible(track), !clip.isMuted {
+                    audible += 1
+                    if firstFile == nil { firstFile = url?.lastPathComponent }
+                }
+            }
+        }
+        let counts = (
+            trackCount: trackCount, clipCount: timeline.clipCount,
+            audibleClipCount: audible, missingClipCount: missing)
+        guard timeline.clipCount > 0 else {
             return TwoDMovieAudioStatus(
                 hasAudio: false, fileName: nil,
-                message: "none (silent MP4; add sound in an editor)")
+                message: "none (silent MP4; add clips in the Audio panel)",
+                trackCount: counts.trackCount, clipCount: counts.clipCount,
+                audibleClipCount: counts.audibleClipCount,
+                missingClipCount: counts.missingClipCount)
         }
-        let url = path.hasPrefix("/")
-            ? URL(fileURLWithPath: path)
-            : documentDirectory?.appendingPathComponent(path)
-        guard let url, FileManager.default.fileExists(atPath: url.path) else {
+        guard audible > 0 else {
+            let reason = missing == timeline.clipCount
+                ? "audio files were not found"
+                : "every clip is muted or soloed out"
             return TwoDMovieAudioStatus(
                 hasAudio: false, fileName: nil,
-                message: "none (soundtrack \(path) was not found; MP4 is silent)")
+                message: "none (\(reason); MP4 is silent)",
+                trackCount: counts.trackCount, clipCount: counts.clipCount,
+                audibleClipCount: counts.audibleClipCount,
+                missingClipCount: counts.missingClipCount)
         }
+        var message = "audio mixed in (\(audible) clip\(audible == 1 ? "" : "s")"
+            + " on \(trackCount) track\(trackCount == 1 ? "" : "s")"
+            + (firstFile.map { ": \($0)" } ?? "")
+        if missing > 0 {
+            message += "; \(missing) missing file\(missing == 1 ? "" : "s") skipped"
+        }
+        message += ")"
         return TwoDMovieAudioStatus(
-            hasAudio: true, fileName: url.lastPathComponent,
-            message: "soundtrack mixed in (\(url.lastPathComponent))")
+            hasAudio: true, fileName: firstFile, message: message,
+            trackCount: counts.trackCount, clipCount: counts.clipCount,
+            audibleClipCount: counts.audibleClipCount,
+            missingClipCount: counts.missingClipCount)
     }
 }
 
@@ -158,8 +219,8 @@ extension TwoDAnimationDocument {
         url.deletingPathExtension().lastPathComponent + "-assets"
     }
 
-    /// Return a copy whose asset references (raster cel images and the
-    /// soundtrack) are portable relative to a document saved at
+    /// Return a copy whose asset references (raster cel images and
+    /// every audio clip) are portable relative to a document saved at
     /// `destinationURL`, copying files into `<name>-assets/` beside it
     /// when they live anywhere else.
     ///
@@ -284,9 +345,17 @@ extension TwoDAnimationDocument {
                 }
             }
         }
-        if let audio = rebased.audioFilePath {
-            rebased.audioFilePath = try rebase(audio)
+        // Every audio clip rebases like a raster cel, so recorded
+        // voiceover and imported music stay portable with the scene.
+        for trackIndex in rebased.audioTimeline.tracks.indices {
+            for clipIndex in rebased.audioTimeline.tracks[trackIndex].clips.indices {
+                let stored = rebased.audioTimeline.tracks[trackIndex]
+                    .clips[clipIndex].path
+                rebased.audioTimeline.tracks[trackIndex]
+                    .clips[clipIndex].path = try rebase(stored)
+            }
         }
+        rebased.syncLegacyAudioPath()
         return (rebased, report)
     }
 

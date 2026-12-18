@@ -450,8 +450,11 @@ public struct CelpackManifest: Codable, Equatable, Sendable {
     public var cameraKeyframes: [TwoDCameraKeyframe]
     public var look: TwoDFilmLook
     public var layers: [Layer]
-    /// Every raster asset referenced by the document, sorted and de-duplicated.
+    /// Every raster + audio asset referenced by the document, sorted
+    /// and de-duplicated.
     public var assetFiles: [String]
+    /// Multi-track audio timeline (tracks/clips/markers/master).
+    public var audioTimeline: TwoDAudioTimeline
 }
 
 extension TwoDAnimationDocument {
@@ -485,7 +488,10 @@ extension TwoDAnimationDocument {
                 switchKeyframes: layer.switchKeyframes.sorted { $0.frame < $1.frame }
             )
         }
-        let assets = Set(layers.flatMap { $0.cels.flatMap(\.imageFiles) }).sorted()
+        let assets = Set(
+            layers.flatMap { $0.cels.flatMap(\.imageFiles) }
+                + audioTimeline.tracks.flatMap(\.clips).map(\.path)
+        ).sorted()
         return CelpackManifest(
             format: "celpack",
             version: 1,
@@ -498,7 +504,8 @@ extension TwoDAnimationDocument {
             cameraKeyframes: cameraKeyframes,
             look: look,
             layers: layers,
-            assetFiles: assets
+            assetFiles: assets,
+            audioTimeline: audioTimeline
         )
     }
 

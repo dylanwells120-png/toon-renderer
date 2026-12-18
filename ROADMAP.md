@@ -236,8 +236,8 @@ includes switch keys, and MCP gains `studio_2d_set_switch`,
 `studio_2d_build_scene` accepts switch layers with `switch_keys`.
 
 Still to do: paint-bucket UI on raster cels (flood fill is core-only),
-2D audio tracks for movie export, reusable rig controls, phoneme-level
-lip sync (amplitude-based mouth switching is in), a scene-library panel in
+reusable rig controls, phoneme-level
+lip sync (band-based mouth switching is in, 0.23.0), a scene-library panel in
 the 2D window, and integration with `.toonproj` shot and movie assembly
 workflows.
 
@@ -537,3 +537,24 @@ Through the Louvers "Cel artwork complete" with Open Scene;
 Assemble Episode renders 17 scenes in story order with Sheet 18
 after Sheet 17. Guide/README updated. Version 0.21.0 -> 0.22.0
 build 31.
+
+## Audio batch (0.23.0, 2026-12-18)
+
+Multi-track audio timeline in the 2D window: Dialogue/Music/SFX/
+Ambience + custom tracks, clips with start/trim/volume/pan/fades/
+loop/mute, track solo, markers/cues, waveforms (parallel peaks,
+cached), synced playback + scrub snippets, microphone voiceover
+recording onto Dialogue (count-in, level meter, portable
+`<scene>-assets/` WAV), viseme-band lip sync with sensitivity +
+preview, master volume + loudness normalize, WAV mixdown export,
+movie export mixing all tracks to AAC, and Assemble Episode mixing
+per-scene audio with cut crossfade/master/normalize options. Old
+single-soundtrack scenes migrate to a Music clip; the first clip is
+mirrored back to `audioFilePath` for older builds. Lesson 21 +
+audio practice scene + feature-registry entries; MCP
+`studio_2d_audio_list` / `studio_2d_audio_add_clip` /
+`studio_2d_audio_add_marker`. Honest limits: audio strip rows clip
+without internal scroll when many custom tracks exceed the panel,
+sidebar fade sliders cap at 96 frames, lip sync is spectral-band
+classification (not phonemes), and microphone/playback/export
+listening need Mac verification. Version 0.22.0 -> 0.23.0 build 32.

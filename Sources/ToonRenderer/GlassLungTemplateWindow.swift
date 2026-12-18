@@ -149,10 +149,45 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
     /// Assemble Episode: render every openable scene in story order to
     /// one MP4 (1280x720), off the main actor, with a completion alert.
     @objc private func assembleEpisodeAction() {
+        // Options first: cut crossfade, master volume, normalize.
+        // Each scene's audio tracks mix in at its cut.
+        let options = NSAlert()
+        options.messageText = "Assemble Episode"
+        options.informativeText = "Render \(GlassLungTemplate.assemblyScenes.count) "
+            + "scenes in story order into one MP4. Each scene's audio "
+            + "tracks (dialogue/music/SFX/ambience) mix in at its cut."
+        let crossfadeCheckbox = NSButton(
+            checkboxWithTitle: "Crossfade audio at cuts (12 frames)",
+            target: nil, action: nil)
+        crossfadeCheckbox.state = .on
+        crossfadeCheckbox.frame = NSRect(x: 0, y: 64, width: 320, height: 20)
+        let normalizeCheckbox = NSButton(
+            checkboxWithTitle: "Normalize loudness (-1 dB peak)",
+            target: nil, action: nil)
+        normalizeCheckbox.state = .on
+        normalizeCheckbox.frame = NSRect(x: 0, y: 40, width: 320, height: 20)
+        let masterLabel = NSTextField(labelWithString: "Master volume")
+        masterLabel.frame = NSRect(x: 0, y: 8, width: 100, height: 20)
+        let masterSlider = NSSlider(
+            value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
+        masterSlider.frame = NSRect(x: 104, y: 4, width: 180, height: 24)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 90))
+        accessory.addSubview(crossfadeCheckbox)
+        accessory.addSubview(normalizeCheckbox)
+        accessory.addSubview(masterLabel)
+        accessory.addSubview(masterSlider)
+        options.accessoryView = accessory
+        options.addButton(withTitle: "Choose Destination…")
+        options.addButton(withTitle: "Cancel")
+        guard options.runModal() == .alertFirstButtonReturn else { return }
+        let crossfadeFrames = crossfadeCheckbox.state == .on ? 12 : 0
+        let normalize = normalizeCheckbox.state == .on
+        let masterVolume = Float(masterSlider.doubleValue) / 100
+
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = "glass-lung-ep01-assembly.mp4"
-        panel.message = "Assemble \(GlassLungTemplate.assemblyScenes.count) scenes in story order into one episode movie (silent; per-scene audio is not mixed in assembly yet)."
+        panel.message = "Assemble \(GlassLungTemplate.assemblyScenes.count) scenes in story order into one episode movie, with per-scene audio mixed at the cuts."
         StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
         guard panel.runModal() == .OK, let outputURL = panel.url else { return }
 
@@ -181,15 +216,20 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         let sceneCount = renders.count
         Task { @MainActor in
             do {
-                try await Task.detached {
+                let result = try await Task.detached {
                     try TwoDLookMedia.exportEpisode(
-                        scenes: renders, movieURL: outputURL, overwrite: true)
+                        scenes: renders, movieURL: outputURL,
+                        crossfadeFrames: crossfadeFrames,
+                        masterVolume: masterVolume,
+                        normalize: normalize,
+                        overwrite: true)
                 }.value
                 assembleButton?.isEnabled = true
                 assembleButton?.title = "Assemble Episode…"
                 showAlert(
                     title: "Episode Assembled",
-                    message: "\(outputURL.path)\n\(sceneCount) scenes in story order."
+                    message: "\(outputURL.path)\n\(sceneCount) scenes in story order.\n"
+                        + "Audio: \(result.audio.message)."
                         + (missing.isEmpty ? "" : "\nSkipped (not found): \(missing.joined(separator: ", "))"))
             } catch {
                 assembleButton?.isEnabled = true
@@ -279,7 +319,7 @@ final class GlassLungTemplateWindow: NSObject, NSWindowDelegate {
         assemble.toolTip =
             "Render all \(GlassLungTemplate.assemblyScenes.count) openable scenes "
             + "in story order (~\(Int(GlassLungTemplate.assemblyDurationSeconds))s) "
-            + "to one MP4. Silent unless you attach per-scene audio first."
+            + "to one MP4, mixing each scene's audio tracks at the cuts (crossfade/master/normalize options)."
         assembleButton = assemble
 
         let progress = captionLabel(

@@ -312,19 +312,24 @@ public enum GlassLungTemplate {
         Lesson(
             id: 10, title: "Sound and lip sync",
             goal: "Add dialogue, music and effects; sync mouths to voices.",
-            detail: "Record or generate your audio, attach it to the scene, "
-                + "and it is mixed into the exported movie. For dialogue, "
-                + "the lip-sync tools read an audio file and key switch-layer "
-                + "mouth shapes to the sound, so characters talk in sync "
-                + "without hand-timing every syllable.",
+            detail: "Record or generate your audio and place it on the "
+                + "Audio panel tracks (Dialogue, Music, SFX, Ambience) "
+                + "under the exposure sheet; Play mixes it live and "
+                + "Export mixes it into the movie. For dialogue, Lip "
+                + "Sync reads a voice clip — loudness plus where the "
+                + "energy sits — and keys switch-layer mouth shapes "
+                + "(closed/half/open/wide/round) on twos, so characters "
+                + "talk in sync without hand-timing every syllable. "
+                + "Lesson 21 goes deep on mixing.",
             actions: [
-                "Import ▾ → Audio… attaches a soundtrack to the scene (stored beside the .toon2d).",
-                "Use the lip-sync tools with a voice file to key mouth shapes on a switch layer.",
-                "Export ▾ → Movie… mixes the soundtrack into the MP4.",
+                "Import ▾ → Audio… adds a clip to the Music track at the playhead (or use + Clip in the Audio panel for any track).",
+                "Press Play: the mix plays in sync with the drawings; drag the exposure sheet to scrub-hear a frame.",
+                "Select a mouth switch layer, click Lip Sync…, preview the keys, then Apply (Cmd+Z undoes).",
+                "Export ▾ → Movie… mixes every track into the MP4.",
             ],
-            feature: "Import ▾ → Audio… + lip sync (switch-layer mouth keys)",
+            feature: "Audio panel tracks + Import ▾ → Audio… + Lip Sync… viseme mouth keys on twos",
             exampleSceneID: "plant-7",
-            tryIt: ["Attach any audio file to a scene"]
+            tryIt: ["Add any audio clip and Play it in sync", "Preview a lip-sync pass"]
         ),
         Lesson(
             id: 11, title: "Export a scene",
@@ -349,10 +354,11 @@ public enum GlassLungTemplate {
                 + "openable template scene in story order into a single "
                 + "MP4 — the whole cut so far. Scenes still in progress are "
                 + "included as they are, so you can watch the episode grow. "
-                + "Attach a final mix in an editor, or per-scene audio "
-                + "before assembling.",
+                + "Each scene's audio tracks mix into the episode at "
+                + "their cut, with an optional crossfade, master "
+                + "volume and loudness normalize.",
             actions: [
-                "In this template window, click Assemble Episode… and choose where to save.",
+                "In this template window, click Assemble Episode…, set crossfade/master/normalize, and choose where to save.",
                 "Watch the assembled cut and note which scenes need work.",
                 "Tick off lessons as you repeat the pipeline scene by scene.",
             ],
@@ -540,6 +546,43 @@ public enum GlassLungTemplate {
             feature: "3D keyframes, Capture Pose/rig bones, lighting editor, scene tabs + prop library, episode projects, Movie Assembly, render queue, CLI",
             module: "3D production",
             tryIt: ["Key and ease one 3D move", "Preview a movie assembly", "Render a shot range to PNGs"]
+        ),
+        Lesson(
+            id: 21, title: "Audio mixing, recording and cues",
+            goal: "Mix dialogue, music, SFX and ambience like a real soundtrack.",
+            detail: "The Audio panel under the exposure sheet is a "
+                + "small DAW: Dialogue, Music, SFX and Ambience tracks "
+                + "(add/rename/delete/reorder custom tracks too), clips "
+                + "with waveforms you drag to move, edge-drag to trim, "
+                + "and split at the playhead. Every clip and track has "
+                + "volume, pan, mute and solo; clips add fades and "
+                + "looping (rain beds, hums). Record voiceover straight "
+                + "onto Dialogue at the playhead with an optional "
+                + "count-in and live level meter. Markers/cues name "
+                + "line starts and hits; Prev/Next cue jumps between "
+                + "them. The master section sets overall volume and "
+                + "loudness normalize, Director Check warns about "
+                + "muted-all mixes and clipping, Export ▾ → WAV "
+                + "Mixdown… writes the mix as a WAV, and Assemble "
+                + "Episode mixes every scene's tracks across the cuts "
+                + "with a crossfade. Old single-soundtrack scenes "
+                + "migrate onto the Music track automatically.",
+            actions: [
+                "Open the audio practice scene: five viseme mouths, preset track mix, cue markers.",
+                "Add Clip (or Import ▾ → Audio…) onto Music; drag it, edge-trim it, Split at Playhead (K, Audio panel focused).",
+                "Record (red dot) a line onto Dialogue at a marker; watch the level meter, stop, Play it back in sync.",
+                "Balance the mix: dialogue center, music under (-), pan SFX, solo Dialogue to check, then un-solo.",
+                "Add a marker (M) at a hit; jump Prev/Next cue (Shift+←/→). Set Master + Normalize, Export ▾ → WAV Mixdown… and listen.",
+                "Run Lip Sync… on the mouth switch from your recorded line: adjust Sensitivity, read the preview counts, Apply.",
+            ],
+            feature: "Audio panel: tracks/clips/waveforms, drag/trim/split, volume/pan/fades/loop/mute/solo, voiceover recording + count-in, markers/cues, master/normalize, WAV mixdown, assemble crossfade",
+            module: "Sound",
+            tryIt: [
+                "Record one line and lip-sync the mouths to it",
+                "Loop an ambience clip under the whole scene",
+                "Export a WAV mixdown and an MP4; compare loudness",
+            ],
+            exampleFile: "tutorial-audio-mix.toon2d"
         ),
     ]
 

@@ -617,13 +617,53 @@ public enum DirectorCheck {
                     + "any others so the scene stays tidy."))
         }
 
-        if document.audioFilePath == nil, duration >= 6 {
+        // Audio timeline: missing, muted-all, clipping risk, and
+        // dialogue with no markers to sync against.
+        let audio = document.audioTimeline
+        if !audio.hasClips, duration >= 6 {
             suggestions.append(.init(
                 id: "no-audio", severity: .tip,
-                title: "No soundtrack attached",
-                detail: "Import ▾ → Audio… attaches dialogue/music that "
-                    + "mixes into the exported movie. Even room tone sells "
-                    + "a held reaction."))
+                title: "No audio clips yet",
+                detail: "The Audio panel (below the exposure sheet) "
+                    + "adds dialogue, music, SFX and ambience clips, "
+                    + "or records voiceover at the playhead. Even room "
+                    + "tone sells a held reaction."))
+        }
+        if audio.hasClips, audio.audibleClipCount == 0 {
+            suggestions.append(.init(
+                id: "audio-muted-all", severity: .warning,
+                title: "Every audio clip is muted",
+                detail: "The scene has \(audio.clipCount) audio "
+                    + "clip(s) but none will sound — a track or clip "
+                    + "mute, or a solo on an empty track, is silencing "
+                    + "the mix. Exports will be silent."))
+        }
+        if audio.hasClips {
+            let peak = TwoDAudioMix.maxPeakGainEstimate(
+                timeline: audio,
+                startFrame: document.startFrame,
+                endFrame: document.endFrame)
+            if peak > 1.0 {
+                suggestions.append(.init(
+                    id: "audio-clipping", severity: .warning,
+                    title: "Audio may clip (peak gain "
+                        + String(format: "%.2f", peak) + "×)",
+                    detail: "Overlapping clips sum past full scale. "
+                        + "Pull track/clip volumes down, lower the "
+                        + "master, or turn on Normalize in the Audio "
+                        + "panel before exporting."))
+            }
+            let dialogueClips = audio.tracks
+                .filter { $0.kind == .dialogue }
+                .reduce(0) { $0 + $1.clips.count }
+            if dialogueClips > 0, audio.markers.isEmpty, duration >= 6 {
+                suggestions.append(.init(
+                    id: "audio-no-markers", severity: .tip,
+                    title: "Dialogue without cue markers",
+                    detail: "Add markers (M key in the Audio panel) "
+                        + "at line starts and hits — Prev/Next cue "
+                        + "jumps make lip-sync and timing passes fast."))
+            }
         }
 
         if artworkCels.count <= 4, duration >= 4 {

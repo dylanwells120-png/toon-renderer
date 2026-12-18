@@ -60,9 +60,12 @@ Select the switch layer or a child and choose a child in the **Switch Layer**
 card of the sidebar to key it at the current frame; **Key Switch** stores the
 child shown at this frame as a key. Right-click a switch row cell in the exposure sheet to
 **Show** a child or remove its key. Drawing on a hidden child keys the switch
-to it automatically. **Lip Sync…** reads a
-voice clip and keys the switch children in order closed → half → open from
-loudness on twos (amplitude based, not phoneme recognition). Save the stage
+to it automatically. **Lip Sync…** reads the selected Dialogue clip (or a voice file) and
+keys the switch children closed → half → open → wide → round from
+loudness plus spectral bands (bright/hissy = wide, low/pooled = round)
+on twos, with a sensitivity slider and a preview of key/viseme counts
+before Apply (one undo step). It is viseme-ish classification, not
+phoneme recognition. Save the stage
 as a `.toon2d` file. A 3D
 production starts a new project with the default scene as Shot 01; save it as
 a `.toonproj` file. Paint fills, camera moves, a film look, and PNG/MP4 rendering for 2D are
@@ -192,13 +195,14 @@ Project…** (Cmd+Option+N), the **Template** button at the top of the 2D
 window, or **Help ▸ Glass Lung Template** any time — opens the Glass Lung
 episode as a template/guide window, set up as if made from scratch:
 episode overview and format, every scene with an honest status chip, a
-20-lesson course teaching **every feature of the studio** (story/boards →
+21-lesson course teaching **every feature of the studio** (story/boards →
 character locks → key cels → inbetweens → import → exposure timing →
 layers/paint → camera/parallax → look → sound/lip sync → export →
 assemble episode → every drawing tool hands-on → cutout/switch/mirror
 rigging → all five FX layers → camera/look deeper →
 export/performance/portability → workspace/updates/help → the 3D side:
-clay/toon/stop-motion and 3D animation/projects/rendering; plain-language
+clay/toon/stop-motion and 3D animation/projects/rendering → audio
+mixing/recording/cues; plain-language
 what/why, exact clicks, Try-it checklists, Open example/practice per
 lesson, tick-off checkboxes with progress saved). AI Copilot and MCP are
 intentionally **not** part of the tutorial (Dylan, 2026-12-18). A
@@ -207,14 +211,16 @@ lesson(s); `StudioFeatureRegistry` in ToonCore maps features → lessons
 and a test fails if a new feature ships without a lesson, so coverage
 stays at 100% of required features. Hands-on practice scenes ship as
 `samples/tutorial-*.toon2d` (drawing tools, cutout rig, switch/lip-sync,
-mirror lag, FX over Tearing Wall art, camera/parallax; regenerate with
+mirror lag, FX over Tearing Wall art, camera/parallax, audio mix with
+preset tracks/markers and a five-mouth switch; regenerate with
 `TOON_WRITE_TUTORIAL_SAMPLES=1 swift test`). Character locks and the
 palette follow.
 **Open Scene** loads any shipped scene straight into the 2D window,
 resolving `samples/` from the app bundle, `~/Developer/toon-renderer/samples`,
 or the working directory. **Assemble Episode…** renders every openable
-scene in story order into one 1280×720 MP4 (silent; per-scene audio is
-mixed on scene export, assembly audio is a later pass).
+scene in story order into one 1280×720 MP4, mixing each scene's audio
+tracks at its cut (options dialog: 12-frame cut crossfade, master
+volume, loudness normalize).
 **Start from Template** creates a fresh scene preconfigured like Glass
 Lung: 1920×1080, 24 fps, Background / Cels / Paint-fixes layers,
 wall-dark stage, Glass Lung Look on. Template content/model:
@@ -222,6 +228,41 @@ wall-dark stage, Glass Lung Look on. Template content/model:
 (derived from the episode manifest, so statuses stay in sync); window:
 `Sources/ToonRenderer/GlassLungTemplateWindow.swift`. Plain 2D/3D
 production starts are unchanged.
+
+**Audio tracks, recording and mixing (0.23.0):** under the exposure
+sheet sits the audio strip — Dialogue / Music / SFX / Ambience tracks
+plus custom tracks (add/rename/reorder/delete in the sidebar Audio
+card), sharing the exposure sheet's frame columns so playheads line
+up. **+ clip** (or Import ▾ → Audio…, which lands on Music) places a
+file at the playhead; clips draw cached waveforms (parallel peak
+extraction, 64 MB LRU) with fade wedges. Drag a clip to move it (up/
+down changes track), drag its edges to trim, **K** splits at the
+playhead (strip focused), Delete removes. Track headers carry mute
+(M), solo (S) and a volume bar; the Audio card edits the selected
+clip's volume/pan/fade-in/fade-out/loop/mute, track volume/pan,
+master volume and loudness-normalize-on-export. Equal-power pan law;
+volume range 0–200%. Play runs the mix in sync from the playhead
+(48 kHz stereo render in 0.5 s chunks, loop wrap restarts it);
+scrubbing the exposure sheet or audio strip plays a short snippet.
+**Record** captures microphone voiceover onto Dialogue at the
+playhead (macOS asks permission on first use; optional 3-beep
+count-in, live level meter; the take is saved as WAV into
+`<scene>-assets/` with a portable relative path, and save-time asset
+rebasing covers every audio clip). **Markers** flag named cues on
+the ruler (M with the strip focused, Shift+←/→ jump prev/next, cue
+popup in the Audio card). Old scenes' single `audioFilePath`
+soundtrack migrates to a Music clip on open, and the first clip is
+still written back as `audioFilePath` so older builds hear
+something. Director Check notes missing audio, everything-muted,
+clipping risk, and dialogue without cue markers. MCP:
+`studio_2d_audio_list`, `studio_2d_audio_add_clip`,
+`studio_2d_audio_add_marker`; `studio_2d_get_state` and export
+responses carry track/clip/audible/missing counts, master volume
+and normalize state. Honest limits: the strip shows as many track
+rows as fit (no internal scroll yet — many custom tracks need a
+taller bottom panel), fades are capped at 96 frames in the sidebar
+sliders (MCP/core accept longer), and lip sync is band
+classification, not phonemes.
 
 **AI Copilot (0.11.0):** the Copilot icon at the top of the 2D window
 (or **Help ▸ AI Copilot**) opens a panel for asking an external AI for
@@ -305,9 +346,11 @@ The 2D stage now supports the *Glass Lung* pilot workflow:
   The canvas previews grain/weave/vignette/grade (halation is a wash in
   preview, a real blurred glow in export).
 - **Export ▾ → Movie…** renders every frame to a PNG sequence
-  (`<movie>-frames/` beside the MP4) and encodes a H.264 MP4 (soundtrack mixed in when attached via Import ▾ → Audio…) with
-  raster cels, paint fills, camera/parallax, and the film look applied.
-  Add sound in an editor; 2D audio tracks are not in this batch.
+  (`<movie>-frames/` beside the MP4) and encodes a H.264 MP4 with
+  raster cels, paint fills, camera/parallax, and the film look applied,
+  mixing every audible audio track (below) to AAC. **Export ▾ → WAV
+  Mixdown…** writes the same mix as a 48 kHz stereo WAV and reports
+  peak dBFS / clipping.
 - Paint is real filled regions now (with an optional two-tone `shade`
   offset), and colors accept Glass Lung palette names (`teal-grey`,
   `sodium-amber`, `sickly-cyan`, `clock-red`, `kai-hair`, `kai-jacket`,
@@ -605,9 +648,19 @@ origin top-left, x right, y down** (default stage 1920×1080). Colors are
   `layer_parallax` multiplane factors.
 - `studio_2d_set_look` — `look: "glass-lung" | "none" | {grain,
   gate_weave, halation, vignette, grade, saturation, contrast, seed}`.
-- `studio_2d_export_movie` — PNG sequence + H.264 MP4 (soundtrack mixed in when attached via Import ▾ → Audio…) with
-  fills/camera/look (live and headless). Without `path`, returns the
-  render plan only.
+- `studio_2d_export_movie` — PNG sequence + H.264 MP4 with
+  fills/camera/look and every audible audio track mixed to AAC
+  (live and headless). Without `path`, returns the render plan plus
+  audio track/clip/audible/missing/marker counts, master volume
+  and normalize state.
+- `studio_2d_audio_list` — tracks, clips (start/trim/duration/
+  volume/pan/fades/loop/mute), markers, master/normalize/crossfade
+  and peak-gain estimate.
+- `studio_2d_audio_add_clip` — add a clip by track name/kind (or
+  `track_id`; unknown names create a custom track unless
+  `create_track: false`) with start/trim/duration/volume/pan/
+  fades/loop/muted, optional `master_volume`/`normalize`.
+- `studio_2d_audio_add_marker` — named cue marker at a frame.
 - `studio_2d_build_scene` scenes may also carry `camera`, `look`, and
   per-layer `parallax`.
 
@@ -1232,10 +1285,33 @@ and builds do not verify runtime shader compilation or sustained performance):
     "Cel artwork complete" with **Open Scene**, and **Assemble
     Episode…** now renders 17 scenes in story order.
 
+27. Audio batch (0.23.0): open a cel scene — the audio strip sits
+    under the exposure sheet with Dialogue/Music/SFX/Ambience rows
+    and aligned playheads; check the layout at minimum window size.
+    Add a music file (**+ clip** / Import ▾ → Audio…): waveform
+    draws, drag moves it, edge-drag trims, **K** splits at the
+    playhead, header M/S/volume work. Press Play mid-scene: mix
+    starts at the playhead in sync; loop wrap restarts it; scrub
+    the sheet/strip and hear snippets. Press **Record**: macOS asks
+    for microphone permission on first use (deny once and check the
+    guidance, then allow in System Settings); with count-in on,
+    speak a line — level meter moves, Stop drops the take on
+    Dialogue at the start frame and `<scene>-assets/voiceover-*.wav`
+    appears after save. Add markers (M, strip focused), jump with
+    Shift+←/→. Select the dialogue clip, **Lip Sync…** on a
+    five-child switch: preview counts change with sensitivity,
+    Apply keys on twos, Cmd+Z undoes in one step. **Export ▾ →
+    Movie…** and listen: volume/pan/fades/loop match the panel;
+    **Export ▾ → WAV Mixdown…** reports peak/clipping. **Assemble
+    Episode…**: toggle crossfade/master/normalize and listen across
+    a cut for dips, level and sync. Reopen an old scene with a
+    soundtrack: it arrives as a Music clip.
+
 ## What was verified, and what was not
 
-The 273 cross-platform `ToonCore` tests pass, and the macOS run adds 3 MCP
-tests, 6 Metal tests and 2 bridge tests (284 total). They cover the 2D
+The 313 cross-platform `ToonCore` tests pass (including 23 audio
+timeline/mix/lip-sync/MCP tests), and the macOS run adds 3 MCP
+tests, 6 Metal tests and 2 bridge tests (324 total). They cover the 2D
 scene-builder, `studio_2d_*` session logic, switch layers, lip sync, and
 look-pipeline core math — palette, flood fill, camera/parallax,
 grain/weave/grade, video/sheet/movie plans — plus the 2D Metal path. The
@@ -1271,8 +1347,11 @@ automated tests.
 - Movie Assembly currently exports H.264 `.mov` files with hard cuts and
   simple audio clips. It has no transitions, audio fades/source trimming, or
   subtitles.
-- 2D lip sync is amplitude based: loudness picks the switch child in order
-  closed → half → open on twos. It is not phoneme recognition.
+- 2D lip sync is loudness + spectral-band classification (closed →
+  half → open → wide → round on twos), not phoneme recognition.
+- The audio strip has no internal track scroll (rows clip when many
+  custom tracks exceed the bottom panel height), and sidebar fade
+  sliders cap at 96 frames; longer fades via MCP/core still render.
 - MCP scene editing is currently full-document JSON replacement rather than
   dedicated per-object, rig-joint, material and keyframe tools. Live GUI
   control still needs a runtime smoke test with the installed app.

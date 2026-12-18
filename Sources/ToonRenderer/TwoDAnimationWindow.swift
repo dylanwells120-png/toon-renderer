@@ -98,6 +98,49 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     private let fpsField = NSTextField(string: "24")
     private let startFrameField = NSTextField(string: "0")
     private let endFrameField = NSTextField(string: "47")
+    // Audio panel (0.23.0)
+    private let audioStrip = TwoDAudioStripView()
+    private let audioPlayback = TwoDAudioPlaybackEngine()
+    private let audioRecorder = TwoDAudioRecorder()
+    private var selectedAudioTrackID: UUID?
+    private var selectedAudioClipID: UUID?
+    private var audioEditSnapshot: TwoDAnimationDocument?
+    private var waveformRequests: Set<String> = []
+    private var lastScrubTime = Date.distantPast
+    private var countInTimer: Timer?
+    private var recordingStartFrame = 0
+    private let audioStatusLabel = NSTextField(labelWithString: "")
+    private let audioClipLabel = NSTextField(labelWithString: "No clip selected")
+    private let audioTrackLabel = NSTextField(labelWithString: "Track: —")
+    private let clipVolumeSlider = NSSlider(value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
+    private let clipPanSlider = NSSlider(value: 0, minValue: -100, maxValue: 100, target: nil, action: nil)
+    private let clipFadeInSlider = NSSlider(value: 0, minValue: 0, maxValue: 96, target: nil, action: nil)
+    private let clipFadeOutSlider = NSSlider(value: 0, minValue: 0, maxValue: 96, target: nil, action: nil)
+    private let trackVolumeSlider = NSSlider(value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
+    private let trackPanSlider = NSSlider(value: 0, minValue: -100, maxValue: 100, target: nil, action: nil)
+    private let masterVolumeSlider = NSSlider(value: 100, minValue: 0, maxValue: 200, target: nil, action: nil)
+    private let clipVolumeLabel = NSTextField(labelWithString: "100%")
+    private let clipPanLabel = NSTextField(labelWithString: "C")
+    private let clipFadeInLabel = NSTextField(labelWithString: "0f")
+    private let clipFadeOutLabel = NSTextField(labelWithString: "0f")
+    private let trackVolumeLabel = NSTextField(labelWithString: "100%")
+    private let trackPanLabel = NSTextField(labelWithString: "C")
+    private let masterVolumeLabel = NSTextField(labelWithString: "100%")
+    private let clipLoopCheckbox = NSButton(checkboxWithTitle: "Loop", target: nil, action: nil)
+    private let clipMuteCheckbox = NSButton(checkboxWithTitle: "Mute clip", target: nil, action: nil)
+    private let normalizeCheckbox = NSButton(checkboxWithTitle: "Normalize exports (-1 dB)", target: nil, action: nil)
+    private let countInCheckbox = NSButton(checkboxWithTitle: "Count-in", target: nil, action: nil)
+    private let cuePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let audioLevelMeter = TwoDAudioLevelMeterView()
+    private var recordButton: NSButton = ThemedButton(title: "Record", target: nil, action: nil)
+    // Lip-sync preview state
+    private var lipSyncSamples: [Float] = []
+    private var lipSyncSampleRate: Double = 48_000
+    private var lipSyncStartFrame = 0
+    private var lipSyncEndFrame = 0
+    private var lipSyncChildIDs: [UUID] = []
+    private var lipSyncPreviewLabel: NSTextField?
+    private var lipSyncSensitivitySlider: NSSlider?
     private var undoStack: [TwoDAnimationDocument] = []
     private var redoStack: [TwoDAnimationDocument] = []
     private let undoLimit = 100
@@ -588,12 +631,13 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         markChanged()
     }
 
-    /// Lip sync from a voice clip: loudness picks the switch children in order
-    /// closed → half → open, with keys on twos. Amplitude based, not phoneme
-    /// recognition.
+    /// Lip sync from a dialogue clip (or a chosen voice file):
+    /// loudness + spectral bands classify closed/half/open/wide/
+    /// round mouths, previewed with key counts and a sensitivity
+    /// slider before applying. Keys land on twos; one undo entry.
     @objc private func runLipSync() {
         guard let group = switchGroup(forSelectedLayer: selectedLayerID) else {
-            showError("No Switch Layer", "Add a switch layer or select one of its children before running lip sync.")
+            showError("No Switch Layer", "Add a switch layer or select one of its children before running lip sync. Order children closed → half → open → wide → round.")
             return
         }
         let children = document.switchChildren(of: group.id)
@@ -601,74 +645,122 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             showError("No Switch Children", "The switch layer has no child drawings.")
             return
         }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio]
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a voice clip. Loudness picks the switch children in order: closed → half → open."
-        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Prefer the selected dialogue clip, else a dialogue clip at
+        // the playhead, else ask for a file.
+        let dialogueClip = selectedAudioClip.flatMap { clip in
+            document.audioTimeline.clip(id: clip.id)?.track.kind == .dialogue
+                ? clip : nil
+        } ?? document.audioTimeline.tracks
+            .first { $0.kind == .dialogue }?.clips
+            .first { $0.contains(frame: currentFrame) }
+        let directory = documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
         do {
-            let audioURL = StudioWorkspace.importAsset(url)
-            let audio = try Self.readMonoSamples(from: audioURL)
-            let frameCount = document.endFrame - document.startFrame + 1
-            let levels = TwoDSwitchLipSync.frameLevels(
-                samples: audio.samples, sampleRate: audio.sampleRate,
-                fps: document.fps, frameCount: frameCount
-            )
-            let keys = TwoDSwitchLipSync.switchKeys(
-                levels: levels, startFrame: document.startFrame,
-                endFrame: document.endFrame,
-                childLayerIDs: children.map(\.id),
-                holdFrames: 2, threshold: 0.08
-            )
-            let previous = document
-            guard document.replaceSwitchKeys(keys, forSwitch: group.id) else {
-                showError("Could Not Apply Lip Sync", "The switch keys could not be placed on this switch layer.")
-                return
+            if let dialogueClip,
+               let url = TwoDAudioMedia.resolveURL(
+                   path: dialogueClip.path, documentDirectory: directory),
+               FileManager.default.fileExists(atPath: url.path) {
+                let audio = try Self.readMonoSamples(from: url)
+                // Align analysis to the placed clip (trim included).
+                let trimSamples = Int(
+                    Double(dialogueClip.trimInFrames) / document.fps
+                        * audio.sampleRate)
+                lipSyncSamples = Array(audio.samples.dropFirst(
+                    min(trimSamples, audio.samples.count)))
+                lipSyncSampleRate = audio.sampleRate
+                lipSyncStartFrame = dialogueClip.startFrame
+                lipSyncEndFrame = min(
+                    dialogueClip.endFrame - 1, document.endFrame)
+            } else {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.audio]
+                panel.allowsMultipleSelection = false
+                panel.message = "Choose a voice clip. Mouths key on twos "
+                    + "from the scene start (or place the voice on the "
+                    + "Dialogue track first to sync to its position)."
+                StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                let audioURL = StudioWorkspace.importAsset(url)
+                let audio = try Self.readMonoSamples(from: audioURL)
+                lipSyncSamples = audio.samples
+                lipSyncSampleRate = audio.sampleRate
+                lipSyncStartFrame = document.startFrame
+                lipSyncEndFrame = document.endFrame
             }
-            recordUndo(previous)
-            markChanged()
-            let alert = NSAlert()
-            alert.messageText = "Lip Sync Applied"
-            alert.informativeText = "\(keys.count) switch key\(keys.count == 1 ? "" : "s") set on '\(group.name)' with \(children.count) child drawing\(children.count == 1 ? "" : "s") (closed → half → open)."
-            alert.beginSheetModal(for: window, completionHandler: nil)
         } catch {
             showError("Could Not Read Audio", error.localizedDescription)
+            return
         }
+        lipSyncChildIDs = children.map(\.id)
+
+        let alert = NSAlert()
+        alert.messageText = "Lip Sync Preview — \(group.name)"
+        alert.informativeText = "Children in order: "
+            + children.map(\.name).joined(separator: " → ")
+            + ".\nSensitivity trades quiet speech against mouth flapping. "
+            + "Nothing changes until you Apply; Cmd+Z undoes the pass."
+        let sensitivity = NSSlider(
+            value: 50, minValue: 0, maxValue: 100, target: self,
+            action: #selector(lipSyncSensitivityChanged))
+        sensitivity.frame = NSRect(x: 70, y: 34, width: 220, height: 24)
+        let sensitivityLabel = NSTextField(labelWithString: "Sensitivity")
+        sensitivityLabel.frame = NSRect(x: 0, y: 38, width: 66, height: 16)
+        let previewLabel = NSTextField(labelWithString: "")
+        previewLabel.frame = NSRect(x: 0, y: 0, width: 320, height: 30)
+        previewLabel.lineBreakMode = .byWordWrapping
+        previewLabel.maximumNumberOfLines = 2
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
+        accessory.addSubview(sensitivityLabel)
+        accessory.addSubview(sensitivity)
+        accessory.addSubview(previewLabel)
+        alert.accessoryView = accessory
+        lipSyncSensitivitySlider = sensitivity
+        lipSyncPreviewLabel = previewLabel
+        lipSyncSensitivityChanged()
+        alert.addButton(withTitle: "Apply Keys")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let preview = currentLipSyncPreview()
+        let previous = document
+        // Merge: replace keys inside the analyzed range, keep the rest.
+        let kept = (document.layers.first { $0.id == group.id }?
+            .switchKeyframes ?? []).filter {
+                $0.frame < lipSyncStartFrame || $0.frame > lipSyncEndFrame
+            }
+        guard document.replaceSwitchKeys(
+            kept + preview.keys, forSwitch: group.id) else {
+            document = previous
+            showError("Could Not Apply Lip Sync", "The switch keys could not be placed on this switch layer.")
+            return
+        }
+        recordUndo(previous)
+        markChanged()
+        let done = NSAlert()
+        done.messageText = "Lip Sync Applied"
+        done.informativeText = "\(preview.summary) on '\(group.name)'. "
+            + "Cmd+Z undoes the whole pass."
+        done.beginSheetModal(for: window, completionHandler: nil)
+    }
+
+    private func currentLipSyncPreview() -> TwoDLipSyncPreview {
+        TwoDSwitchLipSync.preview(
+            samples: lipSyncSamples, sampleRate: lipSyncSampleRate,
+            fps: document.fps,
+            startFrame: lipSyncStartFrame, endFrame: lipSyncEndFrame,
+            childLayerIDs: lipSyncChildIDs,
+            holdFrames: 2,
+            sensitivity: Float(
+                (lipSyncSensitivitySlider?.doubleValue ?? 50) / 100))
+    }
+
+    @objc private func lipSyncSensitivityChanged() {
+        lipSyncPreviewLabel?.stringValue =
+            "Preview: " + currentLipSyncPreview().summary
     }
 
     private static func readMonoSamples(from url: URL) throws -> (samples: [Float], sampleRate: Double) {
-        let file = try AVAudioFile(forReading: url)
-        let format = file.processingFormat
-        let frameLength = AVAudioFrameCount(file.length)
-        guard frameLength > 0,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameLength) else {
-            throw NSError(
-                domain: "ToonStudio", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "The audio file is empty or cannot be read."]
-            )
-        }
-        try file.read(into: buffer)
-        guard let channels = buffer.floatChannelData else {
-            throw NSError(
-                domain: "ToonStudio", code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "The audio file must decode as PCM float samples."]
-            )
-        }
-        let length = Int(buffer.frameLength)
-        let channelCount = Int(format.channelCount)
-        var samples = [Float](repeating: 0, count: length)
-        for channel in 0..<channelCount {
-            let data = channels[channel]
-            for index in 0..<length {
-                samples[index] += data[index]
-            }
-        }
-        let scale = 1 / Float(max(channelCount, 1))
-        for index in samples.indices {
-            samples[index] *= scale
-        }
-        return (samples, format.sampleRate)
+        try TwoDAudioMedia.readMonoSamples(from: url)
     }
 
     /// The selected layer when it accepts drawing edits. Shows an error for
@@ -976,7 +1068,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     let alert = NSAlert()
                     alert.messageText = "Movie Exported"
                     alert.informativeText =
-                        "\(path)\nPNG frames are in the matching -frames folder." + ((result["has_audio"] as? Bool) == true ? " Soundtrack mixed in." : " The MP4 is silent — Import ▾ → Audio… attaches a soundtrack.")
+                        "\(path)\nPNG frames are in the matching -frames folder." + ((result["audio"] as? String).map { " Audio: \($0)." } ?? "")
                     alert.beginSheetModal(for: window, completionHandler: nil)
                 }
             } catch {
@@ -1023,24 +1115,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         ])
     }
 
-    /// Attach a soundtrack (dialogue/music/SFX mix) to the scene; it is
-    /// stored relative to the .toon2d and mixed into Export ▾ → Movie….
+    /// Add an audio file as a clip on the Music track at the
+    /// playhead (the Audio panel does the rest: move/trim/mix).
     @objc private func importAudio() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the scene soundtrack. It is copied into Assets/ and mixed into Export ▾ → Movie…."
+        panel.message = "Choose audio. It lands as a clip on the Music "
+            + "track at the playhead (frame \(currentFrame)); drag it "
+            + "in the Audio panel to place it."
         StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let assetURL = StudioWorkspace.importAsset(url)
-        let previous = document
-        document.audioFilePath = storedPath(for: assetURL)
-        recordUndo(previous)
-        markChanged()
-        let alert = NSAlert()
-        alert.messageText = "Soundtrack Attached"
-        alert.informativeText = "\(assetURL.lastPathComponent) will be mixed into Export ▾ → Movie…. Save the scene to keep the link."
-        alert.beginSheetModal(for: window, completionHandler: nil)
+        let music = document.audioTimeline.tracks.first { $0.kind == .music }
+            ?? document.audioTimeline.tracks.first
+        guard let music else { return }
+        addAudioClip(from: url, trackID: music.id, atFrame: currentFrame)
     }
 
     @objc private func toggleGlassLungLook() {
@@ -1196,12 +1285,28 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             playButton.image = StudioTheme.symbolImage("pause.fill", accessibilityDescription: "Pause")
             playButton.toolTip = "Pause"
             playButton.setAccessibilityLabel("Pause")
+            // Mix plays frame-accurately from the playhead; the
+            // picture timer and audio start together.
+            audioPlayback.play(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+                    ?? StudioWorkspace.scenesURL,
+                fromFrame: currentFrame)
             playTimer = Timer.scheduledTimer(withTimeInterval: 1 / document.fps, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.seek(to: self.currentFrame >= self.document.endFrame
-                        ? self.document.startFrame
-                        : self.currentFrame + 1)
+                    if self.currentFrame >= self.document.endFrame {
+                        self.seek(to: self.document.startFrame)
+                        // Loop the mix with the picture.
+                        self.audioPlayback.play(
+                            document: self.document,
+                            documentDirectory: self.documentURL?
+                                .deletingLastPathComponent()
+                                ?? StudioWorkspace.scenesURL,
+                            fromFrame: self.document.startFrame)
+                    } else {
+                        self.seek(to: self.currentFrame + 1)
+                    }
                 }
             }
         }
@@ -1230,6 +1335,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func stopPlayback() {
+        audioPlayback.stop()
         canvasView.playbackImage = nil
         playTimer?.invalidate()
         playTimer = nil
@@ -1239,11 +1345,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         playButton.setAccessibilityLabel("Play")
     }
 
-    private func seek(to frame: Int) {
+    private func seek(to frame: Int, scrubAudio: Bool = false) {
         currentFrame = min(max(frame, document.startFrame), document.endFrame)
         updateFrameControls()
         canvasView.currentFrame = currentFrame
         exposureSheet.currentFrame = currentFrame
+        audioStrip.currentFrame = currentFrame
+        if scrubAudio, !isPlaying,
+           Date().timeIntervalSince(lastScrubTime) > 0.12 {
+            lastScrubTime = Date()
+            audioPlayback.playScrub(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+                    ?? StudioWorkspace.scenesURL,
+                frame: currentFrame)
+        }
         updateTransformFields()
         // Playback/scrub frame cache (0.14.0): draw the pre-rendered
         // frame when we have it, and render neighbors in the background
@@ -1308,6 +1424,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         exposureSheet.document = document
         exposureSheet.selectedLayerID = selectedLayerID
         exposureSheet.currentFrame = currentFrame
+        updateAudioControls()
         updateFrameControls()
         updateTimingFields()
         updateTransformFields()
@@ -1371,6 +1488,559 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         alert.informativeText = message
         alert.alertStyle = .warning
         alert.beginSheetModal(for: window)
+    }
+
+    // MARK: Audio panel actions (0.23.0)
+
+    private var selectedAudioTrack: TwoDAudioTrack? {
+        if let selectedAudioTrackID,
+           let track = document.audioTimeline.track(id: selectedAudioTrackID) {
+            return track
+        }
+        return document.audioTimeline.tracks.first
+    }
+
+    private var selectedAudioClip: TwoDAudioClip? {
+        guard let selectedAudioClipID else { return nil }
+        return document.audioTimeline.clip(id: selectedAudioClipID)?.clip
+    }
+
+    /// Apply an audio edit with one undo entry.
+    private func applyAudioEdit(_ edit: (inout TwoDAnimationDocument) -> Bool) {
+        let previous = document
+        guard edit(&document), document != previous else {
+            document = previous
+            return
+        }
+        document.syncLegacyAudioPath()
+        recordUndo(previous)
+        markChanged()
+    }
+
+    private func addAudioClip(
+        from url: URL, trackID: UUID, atFrame frame: Int
+    ) {
+        let assetURL = StudioWorkspace.importAsset(url)
+        let duration = TwoDAudioMedia.durationFrames(
+            url: assetURL, fps: document.fps)
+            ?? (document.endFrame - document.startFrame + 1)
+        let clip = TwoDAudioClip(
+            path: storedPath(for: assetURL),
+            startFrame: frame,
+            sourceDurationFrames: duration,
+            durationFrames: duration)
+        applyAudioEdit { doc in
+            doc.audioTimeline.addClip(clip, toTrack: trackID)
+        }
+        selectedAudioClipID = clip.id
+        selectedAudioTrackID = trackID
+        updateAudioControls()
+        loadWaveforms()
+    }
+
+    @objc private func addAudioClipAction() {
+        guard let track = selectedAudioTrack else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose audio for the \(track.name) track. "
+            + "It lands at the playhead (frame \(currentFrame))."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.assetsURL)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        addAudioClip(from: url, trackID: track.id, atFrame: currentFrame)
+    }
+
+    @objc private func addAudioTrackAction() {
+        let alert = NSAlert()
+        alert.messageText = "Add Audio Track"
+        alert.informativeText = "Name the track (e.g. Kai Dialogue, "
+            + "Rain Bed). Kind sets its color and role."
+        let nameField = NSTextField(string: "Custom Track")
+        nameField.frame = NSRect(x: 0, y: 34, width: 260, height: 24)
+        let kindPopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
+        kindPopup.addItems(withTitles: TwoDAudioTrackKind.allCases.map(\.displayName))
+        kindPopup.selectItem(at: TwoDAudioTrackKind.allCases.count - 1)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 64))
+        accessory.addSubview(nameField)
+        accessory.addSubview(kindPopup)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "Add Track")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let kind = TwoDAudioTrackKind.allCases[
+            min(max(kindPopup.indexOfSelectedItem, 0),
+                TwoDAudioTrackKind.allCases.count - 1)]
+        var newID: UUID?
+        applyAudioEdit { doc in
+            newID = doc.audioTimeline.addTrack(
+                name: nameField.stringValue, kind: kind)
+            return newID != nil
+        }
+        if let newID {
+            selectedAudioTrackID = newID
+            updateAudioControls()
+        } else {
+            showError("Could Not Add Track",
+                      "Track names must be non-empty and unique.")
+        }
+    }
+
+    @objc private func renameAudioTrackAction() {
+        guard let track = selectedAudioTrack else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Track"
+        let nameField = NSTextField(string: track.name)
+        nameField.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = nameField
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.renameTrack(
+                id: track.id, to: nameField.stringValue)
+        }
+    }
+
+    @objc private func deleteAudioTrackAction() {
+        guard let track = selectedAudioTrack else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete track “\(track.name)”?"
+        alert.informativeText = track.clips.isEmpty
+            ? "The empty track will be removed."
+            : "Its \(track.clips.count) clip(s) will be removed too. "
+                + "Cmd+Z undoes this."
+        alert.addButton(withTitle: "Delete Track")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.removeTrack(id: track.id)
+        }
+        selectedAudioTrackID = document.audioTimeline.tracks.first?.id
+        selectedAudioClipID = nil
+        updateAudioControls()
+    }
+
+    @objc private func moveAudioTrackUpAction() {
+        guard let track = selectedAudioTrack else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.moveTrack(id: track.id, by: -1)
+        }
+    }
+
+    @objc private func moveAudioTrackDownAction() {
+        guard let track = selectedAudioTrack else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.moveTrack(id: track.id, by: 1)
+        }
+    }
+
+    @objc private func splitAudioClipAction() {
+        guard let clip = selectedAudioClip else {
+            showError("No Clip Selected",
+                      "Click a clip in the Audio panel, move the "
+                          + "playhead inside it, then split (K).")
+            return
+        }
+        var newID: UUID?
+        applyAudioEdit { doc in
+            newID = doc.audioTimeline.splitClip(
+                id: clip.id, atFrame: currentFrame)
+            return newID != nil
+        }
+        if let newID {
+            selectedAudioClipID = newID
+            updateAudioControls()
+        } else {
+            showError("Could Not Split",
+                      "The playhead must be inside the selected clip.")
+        }
+    }
+
+    @objc private func deleteAudioClipAction() {
+        guard let clip = selectedAudioClip else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.removeClip(id: clip.id)
+        }
+        selectedAudioClipID = nil
+        updateAudioControls()
+    }
+
+    @objc private func addAudioMarkerAction() {
+        let alert = NSAlert()
+        alert.messageText = "Add Marker at Frame \(currentFrame)"
+        alert.informativeText = "Name the cue (line start, SFX hit, "
+            + "music swell…). Shift+←/→ jump between cues."
+        let nameField = NSTextField(string: "Cue \(currentFrame)")
+        nameField.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = nameField
+        alert.addButton(withTitle: "Add Marker")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyAudioEdit { doc in
+            doc.audioTimeline.addMarker(
+                name: nameField.stringValue, frame: currentFrame) != nil
+        }
+    }
+
+    @objc private func previousCueAction() {
+        if let marker = document.audioTimeline.previousMarker(
+            before: currentFrame) {
+            seek(to: marker.frame, scrubAudio: true)
+        }
+    }
+
+    @objc private func nextCueAction() {
+        if let marker = document.audioTimeline.nextMarker(
+            after: currentFrame) {
+            seek(to: marker.frame, scrubAudio: true)
+        }
+    }
+
+    @objc private func cuePopupChanged() {
+        let markers = document.audioTimeline.sortedMarkers
+        let index = cuePopup.indexOfSelectedItem - 1
+        guard markers.indices.contains(index) else { return }
+        seek(to: markers[index].frame, scrubAudio: true)
+    }
+
+    @objc private func audioInspectorChanged(_ sender: NSSlider) {
+        guard !isUpdatingControls else { return }
+        if audioEditSnapshot == nil { audioEditSnapshot = document }
+        // Live edit without undo spam; one undo entry on mouse-up.
+        if sender === clipVolumeSlider || sender === clipPanSlider
+            || sender === clipFadeInSlider || sender === clipFadeOutSlider {
+            guard var clip = selectedAudioClip else { return }
+            clip.volume = Float(clipVolumeSlider.doubleValue) / 100
+            clip.pan = Float(clipPanSlider.doubleValue) / 100
+            clip.fadeInFrames = min(
+                Int(clipFadeInSlider.doubleValue.rounded()),
+                clip.durationFrames)
+            clip.fadeOutFrames = min(
+                Int(clipFadeOutSlider.doubleValue.rounded()),
+                clip.durationFrames)
+            _ = document.audioTimeline.updateClip(clip)
+        } else if sender === trackVolumeSlider || sender === trackPanSlider {
+            guard let track = selectedAudioTrack,
+                  let index = document.audioTimeline.tracks.firstIndex(
+                    where: { $0.id == track.id }) else { return }
+            document.audioTimeline.tracks[index].volume =
+                Float(trackVolumeSlider.doubleValue) / 100
+            document.audioTimeline.tracks[index].pan =
+                Float(trackPanSlider.doubleValue) / 100
+        } else if sender === masterVolumeSlider {
+            document.audioTimeline.masterVolume =
+                Float(masterVolumeSlider.doubleValue) / 100
+        }
+        document.syncLegacyAudioPath()
+        isDirty = true
+        audioStrip.document = document
+        updateAudioLabels()
+        if NSApp.currentEvent?.type == .leftMouseUp {
+            finishAudioSliderEdit()
+        }
+    }
+
+    private func finishAudioSliderEdit() {
+        guard let snapshot = audioEditSnapshot else { return }
+        audioEditSnapshot = nil
+        if snapshot != document {
+            recordUndo(snapshot)
+            markChanged()
+        }
+    }
+
+    @objc private func audioToggleChanged(_ sender: NSButton) {
+        guard !isUpdatingControls else { return }
+        if sender === clipLoopCheckbox || sender === clipMuteCheckbox {
+            guard var clip = selectedAudioClip else { return }
+            clip.loop = clipLoopCheckbox.state == .on
+            clip.isMuted = clipMuteCheckbox.state == .on
+            applyAudioEdit { doc in
+                doc.audioTimeline.updateClip(clip)
+            }
+        } else if sender === normalizeCheckbox {
+            let value = normalizeCheckbox.state == .on
+            applyAudioEdit { doc in
+                doc.audioTimeline.normalizeOnExport = value
+                return true
+            }
+        }
+    }
+
+    // MARK: Recording
+
+    @objc private func toggleRecordingAction() {
+        if audioRecorder.isRecording {
+            finishRecording()
+            return
+        }
+        if countInTimer != nil { return }
+        TwoDAudioRecorder.requestMicrophoneAccess { [weak self] granted in
+            guard let self else { return }
+            guard granted else {
+                self.showError(
+                    "Microphone Permission Needed",
+                    "Toon Studio needs microphone access to record "
+                        + "voiceover. Allow it in System Settings → "
+                        + "Privacy & Security → Microphone, then try again.")
+                return
+            }
+            if self.countInCheckbox.state == .on {
+                self.startCountIn()
+            } else {
+                self.beginRecording()
+            }
+        }
+    }
+
+    private func startCountIn() {
+        var count = 3
+        audioStatusLabel.stringValue = "Count-in: \(count)…"
+        NSSound(named: "Ping")?.play()
+        countInTimer = Timer.scheduledTimer(
+            withTimeInterval: 0.65, repeats: true
+        ) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                count -= 1
+                if count > 0 {
+                    self.audioStatusLabel.stringValue = "Count-in: \(count)…"
+                    NSSound(named: "Ping")?.play()
+                } else {
+                    timer.invalidate()
+                    self.countInTimer = nil
+                    self.beginRecording()
+                }
+            }
+        }
+    }
+
+    private func beginRecording() {
+        stopPlayback()
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let fileName = "voiceover-\(stamp).wav"
+        let destination: URL
+        if let documentURL {
+            // Scene assets folder: portable with the .toon2d.
+            let assets = documentURL.deletingLastPathComponent()
+                .appendingPathComponent(
+                    TwoDAnimationDocument.assetsFolderName(
+                        forDocumentURL: documentURL),
+                    isDirectory: true)
+            destination = assets.appendingPathComponent(fileName)
+        } else {
+            StudioWorkspace.ensureFolders()
+            destination = StudioWorkspace.assetsURL
+                .appendingPathComponent(fileName)
+        }
+        recordingStartFrame = currentFrame
+        audioRecorder.onLevel = { [weak self] level in
+            guard let self else { return }
+            self.audioLevelMeter.level = level
+            self.audioStrip.recordingLevel = level
+        }
+        do {
+            try audioRecorder.start(to: destination)
+            audioStrip.isRecording = true
+            recordButton.title = "Stop"
+            recordButton.toolTip = "Stop recording and drop the take "
+                + "onto the Dialogue track"
+            audioStatusLabel.stringValue =
+                "Recording onto Dialogue at frame \(currentFrame)…"
+        } catch {
+            showError("Could Not Record", error.localizedDescription)
+        }
+    }
+
+    private func finishRecording() {
+        guard let take = audioRecorder.stop() else {
+            audioStrip.isRecording = false
+            recordButton.title = "Record"
+            audioLevelMeter.level = 0
+            updateAudioControls()
+            return
+        }
+        audioStrip.isRecording = false
+        recordButton.title = "Record"
+        audioLevelMeter.level = 0
+        audioStrip.recordingLevel = 0
+        guard let dialogue = document.audioTimeline.tracks.first(
+            where: { $0.kind == .dialogue })
+            ?? document.audioTimeline.tracks.first else { return }
+        let duration = TwoDAudioMedia.durationFrames(
+            url: take.url, fps: document.fps)
+            ?? max(Int((take.durationSeconds * document.fps).rounded()), 1)
+        let clip = TwoDAudioClip(
+            name: take.url.lastPathComponent,
+            path: storedPath(for: take.url),
+            startFrame: recordingStartFrame,
+            sourceDurationFrames: duration,
+            durationFrames: duration)
+        applyAudioEdit { doc in
+            doc.audioTimeline.addClip(clip, toTrack: dialogue.id)
+        }
+        selectedAudioTrackID = dialogue.id
+        selectedAudioClipID = clip.id
+        updateAudioControls()
+        loadWaveforms()
+    }
+
+    // MARK: WAV mixdown export
+
+    @objc private func exportWAVMixdown() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.wav]
+        panel.nameFieldStringValue = "\(document.name)-mix.wav"
+        panel.message = "Export the scene audio mix as a 48 kHz "
+            + "stereo WAV (master volume and normalize applied)."
+        StudioWorkspace.prepare(panel, folder: StudioWorkspace.rendersURL)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let snapshot = document
+        let directory = documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        Task { @MainActor in
+            do {
+                let result = try await Task.detached {
+                    try TwoDAudioMedia.exportWAVMixdown(
+                        document: snapshot, documentDirectory: directory,
+                        to: url, overwrite: true)
+                }.value
+                let alert = NSAlert()
+                alert.messageText = "WAV Mixdown Exported"
+                alert.informativeText = "\(url.path)\n"
+                    + result.status.message
+                    + String(
+                        format: "\nPeak %.2f (%.1f dBFS)",
+                        result.peak, TwoDAudioMix.decibels(linear: result.peak))
+                    + (result.clippedSamples > 0
+                        ? "\n\(result.clippedSamples) samples clipped — "
+                            + "lower volumes or enable Normalize."
+                        : "")
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            } catch {
+                showError("WAV Export Failed", error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: Audio panel refresh
+
+    private func updateAudioLabels() {
+        if let clip = selectedAudioClip {
+            clipVolumeLabel.stringValue =
+                "\(Int((clip.volume * 100).rounded()))%"
+            clipPanLabel.stringValue = clip.pan == 0
+                ? "C" : (clip.pan < 0
+                    ? "L\(Int((-clip.pan * 100).rounded()))"
+                    : "R\(Int((clip.pan * 100).rounded()))")
+            clipFadeInLabel.stringValue = "\(clip.fadeInFrames)f"
+            clipFadeOutLabel.stringValue = "\(clip.fadeOutFrames)f"
+            audioClipLabel.stringValue = "\(clip.name) · "
+                + "f\(clip.startFrame)–\(clip.endFrame - 1)"
+        } else {
+            audioClipLabel.stringValue = "No clip selected"
+        }
+        if let track = selectedAudioTrack {
+            trackVolumeLabel.stringValue =
+                "\(Int((track.volume * 100).rounded()))%"
+            trackPanLabel.stringValue = track.pan == 0
+                ? "C" : (track.pan < 0
+                    ? "L\(Int((-track.pan * 100).rounded()))"
+                    : "R\(Int((track.pan * 100).rounded()))")
+            audioTrackLabel.stringValue = "Track: \(track.name)"
+        }
+        masterVolumeLabel.stringValue =
+            "\(Int((document.audioTimeline.masterVolume * 100).rounded()))%"
+    }
+
+    private func updateAudioControls() {
+        // Clamp selection to what exists.
+        if let selectedAudioTrackID,
+           document.audioTimeline.track(id: selectedAudioTrackID) == nil {
+            self.selectedAudioTrackID = nil
+        }
+        if let selectedAudioClipID,
+           document.audioTimeline.clip(id: selectedAudioClipID) == nil {
+            self.selectedAudioClipID = nil
+        }
+        if selectedAudioTrackID == nil {
+            selectedAudioTrackID = document.audioTimeline.tracks.first(
+                where: { $0.kind == .dialogue })?.id
+                ?? document.audioTimeline.tracks.first?.id
+        }
+        audioStrip.document = document
+        audioStrip.currentFrame = currentFrame
+        audioStrip.selectedTrackID = selectedAudioTrackID
+        audioStrip.selectedClipID = selectedAudioClipID
+
+        let wasUpdating = isUpdatingControls
+        isUpdatingControls = true
+        if let clip = selectedAudioClip {
+            clipVolumeSlider.doubleValue = Double(clip.volume) * 100
+            clipPanSlider.doubleValue = Double(clip.pan) * 100
+            clipFadeInSlider.doubleValue = Double(clip.fadeInFrames)
+            clipFadeOutSlider.doubleValue = Double(clip.fadeOutFrames)
+            clipLoopCheckbox.state = clip.loop ? .on : .off
+            clipMuteCheckbox.state = clip.isMuted ? .on : .off
+        }
+        for control in [clipVolumeSlider, clipPanSlider,
+                        clipFadeInSlider, clipFadeOutSlider] {
+            control.isEnabled = selectedAudioClip != nil
+        }
+        clipLoopCheckbox.isEnabled = selectedAudioClip != nil
+        clipMuteCheckbox.isEnabled = selectedAudioClip != nil
+        if let track = selectedAudioTrack {
+            trackVolumeSlider.doubleValue = Double(track.volume) * 100
+            trackPanSlider.doubleValue = Double(track.pan) * 100
+        }
+        masterVolumeSlider.doubleValue =
+            Double(document.audioTimeline.masterVolume) * 100
+        normalizeCheckbox.state =
+            document.audioTimeline.normalizeOnExport ? .on : .off
+        // Cue list.
+        cuePopup.removeAllItems()
+        cuePopup.addItem(withTitle: "Cues (\(document.audioTimeline.markers.count))")
+        for marker in document.audioTimeline.sortedMarkers {
+            cuePopup.addItem(withTitle: "f\(marker.frame) · \(marker.name)")
+        }
+        isUpdatingControls = wasUpdating
+        updateAudioLabels()
+        if !audioRecorder.isRecording, countInTimer == nil {
+            let status = TwoDMovieAudioStatus.resolve(
+                document: document,
+                documentDirectory: documentURL?.deletingLastPathComponent()
+                    ?? StudioWorkspace.scenesURL)
+            audioStatusLabel.stringValue = status.message
+                + (document.audioTimeline.normalizeOnExport
+                    ? " · normalize on" : "")
+        }
+        loadWaveforms()
+    }
+
+    /// Load waveform peaks for clips we have not seen (background,
+    /// cached in the media layer by file identity).
+    private func loadWaveforms() {
+        let directory = documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        for track in document.audioTimeline.tracks {
+            for clip in track.clips {
+                let key = "\(clip.id.uuidString)|\(clip.path)"
+                guard !waveformRequests.contains(key),
+                      let url = TwoDAudioMedia.resolveURL(
+                        path: clip.path, documentDirectory: directory),
+                      FileManager.default.fileExists(atPath: url.path)
+                else { continue }
+                waveformRequests.insert(key)
+                let clipID = clip.id
+                Task { @MainActor in
+                    let peaks = await Task.detached {
+                        TwoDAudioMedia.waveformPeaks(url: url, bucketCount: 512)
+                    }.value
+                    audioStrip.peaks[clipID] = peaks
+                }
+            }
+        }
     }
 
     private func buildWindow() {
@@ -1484,15 +2154,16 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     ("Sheet…", #selector(importSheet)),
                     ("Audio…", #selector(importAudio)),
                 ],
-                toolTip: "Import an image, video clip, or production sheet as cels, or attach a soundtrack"
+                toolTip: "Import an image, video clip, or production sheet as cels, or add an audio clip to the Music track"
             ),
             makeMenuButton(
                 "Export", symbol: "tray.and.arrow.up",
                 items: [
                     ("Celpack…", #selector(exportCelpack)),
                     ("Movie…", #selector(exportMovie)),
+                    ("WAV Mixdown…", #selector(exportWAVMixdown)),
                 ],
-                toolTip: "Export a celpack or movie"
+                toolTip: "Export a celpack, movie (audio mixed in), or WAV mixdown"
             ),
             toolbarSpacer,
             makeButton(
@@ -1685,6 +2356,102 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         sidebar.addArrangedSubview(
             StudioTheme.sectionCard(title: "Performance", content: perfStack))
 
+        // Audio card (0.23.0): clip inspector, track + master mix,
+        // recording and cues. The strip itself sits under the
+        // exposure sheet; this card is the fine control.
+        for slider in [clipVolumeSlider, clipPanSlider, clipFadeInSlider,
+                       clipFadeOutSlider, trackVolumeSlider,
+                       trackPanSlider, masterVolumeSlider] {
+            slider.target = self
+            slider.action = #selector(audioInspectorChanged(_:))
+            slider.isContinuous = true
+            StudioTheme.styleSlider(slider)
+        }
+        clipVolumeSlider.toolTip = "Selected clip volume (100% = unity, up to 200%)"
+        clipPanSlider.toolTip = "Selected clip pan (left ↔ right)"
+        clipFadeInSlider.toolTip = "Selected clip fade-in, in frames"
+        clipFadeOutSlider.toolTip = "Selected clip fade-out, in frames"
+        trackVolumeSlider.toolTip = "Selected track volume"
+        trackPanSlider.toolTip = "Selected track pan"
+        masterVolumeSlider.toolTip = "Master volume for playback and exports"
+        for checkbox in [clipLoopCheckbox, clipMuteCheckbox,
+                         normalizeCheckbox, countInCheckbox] {
+            StudioTheme.styleCheckbox(checkbox)
+        }
+        clipLoopCheckbox.target = self
+        clipLoopCheckbox.action = #selector(audioToggleChanged(_:))
+        clipLoopCheckbox.toolTip = "Repeat the trimmed clip segment (rain/hum beds)"
+        clipMuteCheckbox.target = self
+        clipMuteCheckbox.action = #selector(audioToggleChanged(_:))
+        normalizeCheckbox.target = self
+        normalizeCheckbox.action = #selector(audioToggleChanged(_:))
+        normalizeCheckbox.toolTip = "Peak-normalize movie/WAV/episode exports to -1 dB"
+        countInCheckbox.state = .on
+        countInCheckbox.toolTip = "Three beeps before recording starts"
+        audioClipLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        audioClipLabel.textColor = StudioTheme.textPrimary
+        audioClipLabel.lineBreakMode = .byTruncatingTail
+        audioTrackLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        audioTrackLabel.textColor = StudioTheme.textPrimary
+        StudioTheme.stylePopup(cuePopup)
+        cuePopup.target = self
+        cuePopup.action = #selector(cuePopupChanged)
+        cuePopup.toolTip = "Jump to a marker/cue"
+        cuePopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        recordButton = makeButton(
+            "Record voiceover onto Dialogue at the playhead (R in Audio panel)",
+            symbol: "record.circle", #selector(toggleRecordingAction),
+            iconOnly: false)
+        let audioStack = NSStackView(views: [
+            audioClipLabel,
+            sliderRow("Volume", clipVolumeSlider, clipVolumeLabel),
+            sliderRow("Pan", clipPanSlider, clipPanLabel),
+            sliderRow("Fade In", clipFadeInSlider, clipFadeInLabel),
+            sliderRow("Fade Out", clipFadeOutSlider, clipFadeOutLabel),
+            makeToolbarRow([clipLoopCheckbox, clipMuteCheckbox]),
+            makeToolbarRow([
+                makeButton("Split at Playhead (K)", symbol: "scissors",
+                           #selector(splitAudioClipAction), iconOnly: false),
+                makeButton("Delete Clip", symbol: "trash",
+                           #selector(deleteAudioClipAction), iconOnly: false),
+            ]),
+            audioTrackLabel,
+            sliderRow("Track Vol", trackVolumeSlider, trackVolumeLabel),
+            sliderRow("Track Pan", trackPanSlider, trackPanLabel),
+            makeToolbarRow([
+                makeButton("Add Track", symbol: "plus",
+                           #selector(addAudioTrackAction), iconOnly: false),
+                makeButton("Rename", symbol: "pencil",
+                           #selector(renameAudioTrackAction), iconOnly: false),
+            ]),
+            makeToolbarRow([
+                makeButton("Track Up", symbol: "chevron.up",
+                           #selector(moveAudioTrackUpAction), iconOnly: false),
+                makeButton("Track Down", symbol: "chevron.down",
+                           #selector(moveAudioTrackDownAction), iconOnly: false),
+                makeButton("Delete Track", symbol: "trash",
+                           #selector(deleteAudioTrackAction), iconOnly: false),
+            ]),
+            sliderRow("Master", masterVolumeSlider, masterVolumeLabel),
+            normalizeCheckbox,
+            makeToolbarRow([recordButton, countInCheckbox]),
+            makeToolbarRow([
+                makeButton("Add Marker (M)", symbol: "flag",
+                           #selector(addAudioMarkerAction), iconOnly: false),
+                makeButton("Previous Cue (Shift+←)", symbol: "backward.end",
+                           #selector(previousCueAction)),
+                makeButton("Next Cue (Shift+→)", symbol: "forward.end",
+                           #selector(nextCueAction)),
+            ]),
+            labeledControl("Cues", cuePopup),
+            StudioTheme.caption("Drag clips to move · edge-drag trims · M/S in track headers · scrub hears the mix"),
+        ])
+        audioStack.orientation = .vertical
+        audioStack.alignment = .leading
+        audioStack.spacing = StudioTheme.spacingS
+        sidebar.addArrangedSubview(
+            StudioTheme.sectionCard(title: "Audio", content: audioStack))
+
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true
         sidebarScroll.autohidesScrollers = true
@@ -1802,7 +2569,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 self.selectedLayerID = layerID
             }
             self.updateViews()
-            self.seek(to: frame)
+            self.seek(to: frame, scrubAudio: true)
         }
         exposureSheet.onAddCel = { [weak self] layerID, frame in
             self?.addNewCel(forLayer: layerID, atFrame: frame)
@@ -1837,6 +2604,160 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             exposureSheet.topAnchor.constraint(equalTo: exposureContainer.topAnchor),
             exposureSheet.bottomAnchor.constraint(equalTo: exposureContainer.bottomAnchor),
         ])
+        // Audio strip panel (0.23.0) under the exposure sheet.
+        audioStrip.translatesAutoresizingMaskIntoConstraints = false
+        audioStrip.toolTip = "Audio timeline: drag clips to move (vertical = track), edge-drag to trim, click empty space to seek + scrub-hear. Keys: M marker, K split, Delete clip, Shift+arrows cues, R record."
+        audioStrip.onSelectTrack = { [weak self] trackID in
+            guard let self else { return }
+            selectedAudioTrackID = trackID
+            updateAudioControls()
+        }
+        audioStrip.onSelectClip = { [weak self] clipID in
+            guard let self else { return }
+            selectedAudioClipID = clipID
+            if let clipID,
+               let found = document.audioTimeline.clip(id: clipID) {
+                selectedAudioTrackID = found.track.id
+            }
+            updateAudioControls()
+        }
+        audioStrip.onSeek = { [weak self] frame in
+            self?.seek(to: frame, scrubAudio: true)
+        }
+        audioStrip.onEditBegan = { [weak self] in
+            guard let self else { return }
+            if audioEditSnapshot == nil { audioEditSnapshot = document }
+        }
+        audioStrip.onEditEnded = { [weak self] in
+            self?.finishAudioSliderEdit()
+        }
+        audioStrip.onMoveClip = { [weak self] clipID, frame, trackID in
+            guard let self, let snapshot = audioEditSnapshot else { return }
+            var edited = snapshot
+            if edited.audioTimeline.moveClip(
+                id: clipID, toStartFrame: frame, toTrack: trackID) {
+                edited.syncLegacyAudioPath()
+                document = edited
+                selectedAudioTrackID = trackID
+                isDirty = true
+                audioStrip.document = document
+                audioStrip.selectedTrackID = trackID
+                audioStrip.selectedClipID = clipID
+            }
+        }
+        audioStrip.onTrimClip = { [weak self] clipID, edge, delta in
+            guard let self, let snapshot = audioEditSnapshot else { return }
+            var edited = snapshot
+            if edited.audioTimeline.trimClip(
+                id: clipID, edge: edge, byFrames: delta) {
+                edited.syncLegacyAudioPath()
+                document = edited
+                isDirty = true
+                audioStrip.document = document
+                audioStrip.selectedClipID = clipID
+            }
+        }
+        audioStrip.onToggleMute = { [weak self] trackID in
+            self?.applyAudioEdit { doc in
+                guard let index = doc.audioTimeline.tracks.firstIndex(
+                    where: { $0.id == trackID }) else { return false }
+                doc.audioTimeline.tracks[index].isMuted.toggle()
+                return true
+            }
+        }
+        audioStrip.onToggleSolo = { [weak self] trackID in
+            self?.applyAudioEdit { doc in
+                guard let index = doc.audioTimeline.tracks.firstIndex(
+                    where: { $0.id == trackID }) else { return false }
+                doc.audioTimeline.tracks[index].isSolo.toggle()
+                return true
+            }
+        }
+        audioStrip.onTrackVolume = { [weak self] trackID, volume in
+            guard let self else { return }
+            if let index = document.audioTimeline.tracks.firstIndex(
+                where: { $0.id == trackID }) {
+                document.audioTimeline.tracks[index].volume = volume
+                isDirty = true
+                audioStrip.document = document
+                updateAudioLabels()
+            }
+        }
+        audioStrip.onAddMarkerKey = { [weak self] in
+            self?.addAudioMarkerAction()
+        }
+        audioStrip.onSplitKey = { [weak self] in
+            self?.splitAudioClipAction()
+        }
+        audioStrip.onDeleteClipKey = { [weak self] in
+            self?.deleteAudioClipAction()
+        }
+        audioStrip.onPreviousCueKey = { [weak self] in
+            self?.previousCueAction()
+        }
+        audioStrip.onNextCueKey = { [weak self] in
+            self?.nextCueAction()
+        }
+        audioStrip.onRecordKey = { [weak self] in
+            self?.toggleRecordingAction()
+        }
+        audioStatusLabel.font = NSFont.systemFont(ofSize: 11)
+        audioStatusLabel.textColor = StudioTheme.textSecondary
+        audioStatusLabel.lineBreakMode = .byTruncatingTail
+        audioLevelMeter.translatesAutoresizingMaskIntoConstraints = false
+        audioLevelMeter.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        audioLevelMeter.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        audioLevelMeter.toolTip = "Microphone level while recording"
+        let audioHeader = makeToolbarRow([
+            makeButton("Add Clip to Selected Track at Playhead",
+                       symbol: "plus.rectangle.on.rectangle",
+                       #selector(addAudioClipAction)),
+            makeButton("Record Voiceover onto Dialogue (R)",
+                       symbol: "record.circle",
+                       #selector(toggleRecordingAction)),
+            makeButton("Add Marker at Playhead (M)", symbol: "flag",
+                       #selector(addAudioMarkerAction)),
+            makeButton("Previous Cue (Shift+←)", symbol: "backward.end",
+                       #selector(previousCueAction)),
+            makeButton("Next Cue (Shift+→)", symbol: "forward.end",
+                       #selector(nextCueAction)),
+            makeButton("Split Selected Clip at Playhead (K)",
+                       symbol: "scissors", #selector(splitAudioClipAction)),
+            audioLevelMeter,
+            audioStatusLabel,
+        ])
+        let audioContainer = NSView()
+        audioContainer.translatesAutoresizingMaskIntoConstraints = false
+        audioContainer.wantsLayer = true
+        audioContainer.layer?.backgroundColor = StudioTheme.panel.cgColor
+        audioContainer.layer?.borderColor = StudioTheme.hairline.cgColor
+        audioContainer.layer?.borderWidth = 1
+        audioContainer.layer?.cornerRadius = StudioTheme.cornerRadius
+        audioContainer.layer?.masksToBounds = true
+        let audioStackView = NSStackView(views: [audioHeader, audioStrip])
+        audioStackView.orientation = .vertical
+        audioStackView.alignment = .leading
+        audioStackView.spacing = StudioTheme.spacingXS
+        audioStackView.translatesAutoresizingMaskIntoConstraints = false
+        audioContainer.addSubview(audioStackView)
+        NSLayoutConstraint.activate([
+            audioStackView.leadingAnchor.constraint(
+                equalTo: audioContainer.leadingAnchor, constant: 8),
+            audioStackView.trailingAnchor.constraint(
+                equalTo: audioContainer.trailingAnchor, constant: -8),
+            audioStackView.topAnchor.constraint(
+                equalTo: audioContainer.topAnchor, constant: 6),
+            audioStackView.bottomAnchor.constraint(
+                equalTo: audioContainer.bottomAnchor, constant: -6),
+            audioHeader.widthAnchor.constraint(
+                equalTo: audioStackView.widthAnchor),
+            audioStrip.widthAnchor.constraint(
+                equalTo: audioStackView.widthAnchor),
+        ])
+        audioStrip.setContentHuggingPriority(.defaultLow, for: .vertical)
+        audioContainer.heightAnchor.constraint(
+            greaterThanOrEqualToConstant: 128).isActive = true
+
         let bottomPanel = NSStackView()
         bottomPanel.orientation = .vertical
         bottomPanel.alignment = .leading
@@ -1844,8 +2765,10 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         bottomPanel.translatesAutoresizingMaskIntoConstraints = false
         bottomPanel.addArrangedSubview(transportBar)
         bottomPanel.addArrangedSubview(exposureContainer)
+        bottomPanel.addArrangedSubview(audioContainer)
         transportBar.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor).isActive = true
         exposureContainer.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor).isActive = true
+        audioContainer.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor).isActive = true
         transportBar.setContentHuggingPriority(.required, for: .vertical)
         exposureContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
         exposureContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -1854,7 +2777,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let sidebarDivider = PanelDividerView(vertical: true)
         let timelineDivider = PanelDividerView(vertical: false)
         let sidebarWidth = sidebarScroll.widthAnchor.constraint(equalToConstant: 280)
-        let timelineHeight = bottomPanel.heightAnchor.constraint(equalToConstant: 200)
+        let timelineHeight = bottomPanel.heightAnchor.constraint(equalToConstant: 340)
         timelineHeight.priority = .defaultHigh
         let minTimelineTopChrome = toolbarBarHeight + panelMargin + StudioTheme.spacingM
             + topAreaMinHeight + timelineDividerHeight + panelMargin

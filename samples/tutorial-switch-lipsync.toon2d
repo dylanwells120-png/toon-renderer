@@ -1,4 +1,62 @@
 {
+  "audioTimeline" : {
+    "assembleCrossfadeFrames" : 12,
+    "markers" : [
+
+    ],
+    "masterVolume" : 1,
+    "normalizeOnExport" : false,
+    "tracks" : [
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000001",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "dialogue",
+        "name" : "Dialogue",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000002",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "music",
+        "name" : "Music",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000003",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "sfx",
+        "name" : "SFX",
+        "pan" : 0,
+        "volume" : 1
+      },
+      {
+        "clips" : [
+
+        ],
+        "id" : "A0D10000-0000-4000-8000-000000000004",
+        "isMuted" : false,
+        "isSolo" : false,
+        "kind" : "ambience",
+        "name" : "Ambience",
+        "pan" : 0,
+        "volume" : 1
+      }
+    ]
+  },
   "backgroundColor" : {
     "w" : 1,
     "x" : 0.08627451,

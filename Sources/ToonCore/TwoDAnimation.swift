@@ -485,9 +485,24 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var cameraKeyframes: [TwoDCameraKeyframe]
     /// Film finish (grain/weave/halation/vignette/grade).
     public var look: TwoDFilmLook
-    /// Optional soundtrack (dialogue/music/SFX mix) for movie export,
-    /// path relative to the .toon2d like raster cel images. Nil = silent.
-    public var audioFilePath: String?
+    /// Legacy single soundtrack path (pre-0.22). Kept as a mirror of
+    /// the first Music-track clip so older builds still play sound;
+    /// setting it migrates the file onto the Music track. New code
+    /// should edit `audioTimeline` instead.
+    public var audioFilePath: String? {
+        didSet {
+            guard let path = audioFilePath, !path.isEmpty,
+                  !audioTimeline.tracks.contains(where: { track in
+                      track.clips.contains { $0.path == path }
+                  }) else { return }
+            audioTimeline.setLegacySoundtrack(
+                path: path, startFrame: startFrame,
+                durationFrames: max(endFrame - startFrame + 1, 1))
+        }
+    }
+    /// Multi-track audio timeline (Dialogue/Music/SFX/Ambience +
+    /// custom tracks, clips, markers, master). See TwoDAudio.swift.
+    public var audioTimeline: TwoDAudioTimeline
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -501,7 +516,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         layers: [TwoDLayer] = [],
         cameraKeyframes: [TwoDCameraKeyframe] = [],
         look: TwoDFilmLook = .none,
-        audioFilePath: String? = nil
+        audioFilePath: String? = nil,
+        audioTimeline: TwoDAudioTimeline? = nil
     ) {
         self.version = version
         self.name = name
@@ -515,11 +531,21 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         self.cameraKeyframes = cameraKeyframes
         self.look = look
         self.audioFilePath = audioFilePath
+        if let audioTimeline {
+            self.audioTimeline = audioTimeline
+        } else if let audioFilePath, !audioFilePath.isEmpty {
+            self.audioTimeline = TwoDAudioTimeline.migrated(
+                legacyPath: audioFilePath,
+                startFrame: startFrame, endFrame: endFrame)
+        } else {
+            self.audioTimeline = .standard
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
         case backgroundColor, layers, cameraKeyframes, look, audioFilePath
+        case audioTimeline
     }
 
     // Custom decoding so `.toon2d` files written before camera/look
@@ -540,6 +566,17 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         ) ?? []
         look = try container.decodeIfPresent(TwoDFilmLook.self, forKey: .look) ?? .none
         audioFilePath = try container.decodeIfPresent(String.self, forKey: .audioFilePath)
+        if let timeline = try container.decodeIfPresent(
+            TwoDAudioTimeline.self, forKey: .audioTimeline) {
+            audioTimeline = timeline
+        } else if let audioFilePath, !audioFilePath.isEmpty {
+            // Pre-0.22 file: the single soundtrack becomes a Music clip.
+            audioTimeline = TwoDAudioTimeline.migrated(
+                legacyPath: audioFilePath,
+                startFrame: startFrame, endFrame: endFrame)
+        } else {
+            audioTimeline = .standard
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -555,7 +592,12 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(layers, forKey: .layers)
         try container.encode(cameraKeyframes, forKey: .cameraKeyframes)
         try container.encode(look, forKey: .look)
-        try container.encodeIfPresent(audioFilePath, forKey: .audioFilePath)
+        // Legacy mirror for older builds: first Music clip (or first
+        // clip of any track). Nil when the timeline is empty, so
+        // deleting every clip really silences the scene everywhere.
+        try container.encodeIfPresent(
+            audioTimeline.legacySoundtrackPath, forKey: .audioFilePath)
+        try container.encode(audioTimeline, forKey: .audioTimeline)
     }
 
     /// A starter document for traditional cel animation: a 1920×1080, 24 fps,
@@ -585,7 +627,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         let range = startFrame...endFrame
-        guard cameraKeyframes.allSatisfy({ range.contains($0.frame) }),
+        guard audioTimeline.markers.allSatisfy({ range.contains($0.frame) }),
+              cameraKeyframes.allSatisfy({ range.contains($0.frame) }),
               layers.allSatisfy({ layer in
             layer.cels.allSatisfy { range.contains($0.frame) }
                 && layer.transformKeyframes.allSatisfy { range.contains($0.frame) }
@@ -1041,6 +1084,16 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         }
         guard look.isValid else {
             throw TwoDAnimationDocumentError.invalidDocument("film look settings are invalid")
+        }
+        guard audioTimeline.isValid else {
+            throw TwoDAnimationDocumentError.invalidDocument(
+                "audio timeline is invalid (track/clip/marker settings)")
+        }
+        guard audioTimeline.markers.allSatisfy({
+            (startFrame...endFrame).contains($0.frame)
+        }) else {
+            throw TwoDAnimationDocumentError.invalidDocument(
+                "audio markers must be inside the frame range")
         }
         guard Set(cameraKeyframes.map(\.frame)).count == cameraKeyframes.count,
               cameraKeyframes.allSatisfy({

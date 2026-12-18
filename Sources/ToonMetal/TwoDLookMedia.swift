@@ -701,9 +701,10 @@ public enum TwoDLookMedia {
     }
 
     /// Renders every planned frame to PNGs in `framesDirectory`, then
-    /// encodes an H.264 MP4 at `movieURL`. When the document has a
-    /// soundtrack (`audioFilePath`, resolved against
-    /// `documentDirectory`) it is mixed into the MP4; otherwise silent.
+    /// encodes an H.264 MP4 at `movieURL`. Every audible audio-track
+    /// clip is mixed (volume/pan/fades/loop/master/normalize) into
+    /// an AAC track; with no audible clips the MP4 is silent and the
+    /// returned status says so.
     ///
     /// Streaming + atomic: frames render in bounded batches (parallel
     /// within a batch, PNGs written as they render, batch released
@@ -732,13 +733,6 @@ public enum TwoDLookMedia {
 
         let audio = TwoDMovieAudioStatus.resolve(
             document: document, documentDirectory: documentDirectory)
-        let audioURL: URL? = audio.hasAudio
-            ? document.audioFilePath.flatMap { path in
-                path.hasPrefix("/")
-                    ? URL(fileURLWithPath: path)
-                    : documentDirectory?.appendingPathComponent(path)
-            }
-            : nil
 
         let performance = TwoDPerformanceStore.settings
         let cache = TwoDImageCache(performance: performance)
@@ -787,9 +781,15 @@ public enum TwoDLookMedia {
         }
 
         let finalTempURL = TwoDAtomicReplace.temporaryURL(for: movieURL)
-        let silentTempURL = audioURL == nil
-            ? finalTempURL
-            : TwoDAtomicReplace.temporaryURL(for: movieURL)
+        let silentTempURL = audio.hasAudio
+            ? TwoDAtomicReplace.temporaryURL(for: movieURL)
+            : finalTempURL
+        // Rendered mixdown WAV beside the destination, removed after
+        // the mux (success or failure).
+        let mixdownURL = movieURL.deletingLastPathComponent()
+            .appendingPathComponent(
+                ".\(movieURL.deletingPathExtension().lastPathComponent)"
+                    + ".toon-mix-\(UUID().uuidString).wav")
         do {
             try writeMP4(
                 frameCount: plan.frameNumbers.count, fps: plan.fps,
@@ -798,17 +798,25 @@ public enum TwoDLookMedia {
             if let batchError {
                 throw TwoDLookMediaError.renderFailed(batchError)
             }
-            if let audioURL {
+            if audio.hasAudio {
+                _ = try TwoDAudioMedia.renderMixdown(
+                    document: document,
+                    documentDirectory: documentDirectory,
+                    startFrame: plan.frameNumbers.first ?? document.startFrame,
+                    frameCount: plan.frameNumbers.count,
+                    to: mixdownURL)
                 try muxAudio(
-                    videoURL: silentTempURL, audioURL: audioURL,
+                    videoURL: silentTempURL, audioURL: mixdownURL,
                     durationSeconds: Double(plan.frameNumbers.count) / plan.fps,
                     outputURL: finalTempURL)
                 TwoDAtomicReplace.discard(silentTempURL)
+                TwoDAtomicReplace.discard(mixdownURL)
             }
             try TwoDAtomicReplace.replace(
                 temporary: finalTempURL, destination: movieURL)
         } catch {
             TwoDAtomicReplace.discard(finalTempURL)
+            TwoDAtomicReplace.discard(mixdownURL)
             if silentTempURL != finalTempURL {
                 TwoDAtomicReplace.discard(silentTempURL)
             }
@@ -829,10 +837,19 @@ public enum TwoDLookMedia {
         }
     }
 
+    public struct EpisodeExport {
+        public var movieURL: URL
+        public var sceneCount: Int
+        public var frameCount: Int
+        public var audio: TwoDMovieAudioStatus
+    }
+
     /// Assemble Episode: render every scene in order into one MP4
     /// (1280x720 default for speed), streaming frames so a whole
-    /// episode never sits in memory. Silent unless `audioURL` (a final
-    /// mix) is given, in which case it is muxed over the cut.
+    /// episode never sits in memory. Each scene's audio tracks mix
+    /// in at its cut (crossfade/master/normalize options); an
+    /// explicit `audioURL` final mix overrides per-scene audio.
+    @discardableResult
     public static func exportEpisode(
         scenes: [EpisodeSceneRender],
         movieURL: URL,
@@ -840,9 +857,12 @@ public enum TwoDLookMedia {
         height: Int = 720,
         fps: Double = 24,
         audioURL: URL? = nil,
+        crossfadeFrames: Int = 12,
+        masterVolume: Float = 1,
+        normalize: Bool = false,
         overwrite: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
-    ) throws {
+    ) throws -> EpisodeExport {
         guard !scenes.isEmpty else {
             throw TwoDLookMediaError.renderFailed("no scenes to assemble")
         }
@@ -859,12 +879,32 @@ public enum TwoDLookMedia {
                 work.append((index, frame))
             }
         }
+        // Per-scene audio plan (offsets + cut crossfades). A final
+        // mix file, when given, replaces per-scene audio entirely.
+        let plan = TwoDAudioAssemblePlan.plan(
+            sceneFrameCounts: scenes.map {
+                $0.document.endFrame - $0.document.startFrame + 1
+            },
+            crossfadeFrames: crossfadeFrames,
+            masterVolume: masterVolume, normalize: normalize)
+        let anySceneAudio = audioURL != nil || scenes.contains {
+            TwoDMovieAudioStatus.resolve(
+                document: $0.document,
+                documentDirectory: $0.documentDirectory).hasAudio
+        }
         // Encode beside the destination, replace only on success:
         // a failed assembly must not destroy the previous episode.
         let finalTempURL = TwoDAtomicReplace.temporaryURL(for: movieURL)
-        let silentURL = audioURL == nil
-            ? finalTempURL
-            : TwoDAtomicReplace.temporaryURL(for: movieURL)
+        let silentURL = anySceneAudio
+            ? TwoDAtomicReplace.temporaryURL(for: movieURL)
+            : finalTempURL
+        let mixdownURL = movieURL.deletingLastPathComponent()
+            .appendingPathComponent(
+                ".\(movieURL.deletingPathExtension().lastPathComponent)"
+                    + ".toon-episode-mix-\(UUID().uuidString).wav")
+        var audioStatus = TwoDMovieAudioStatus(
+            hasAudio: false, fileName: nil,
+            message: "none (no scene has audible audio; episode is silent)")
         // Batch-parallel rendering (0.13.0): the writer pulls frames in
         // order; each batch renders across all cores first, so memory
         // stays bounded (~4 batches of frames) on long episodes.
@@ -900,16 +940,39 @@ public enum TwoDLookMedia {
                     durationSeconds: Double(work.count) / fps,
                     outputURL: finalTempURL)
                 TwoDAtomicReplace.discard(silentURL)
+                audioStatus = TwoDMovieAudioStatus(
+                    hasAudio: true,
+                    fileName: audioURL.lastPathComponent,
+                    message: "final mix muxed in "
+                        + "(\(audioURL.lastPathComponent))")
+            } else if anySceneAudio {
+                let mix = try TwoDAudioMedia.renderEpisodeMixdown(
+                    scenes: scenes.map {
+                        (document: $0.document,
+                         directory: $0.documentDirectory)
+                    },
+                    plan: plan, fps: fps, to: mixdownURL)
+                audioStatus = mix.status
+                try muxAudio(
+                    videoURL: silentURL, audioURL: mixdownURL,
+                    durationSeconds: Double(work.count) / fps,
+                    outputURL: finalTempURL)
+                TwoDAtomicReplace.discard(silentURL)
+                TwoDAtomicReplace.discard(mixdownURL)
             }
             try TwoDAtomicReplace.replace(
                 temporary: finalTempURL, destination: movieURL)
         } catch {
             TwoDAtomicReplace.discard(finalTempURL)
+            TwoDAtomicReplace.discard(mixdownURL)
             if silentURL != finalTempURL {
                 TwoDAtomicReplace.discard(silentURL)
             }
             throw error
         }
+        return EpisodeExport(
+            movieURL: movieURL, sceneCount: scenes.count,
+            frameCount: work.count, audio: audioStatus)
     }
 
     /// Mix an audio file over a silent MP4 (trimmed/padded to the movie
@@ -1250,6 +1313,13 @@ public enum TwoDLookToolRunner {
             "has_audio": export.audio.hasAudio,
             "audio_file": export.audio.fileName as Any? ?? NSNull(),
             "audio": export.audio.message,
+            "audio_tracks": export.audio.trackCount,
+            "audio_clips": export.audio.clipCount,
+            "audio_audible_clips": export.audio.audibleClipCount,
+            "audio_missing_clips": export.audio.missingClipCount,
+            "audio_markers": document.audioTimeline.markers.count,
+            "audio_master_volume": Double(document.audioTimeline.masterVolume),
+            "audio_normalize": document.audioTimeline.normalizeOnExport,
         ] as [String: Any]
     }
 
