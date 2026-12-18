@@ -163,8 +163,10 @@ public enum TwoDTimingChart {
         guard gaps.count >= 2 else { return nil }
         if Set(gaps).count == 1 { return "Even spacing" }
         let first = gaps.first ?? 0, last = gaps.last ?? 0
+        let low = min(first, last), high = max(first, last)
         let middle = gaps.dropFirst().dropLast()
-        if first + 1 < last, middle.allSatisfy({ $0 > first && $0 < last || $0 == last - 1 || $0 == first + 1 }) {
+        if high - low >= 2,
+           middle.allSatisfy({ ($0 > low && $0 < high) || $0 == low + 1 || $0 == high - 1 }) {
             return first < last ? "Slow in" : "Slow out"
         }
         return "Custom spacing"

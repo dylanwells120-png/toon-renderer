@@ -1471,7 +1471,8 @@ extension TwoDAnimationDocument {
                 images: existing?.images ?? [],
                 fills: (existing?.fills ?? []) + fills,
                 maskFills: existing?.maskFills ?? [],
-                patches: existing?.patches ?? []
+                patches: existing?.patches ?? [],
+                role: existing?.role
             )
         case .replaceStrokes:
             cel = TwoDCel(
@@ -1481,10 +1482,11 @@ extension TwoDAnimationDocument {
                 images: existing?.images ?? [],
                 fills: fills,
                 maskFills: existing?.maskFills ?? [],
-                patches: existing?.patches ?? []
+                patches: existing?.patches ?? [],
+                role: existing?.role
             )
         case .replaceCel:
-            cel = TwoDCel(frame: frame, strokes: strokes, fills: fills)
+            cel = TwoDCel(frame: frame, strokes: strokes, fills: fills, role: existing?.role)
         }
         guard copy.setCel(cel, forLayer: id) else {
             throw TwoDSceneBuilderError.invalid("could not place cel at frame \(frame)")

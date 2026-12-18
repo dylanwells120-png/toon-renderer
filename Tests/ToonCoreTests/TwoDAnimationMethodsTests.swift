@@ -53,6 +53,28 @@ final class TwoDAnimationMethodsTests: XCTestCase {
         XCTAssertNil(document.celRole(forLayer: id, atFrame: 6))
     }
 
+    func testDrawShapesKeepsPoseMarkOnRebuiltCel() throws {
+        var document = GlassLungTemplate.newDocument()
+        let id = layerID(document)
+        XCTAssertTrue(document.setCel(artCel(0, role: .key), forLayer: id))
+        let shapes = [TwoDShapeSpec(
+            type: "rectangle", x: 0, y: 0, width: 10, height: 10,
+            color: .hex("#ff0000"))]
+
+        func strokesAtFrameZero() -> Int? {
+            document.layers.first { $0.id == id }?
+                .cels.first { $0.frame == 0 }?.strokes.count
+        }
+
+        try document.drawShapes(shapes, onLayer: id, atFrame: 0, hold: 2, mode: .append)
+        XCTAssertEqual(document.celRole(forLayer: id, atFrame: 0), .key)
+        XCTAssertEqual(strokesAtFrameZero(), 2)
+
+        try document.drawShapes(shapes, onLayer: id, atFrame: 0, hold: 2, mode: .replaceStrokes)
+        XCTAssertEqual(document.celRole(forLayer: id, atFrame: 0), .key)
+        XCTAssertEqual(strokesAtFrameZero(), 1)
+    }
+
     // MARK: Timing chart spacing
 
     func testTimingChartEvenSpacing() {
@@ -82,6 +104,11 @@ final class TwoDAnimationMethodsTests: XCTestCase {
         XCTAssertLessThan(inGaps.first!, inGaps.last!)
         XCTAssertGreaterThan(outGaps.first!, outGaps.last!)
         XCTAssertEqual(TwoDTimingChart.patternName(forGaps: [2, 4, 8]), "Slow in")
+        // Slow out is the reverse: close drawings at the end (gaps shrink).
+        XCTAssertEqual(TwoDTimingChart.patternName(forGaps: [8, 4, 2]), "Slow out")
+        XCTAssertEqual(TwoDTimingChart.patternName(forGaps: outGaps), "Slow out")
+        XCTAssertEqual(TwoDTimingChart.patternName(forGaps: inGaps), "Slow in")
+        XCTAssertEqual(TwoDTimingChart.patternName(forGaps: [2, 8, 4]), "Custom spacing")
         XCTAssertEqual(TwoDTimingChart.patternName(forGaps: [4, 4, 4]), "Even spacing")
         XCTAssertNil(TwoDTimingChart.patternName(forGaps: [4]))
         XCTAssertNil(TwoDTimingChart.spacingText(frames: [4]))

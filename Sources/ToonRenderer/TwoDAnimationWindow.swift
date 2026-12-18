@@ -5493,7 +5493,11 @@ private final class TwoDExposureRowsView: NSView {
                         .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular),
                         .foregroundColor: StudioTheme.textSecondary,
                     ]
-                    let text = spacing as NSString
+                    let pattern = TwoDTimingChart.patternName(
+                        forGaps: TwoDTimingChart.gaps(frames: group))
+                    let label = (pattern == "Slow in" || pattern == "Slow out")
+                        ? "\(spacing) \(pattern!)" : spacing
+                    let text = label as NSString
                     let size = text.size(withAttributes: attributes)
                     text.draw(
                         at: NSPoint(x: midX - size.width / 2, y: y + rowHeight - 11),
