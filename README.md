@@ -392,6 +392,26 @@ so jobs can wait minutes and larger sizes need a registered key; WebP
 decoding uses macOS ImageIO. Core: `Sources/ToonCore/AIHordeClient.swift`
 and `TwoDCopilotGenerator.swift`.
 
+**makemeshes 3D model generation (0.36.0):** the Copilot panel also
+generates 3D models. The **Generate 3D model (makemeshes)** card
+submits a prompt (or `generate model: …`) to makemeshes as a `mesh`
+job with faces (default 100k Detailed, or 20k Low-poly) and textures
+(default 2048 Sharper, or 1024 Standard), polls the job with queue
+status and elapsed time, and lets you Cancel. On completion it
+downloads the GLB and preview PNG, previews the PNG in the panel, and
+saves both under `<scene folder>/generated/<timestamp>_<slug>.glb` and
+`<timestamp>_<slug>_preview.png`. With a 3D scene open the GLB is
+added to the scene; in a 2D project the files are saved and the card
+offers **Open GLB** and **Place in 3D Scene** (opens it as a new 3D
+scene). The API key is stored in the macOS Keychain (account
+`copilot.makeMeshesKey`, editable in the panel), with `MAKEMESHES_API_KEY`
+and a local-only `~/Library/Application Support/Toon Studio/makemeshes.json`
+seed (owner-only permissions, never in the repo; override the path with
+`MAKEMESHES_SETTINGS_PATH`). The same flow is the MCP tool
+`studio_copilot_generate_mesh`, which saves the files and imports the
+GLB into the open 3D scene through `studio_import_asset`. Core:
+`Sources/ToonCore/MakeMeshesClient.swift`.
+
 **Cel scenes (the real art):** every scene that exists ships as an
 openable cel scene. The 7 finished clips are also set up from scratch as
 cel animations — `samples/glass-lung-{cold-open,mirror-anomaly,transit,
@@ -1458,6 +1478,18 @@ and builds do not verify runtime shader compilation or sustained performance):
     MCP: `studio_2d_copilot_generate_image` with prompt (optional
     endpoint/model/width/height/steps arguments; key from
     AIHORDE_API_KEY env or Keychain).
+
+    makemeshes 3D model generation (0.36.0): in the Copilot panel's
+    **Generate 3D model (makemeshes)** card, type a prompt and click
+    **Generate Model** (defaults: 100k faces, 2048 textures). Status
+    shows queue/running progress with elapsed time; **Cancel** stops
+    polling. On success the preview appears, the GLB and preview PNG save
+    under `<scene folder>/generated/`, and **Place in 3D Scene** opens
+    the model in Toon Studio's 3D window (a 3D scene with the model is
+    added directly). The API key is kept in the macOS Keychain and can
+    be entered or replaced in the card. From MCP:
+    `studio_copilot_generate_mesh` with prompt (optional faces,
+    texture_size, detail, endpoint, timeout_seconds).
 
 29. Audio effects suite (0.25.0): open the audio practice scene
     (Lesson 22) — Dialogue Clean on Dialogue, Music Bed + ducking +

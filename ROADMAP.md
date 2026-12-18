@@ -727,3 +727,26 @@ Grain; Audio section covers the collapsible panel and transport Stop; new
 Shaders section; MCP section documents `studio_2d_add_text`, the shader
 tools and the live bridge workflow (socket/config in the MCP Server window)
 plus headless mode. README and ROADMAP updated to match.
+
+## makemeshes 3D model generation in the Copilot (0.36.0, 2026-12-18)
+
+3D model generation next to AI Horde image generation. New
+`MakeMeshesClient` in ToonCore submits `type: "mesh"` jobs to
+`https://makemeshes.com/api/v1/jobs` (params `faces`, `texture_size`,
+optional `detail`), polls `/jobs/<id>` asynchronously, and downloads
+the GLB and preview PNG from `https://makemeshes.com` + the returned
+relative URLs. The Copilot panel has a **Generate 3D model
+(makemeshes)** card with a prompt field, faces (100k/20k) and textures
+(2048/1024) controls, Generate Model, Cancel, queue/progress status with
+elapsed time, a preview image, and Open GLB / Place in 3D Scene buttons.
+Files save to `<scene folder>/generated/<timestamp>_<slug>.glb` and
+`_preview.png` with collision suffixes. In the 3D window the GLB is
+added to the open scene (or opened as a new 3D scene). The API key lives
+in the macOS Keychain (`copilot.makeMeshesKey`), with a local-only
+`makemeshes.json` seed (owner-only, never committed) and
+`MAKEMESHES_API_KEY` env override. MCP adds
+`studio_copilot_generate_mesh`, which saves the files and imports the
+GLB through `studio_import_asset` when a 3D scene is open. Tested with
+unit tests (mocked transport, polling, naming) and a real small job.
+Honest limits: jobs wait in a queue (a few minutes); no remote cancel
+endpoint, so Cancel stops polling only; GLBLoader ignores textures.

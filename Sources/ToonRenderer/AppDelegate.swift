@@ -765,6 +765,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
             editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
             editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
+            editor.meshSceneImporter = { [weak self] url in
+                self?.placeGeneratedMesh(at: url) ?? false
+            }
             twoDAnimationWindow = editor
             clear3DSceneFor2DProduction()
             editor.applyMCPDocument(
@@ -878,6 +881,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         timeline = makeTimeline(for: document, currentFrame: frame)
         applyAnimationDocument(document)
         _ = storeActiveShotInProject()
+    }
+
+    /// Places a generated .glb into the open 3D scene, or opens it as a new
+    /// 3D scene when no 3D scene is open (for example from the 2D Copilot panel).
+    @discardableResult
+    func placeGeneratedMesh(at url: URL) -> Bool {
+        let extra: Scene
+        do {
+            extra = try GLBLoader.load(contentsOf: url)
+        } catch {
+            presentError("Could not load model", error.localizedDescription)
+            return false
+        }
+        if var doc = document, var base = baseScene {
+            pushUndo()
+            let name = url.deletingPathExtension().lastPathComponent
+            let added = doc.addAsset(
+                from: extra,
+                baseScene: &base,
+                name: name,
+                glbPath: url.path,
+                placement: camera.target
+            )
+            baseScene = base
+            let evaluated = doc.evaluated(atFrame: timeline.steppedCurrentFrame)
+            document = evaluated
+            editorPanel?.baseScene = base
+            editorPanel?.skeletons = base.skeletons
+            editorPanel?.document = evaluated
+            if let characterID = added.characterID {
+                editorPanel?.select(row: .character(characterID))
+            } else if let objectID = added.objectIDs.first {
+                editorPanel?.select(row: .object(objectID))
+            }
+            _ = installRenderScene(evaluated)
+            markDirty()
+            _ = storeActiveShotInProject()
+            updateLabels()
+            updateTimelineView()
+            renderView?.needsDisplay = true
+            statusMessage("Added generated model '\(name)'")
+            return true
+        }
+        // No 3D scene open: close the 2D window and open the GLB as a new 3D scene.
+        if let editor = twoDAnimationWindow {
+            isClosing2DForReplacement = true
+            let closed = editor.closeForReplacement()
+            isClosing2DForReplacement = false
+            guard closed else { return false }
+        }
+        let doc = SceneDocument(
+            importing: extra, name: extra.name, glbPath: url.path)
+        episodeProject = nil
+        activeShotID = nil
+        applyDocument(doc, base: extra, url: nil)
+        isDirty = true
+        updateTitle()
+        showMainWindow()
+        statusMessage("Opened generated model '\(url.lastPathComponent)'")
+        return true
     }
 
     private func importAssetFromMCP(at url: URL) throws {
@@ -2069,6 +2132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
             editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
             editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
+            editor.meshSceneImporter = { [weak self] url in
+                self?.placeGeneratedMesh(at: url) ?? false
+            }
             twoDAnimationWindow = editor
         }
         clear3DSceneFor2DProduction()
@@ -3215,6 +3281,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         editor.onNewProject = { [weak self] in self?.startNewProjectAction() }
         editor.onShowTemplate = { [weak self] in self?.showGlassLungTemplate() }
         editor.onShowMCP = { [weak self] in self?.showMCPServerPanel() }
+        editor.meshSceneImporter = { [weak self] url in
+            self?.placeGeneratedMesh(at: url) ?? false
+        }
         twoDAnimationWindow = editor
         clear3DSceneFor2DProduction()
         editor.show()

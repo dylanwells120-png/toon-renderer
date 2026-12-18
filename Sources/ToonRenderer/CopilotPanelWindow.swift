@@ -63,6 +63,28 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
     private var hordeKeyWasRegistered = false
     private var lastHordeProgressSummary = ""
 
+    // makemeshes (3D model generation)
+    /// Called to place a generated GLB into the 3D scene. Returns true
+    /// when the model was imported or opened in the 3D window.
+    var importMeshIntoScene: ((URL) -> Bool)?
+    private let meshPromptView = NSTextView()
+    private let meshFacesPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let meshTexturePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let meshKeyField = NSSecureTextField(string: "")
+    private var meshGenerateButton: NSButton?
+    private var meshCancelButton: NSButton?
+    private var meshOpenButton: NSButton?
+    private var meshPlaceButton: NSButton?
+    private let meshStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let meshImageView = NSImageView()
+    private let meshLogView = NSTextView()
+    private var meshTask: Task<Void, Never>?
+    private var isMeshGenerating = false
+    private var lastMeshJob: MakeMeshesJob?
+    private var lastMeshJobSummary = ""
+    private var savedMeshGLBURL: URL?
+    private var savedMeshPreviewURL: URL?
+
     func show() {
         if window == nil { buildWindow() }
         refreshStatus()
@@ -72,8 +94,10 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         hordeTask?.cancel()
+        meshTask?.cancel()
         persistCurrentSettings()
         saveHordeSettings()
+        saveMeshSettings()
         window = nil
     }
 
@@ -273,6 +297,123 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             view.widthAnchor.constraint(equalTo: hordeStack.widthAnchor).isActive = true
         }
 
+        // makemeshes section: 3D model generation with a prompt, detail
+        // controls (100k faces / 2048 textures defaults), and a preview.
+        meshPromptView.font = StudioTheme.bodyFont
+        meshPromptView.textColor = StudioTheme.textPrimary
+        meshPromptView.backgroundColor = StudioTheme.raised
+        meshPromptView.isRichText = false
+        meshPromptView.textContainerInset = NSSize(width: 8, height: 8)
+        let meshPromptScroll = NSScrollView()
+        meshPromptScroll.documentView = meshPromptView
+        meshPromptScroll.hasVerticalScroller = true
+        meshPromptScroll.borderType = .noBorder
+        meshPromptScroll.heightAnchor.constraint(equalToConstant: 64).isActive = true
+
+        for (popup, titles) in [
+            (meshFacesPopup, ["100k faces (Detailed)", "20k faces (Low-poly)"]),
+            (meshTexturePopup, ["2048 textures (Sharper)", "1024 textures (Standard)"]),
+        ] {
+            popup.addItems(withTitles: titles)
+            StudioTheme.stylePopup(popup)
+        }
+        meshKeyField.placeholderString = "makemeshes API key (saved in macOS Keychain)"
+        StudioTheme.styleField(meshKeyField)
+        meshKeyField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let localMeshSettings = MakeMeshesSettings.loadLocal()
+        let meshSettings = localMeshSettings ?? MakeMeshesSettings()
+        meshFacesPopup.selectItem(at: meshSettings.clampedFaces == MakeMeshesSettings.lowPolyFaces ? 1 : 0)
+        meshTexturePopup.selectItem(at: meshSettings.clampedTextureSize == MakeMeshesSettings.standardTextureSize ? 1 : 0)
+        if let key = readKeychainValue(account: MakeMeshesSettings.keychainAccount), !key.isEmpty {
+            meshKeyField.stringValue = key
+        } else if let localKey = localMeshSettings?.trimmedAPIKey, !localKey.isEmpty {
+            // One-time migration of a local-only seed key into the Keychain.
+            saveKeychainValue(
+                localKey, account: MakeMeshesSettings.keychainAccount,
+                label: "Toon Studio Copilot (makemeshes)")
+            meshKeyField.stringValue = localKey
+            try? meshSettings.saveLocalWithoutKey()
+        } else {
+            let environmentKey = ProcessInfo.processInfo.environment["MAKEMESHES_API_KEY"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            meshKeyField.stringValue = environmentKey
+        }
+
+        let meshDetailRow = NSStackView(views: [
+            StudioTheme.fieldLabel("Faces"), meshFacesPopup,
+            StudioTheme.fieldLabel("Textures"), meshTexturePopup,
+        ])
+        meshDetailRow.orientation = .horizontal
+        meshDetailRow.alignment = .centerY
+        meshDetailRow.spacing = StudioTheme.spacingS
+
+        let meshGenerate = makeButton("Generate Model", symbol: "cube.transparent",
+                                      #selector(generateMeshModel), primary: true)
+        meshGenerateButton = meshGenerate
+        let meshCancel = makeButton("Cancel", symbol: "xmark.circle",
+                                    #selector(cancelMeshModel))
+        meshCancel.isEnabled = false
+        meshCancelButton = meshCancel
+        let meshOpen = makeButton("Open GLB", symbol: "arrow.up.forward.app",
+                                  #selector(openGeneratedMesh))
+        meshOpen.isEnabled = false
+        meshOpenButton = meshOpen
+        let meshPlace = makeButton("Place in 3D Scene", symbol: "cube.transparent",
+                                   #selector(placeGeneratedMeshInScene))
+        meshPlace.isEnabled = false
+        meshPlaceButton = meshPlace
+
+        meshStatusLabel.font = StudioTheme.smallFont
+        meshStatusLabel.textColor = StudioTheme.accent
+        meshStatusLabel.stringValue = "Ready. Prompt a 3D model; jobs can take a few minutes in the queue."
+
+        meshImageView.imageScaling = .scaleProportionallyUpOrDown
+        meshImageView.imageAlignment = .alignCenter
+        meshImageView.wantsLayer = true
+        meshImageView.layer?.backgroundColor = StudioTheme.panel.cgColor
+        meshImageView.layer?.cornerRadius = 6
+        meshImageView.layer?.masksToBounds = true
+        meshImageView.heightAnchor.constraint(equalToConstant: 180).isActive = true
+
+        meshLogView.font = StudioTheme.smallFont
+        meshLogView.textColor = StudioTheme.textSecondary
+        meshLogView.backgroundColor = StudioTheme.panel
+        meshLogView.isEditable = false
+        meshLogView.isSelectable = true
+        meshLogView.textContainerInset = NSSize(width: 8, height: 8)
+        let meshLogScroll = NSScrollView()
+        meshLogScroll.documentView = meshLogView
+        meshLogScroll.hasVerticalScroller = true
+        meshLogScroll.borderType = .noBorder
+        meshLogScroll.heightAnchor.constraint(equalToConstant: 90).isActive = true
+
+        let meshIntro = NSTextField(wrappingLabelWithString:
+            "makemeshes mesh generation. Defaults: 100k faces and 2048 textures. "
+            + "The GLB and preview PNG save under <scene folder>/generated/. "
+            + "The API key is kept in the macOS Keychain; settings save locally in "
+            + "Application Support/Toon Studio/makemeshes.json.")
+        meshIntro.font = StudioTheme.bodyFont
+        meshIntro.textColor = StudioTheme.textSecondary
+
+        let meshStack = NSStackView(views: [
+            meshIntro,
+            StudioTheme.fieldLabel("Prompt — or \"generate model: …\""),
+            meshPromptScroll,
+            labeled("API key (Keychain)", meshKeyField),
+            meshDetailRow,
+            buttonRow([meshGenerate, meshCancel, meshOpen, meshPlace]),
+            meshStatusLabel,
+            meshImageView,
+            StudioTheme.fieldLabel("Model output"),
+            meshLogScroll,
+        ])
+        meshStack.orientation = .vertical
+        meshStack.alignment = .leading
+        meshStack.spacing = StudioTheme.spacingS
+        for view in meshStack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: meshStack.widthAnchor).isActive = true
+        }
+
         let generate = makeButton("Generate & Import", symbol: "sparkles",
                                   #selector(generateCels), primary: true)
         generateButton = generate
@@ -347,6 +488,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
 
         let content = NSStackView(views: [
             StudioTheme.sectionCard(title: "Generate image (AI Horde — free)", content: hordeStack),
+            StudioTheme.sectionCard(title: "Generate 3D model (makemeshes)", content: meshStack),
             StudioTheme.sectionCard(title: "Generate cels with AI", content: requestStack),
             StudioTheme.sectionCard(title: "On-device assists", content: assistsStack),
             StudioTheme.sectionCard(title: "Director check", content: directorScroll),
@@ -1088,6 +1230,208 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             } catch {
                 self.setHordeStatus("AI Horde error: \(error.localizedDescription)")
                 self.appendHordeLog("Error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: makemeshes 3D model generation
+
+    private func setMeshStatus(_ text: String) {
+        meshStatusLabel.stringValue = text
+    }
+
+    private func appendMeshLog(_ line: String) {
+        let existing = meshLogView.string
+        meshLogView.string = existing.isEmpty ? line : existing + "\n" + line
+        meshLogView.scrollToEndOfDocument(nil)
+    }
+
+    private func meshSettingsFromFields() -> MakeMeshesSettings {
+        var settings = MakeMeshesSettings.loadLocal() ?? MakeMeshesSettings()
+        settings.faces = meshFacesPopup.indexOfSelectedItem == 1
+            ? MakeMeshesSettings.lowPolyFaces : MakeMeshesSettings.defaultFaces
+        settings.textureSize = meshTexturePopup.indexOfSelectedItem == 1
+            ? MakeMeshesSettings.standardTextureSize
+            : MakeMeshesSettings.defaultTextureSize
+        settings.apiKey = ""
+        return settings
+    }
+
+    private func saveMeshSettings() {
+        guard window != nil else { return }
+        let typedKey = meshKeyField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typedKey.isEmpty {
+            if readKeychainValue(account: MakeMeshesSettings.keychainAccount) != typedKey {
+                saveKeychainValue(
+                    typedKey, account: MakeMeshesSettings.keychainAccount,
+                    label: "Toon Studio Copilot (makemeshes)")
+            }
+        } else {
+            deleteKeychainValue(account: MakeMeshesSettings.keychainAccount)
+        }
+        // Only non-secret settings go to the local file; the key lives
+        // in the macOS Keychain.
+        let settings = meshSettingsFromFields()
+        try? settings.saveLocalWithoutKey()
+    }
+
+    @objc private func cancelMeshModel() {
+        guard isMeshGenerating else { return }
+        setMeshStatus("Cancelling…")
+        appendMeshLog("Cancel requested.")
+        meshTask?.cancel()
+    }
+
+    @objc private func openGeneratedMesh() {
+        guard let url = savedMeshGLBURL else {
+            setMeshStatus("No generated model yet.")
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func placeGeneratedMeshInScene() {
+        guard let url = savedMeshGLBURL else {
+            setMeshStatus("No generated model yet.")
+            return
+        }
+        if let handler = importMeshIntoScene, handler(url) {
+            setMeshStatus("Placed \(url.lastPathComponent) in the 3D scene.")
+            appendMeshLog("Placed \(url.lastPathComponent) in the 3D scene.")
+        } else {
+            // No 3D scene handler available: reveal the saved file.
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            setMeshStatus("Revealed \(url.lastPathComponent) in Finder.")
+        }
+    }
+
+    @objc private func generateMeshModel() {
+        guard !isMeshGenerating else { return }
+        let rawPrompt = meshPromptView.string
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "generate model:"
+        let prompt: String
+        if rawPrompt.lowercased().hasPrefix(prefix) {
+            prompt = String(rawPrompt.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            prompt = rawPrompt
+        }
+        guard !prompt.isEmpty else {
+            setMeshStatus("Type a prompt for the model first.")
+            window?.makeFirstResponder(meshPromptView)
+            return
+        }
+        let typedKey = meshKeyField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typedKey.isEmpty else {
+            setMeshStatus("Add a makemeshes API key above (saved in macOS Keychain) or set MAKEMESHES_API_KEY.")
+            window?.makeFirstResponder(meshKeyField)
+            return
+        }
+        if readKeychainValue(account: MakeMeshesSettings.keychainAccount) != typedKey {
+            saveKeychainValue(
+                typedKey, account: MakeMeshesSettings.keychainAccount,
+                label: "Toon Studio Copilot (makemeshes)")
+        }
+        var settings = meshSettingsFromFields()
+        try? settings.saveLocalWithoutKey()
+        settings.apiKey = typedKey
+
+        let context = contextProvider?()
+        let sceneFolder = context?.documentURL?.deletingLastPathComponent()
+            ?? StudioWorkspace.scenesURL
+        let started = Date()
+        let elapsedFormatter: (TimeInterval) -> String = { seconds in
+            let total = Int(seconds)
+            return String(format: "%d:%02d", total / 60, total % 60)
+        }
+        isMeshGenerating = true
+        lastMeshJob = nil
+        lastMeshJobSummary = ""
+        savedMeshGLBURL = nil
+        savedMeshPreviewURL = nil
+        meshGenerateButton?.isEnabled = false
+        meshCancelButton?.isEnabled = true
+        meshOpenButton?.isEnabled = false
+        meshPlaceButton?.isEnabled = false
+        setMeshStatus("Submitting to makemeshes…")
+        appendMeshLog("> generate model: \(prompt)")
+        appendMeshLog("Submitting to \(settings.resolvedEndpoint) · "
+            + "\(settings.clampedFaces) faces · \(settings.clampedTextureSize) textures")
+
+        meshTask = Task { @MainActor in
+            defer {
+                self.isMeshGenerating = false
+                self.meshGenerateButton?.isEnabled = true
+                self.meshCancelButton?.isEnabled = false
+                self.meshTask = nil
+            }
+            // Tick the elapsed time every second while the queue runs.
+            let ticker = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    guard let self, self.isMeshGenerating else { break }
+                    let elapsed = Date().timeIntervalSince(started)
+                    let base = self.lastMeshJob?.summary ?? "Waiting for makemeshes…"
+                    self.setMeshStatus("\(base) · elapsed \(elapsedFormatter(elapsed))")
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+            defer { ticker.cancel() }
+            do {
+                let client = MakeMeshesClient()
+                let result = try await client.generateModel(
+                    prompt: prompt, settings: settings
+                ) { job in
+                    Task { @MainActor in
+                        guard self.isMeshGenerating else { return }
+                        self.lastMeshJob = job
+                        let summary = job.summary
+                        guard summary != self.lastMeshJobSummary else { return }
+                        self.lastMeshJobSummary = summary
+                        let elapsed = Date().timeIntervalSince(started)
+                        self.setMeshStatus("\(summary) · elapsed \(elapsedFormatter(elapsed))")
+                        self.appendMeshLog(summary)
+                    }
+                }
+                let saved = try MakeMeshesOutput.save(
+                    glbData: result.glbData,
+                    previewData: result.previewData,
+                    prompt: prompt,
+                    sceneFolder: sceneFolder)
+                self.savedMeshGLBURL = saved.glb
+                self.savedMeshPreviewURL = saved.preview
+                if let previewData = result.previewData {
+                    self.meshImageView.image = NSImage(data: previewData)
+                }
+                self.meshOpenButton?.isEnabled = true
+                self.meshPlaceButton?.isEnabled = true
+                let elapsed = Date().timeIntervalSince(started)
+                self.setMeshStatus("Done in \(String(format: "%.1f", elapsed))s · "
+                    + "saved \(saved.glb.lastPathComponent)")
+                self.appendMeshLog("Saved GLB: \(saved.glb.path)")
+                if let preview = saved.preview {
+                    self.appendMeshLog("Saved preview: \(preview.path)")
+                }
+                if let credits = result.creditsLeft {
+                    self.appendMeshLog("Credits left: \(credits)")
+                }
+                // For 3D scenes, add the model right away. In a 2D
+                // project, keep it saved and offer the place/open buttons.
+                if let handler = self.importMeshIntoScene, handler(saved.glb) {
+                    self.appendMeshLog(
+                        "Imported \(saved.glb.lastPathComponent) into the 3D scene.")
+                } else {
+                    self.appendMeshLog(
+                        "Saved to disk. Click Place in 3D Scene or Open GLB to use it.")
+                }
+            } catch is CancellationError {
+                self.setMeshStatus("Cancelled.")
+                self.appendMeshLog("Cancelled.")
+            } catch {
+                self.setMeshStatus("makemeshes error: \(error.localizedDescription)")
+                self.appendMeshLog("Error: \(error.localizedDescription)")
             }
         }
     }

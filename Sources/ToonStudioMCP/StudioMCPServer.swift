@@ -486,6 +486,21 @@ enum StudioMCPServer {
             destructive: true
         ),
         tool(
+            "studio_copilot_generate_mesh",
+            "Generate a 3D model (.glb) with makemeshes from a prompt, save the GLB and preview PNG under <scene or project folder>/generated/<timestamp>_<slug>.glb and _preview.png, and import the GLB into the open 3D scene (studio_import_asset) when a 3D scene is open. In a 2D project the files are still saved under the scene folder's generated/ and returned, with added_to_scene=false. Defaults: faces=100000, texture_size=2048 (Sharper; 1024 Standard), detail=standard. Key: MAKEMESHES_API_KEY env first, then the Copilot panel macOS Keychain (copilot.makeMeshesKey), then a local-only makemeshes.json key (api_key argument is deprecated). Job queue can take a few minutes; blocks while polling. Env overrides: MAKEMESHES_ENDPOINT / MAKEMESHES_API_KEY / MAKEMESHES_FACES / MAKEMESHES_TEXTURE_SIZE / MAKEMESHES_DETAIL / MAKEMESHES_TIMEOUT_SECONDS.",
+            properties: [
+                "prompt": property("string", "Model prompt. Also accepts the form \"generate model: <prompt>\"."),
+                "faces": property("integer", "Optional face budget: 100000 (Detailed, default) or 20000 (Low-poly)."),
+                "texture_size": property("integer", "Optional texture size: 2048 (Sharper, default) or 1024 (Standard)."),
+                "detail": enumeration(["standard", "high"]),
+                "endpoint": property("string", "Optional makemeshes endpoint (default https://makemeshes.com/api/v1)."),
+                "api_key": property("string", "DEPRECATED: prefer MAKEMESHES_API_KEY in the server environment, the Copilot panel Keychain, or the local-only makemeshes.json. Tool-call keys may be retained in client history."),
+                "timeout_seconds": property("number", "Optional timeout in seconds (default 1200)."),
+            ],
+            required: ["prompt"],
+            destructive: true
+        ),
+        tool(
             "studio_2d_copilot_fulfill",
             "Fulfill a Copilot request: import the generated result images (package results/ folder, or result_paths) as cels on twos onto the target layer/frame from the request, and mark the package fulfilled. Live: imports into the open 2D document. Headless/no document open: opens the request's document_path (or scene_path), imports, and saves back unless save=false.",
             properties: [
@@ -845,7 +860,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_shader_add/studio_2d_shader_update stack 2D anime shaders (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone) on the whole frame or a layer, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. Keys: environment or Keychain only — api_key arguments are deprecated."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_shader_add/studio_2d_shader_update stack 2D anime shaders (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone) on the whole frame or a layer, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. 3D models: studio_copilot_generate_mesh (makemeshes) generates a .glb from a prompt, saves the GLB and preview PNG under <scene or project folder>/generated/, and imports the model into the open 3D scene when one is open. Key: MAKEMESHES_API_KEY, the Copilot panel macOS Keychain, or a local-only makemeshes.json. Keys: environment or Keychain only — api_key arguments are deprecated."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -858,6 +873,10 @@ enum StudioMCPServer {
             }
             if parameters.name == "studio_2d_copilot_generate_image" {
                 return await CopilotGenerateImageTool.run(
+                    arguments: arguments, executor: executor)
+            }
+            if parameters.name == "studio_copilot_generate_mesh" {
+                return await CopilotGenerateMeshTool.run(
                     arguments: arguments, executor: executor)
             }
             let result = await executor.execute(tool: parameters.name, arguments: arguments)
@@ -1311,6 +1330,214 @@ enum CopilotGenerateImageTool {
                         }
                     }
                 }
+            }
+
+            let data = try JSONSerialization.data(
+                withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+            return .init(
+                content: [.text(
+                    text: String(decoding: data, as: UTF8.self),
+                    annotations: nil, _meta: nil)],
+                isError: false)
+        } catch {
+            return .init(
+                content: [.text(
+                    text: error.localizedDescription,
+                    annotations: nil, _meta: nil)],
+                isError: true)
+        }
+    }
+}
+
+/// Handles studio_copilot_generate_mesh: calls makemeshes, saves the GLB
+/// and preview PNG under <scene or project folder>/generated/, then
+/// imports the GLB into the open 3D scene when one is open.
+enum CopilotGenerateMeshTool {
+    static func text(of result: CallTool.Result) -> String {
+        for content in result.content {
+            if case .text(let text, _, _) = content { return text }
+        }
+        return ""
+    }
+
+    private static func jsonObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private static func intArgument(_ arguments: [String: Value], _ key: String) -> Int? {
+        guard let value = arguments[key] else { return nil }
+        if let number = value.intValue { return number }
+        if let number = value.doubleValue { return Int(number) }
+        if let string = value.stringValue { return Int(string) }
+        return nil
+    }
+
+    private static func doubleArgument(_ arguments: [String: Value], _ key: String) -> Double? {
+        guard let value = arguments[key] else { return nil }
+        if let number = value.doubleValue { return number }
+        if let number = value.intValue { return Double(number) }
+        if let string = value.stringValue { return Double(string) }
+        return nil
+    }
+
+    private static func boolValue(_ value: Any?) -> Bool {
+        if let number = value as? NSNumber { return number.boolValue }
+        if let flag = value as? Bool { return flag }
+        return false
+    }
+
+    private static func fallbackScenesFolder() -> URL {
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["TOON_STUDIO_FOLDER"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+                .appendingPathComponent("Scenes", isDirectory: true)
+        }
+        let fileManager = FileManager.default
+        let markers = ["Projects", "Scenes", "Assets", "Renders", "Read Me.txt"]
+        var candidate = Bundle.main.bundleURL.standardizedFileURL
+        for _ in 0..<6 {
+            if !candidate.path.hasPrefix("/Volumes/"),
+               markers.contains(where: {
+                   fileManager.fileExists(
+                       atPath: candidate.appendingPathComponent($0).path)
+               }) {
+                return candidate.appendingPathComponent("Scenes", isDirectory: true)
+            }
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == candidate.path || parent.path == "/" { break }
+            candidate = parent
+        }
+        let installed = URL(fileURLWithPath: "/Applications/Toon Studio/Scenes",
+                            isDirectory: true)
+        if fileManager.fileExists(atPath: installed.path) { return installed }
+        return fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Toon Studio/Scenes", isDirectory: true)
+    }
+
+    static func run(
+        arguments: [String: Value],
+        executor: any StudioMCPToolExecutor
+    ) async -> CallTool.Result {
+        do {
+            guard var prompt = arguments["prompt"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty else {
+                throw CopilotToolError("prompt is required, for example \"a small red robot\"")
+            }
+            let prefix = "generate model:"
+            if prompt.lowercased().hasPrefix(prefix) {
+                prompt = String(prompt.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !prompt.isEmpty else {
+                throw CopilotToolError("prompt is empty after \"generate model:\".")
+            }
+
+            let environment = ProcessInfo.processInfo.environment
+            func environmentValue(_ key: String) -> String? {
+                let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return value.isEmpty ? nil : value
+            }
+            let saved = MakeMeshesSettings.loadLocal()
+            var settings = MakeMeshesSettings.fromEnvironment(environment)
+            if let saved {
+                if environmentValue("MAKEMESHES_ENDPOINT") == nil { settings.endpoint = saved.endpoint }
+                if environmentValue("MAKEMESHES_FACES") == nil { settings.faces = saved.faces }
+                if environmentValue("MAKEMESHES_TEXTURE_SIZE") == nil { settings.textureSize = saved.textureSize }
+                if environmentValue("MAKEMESHES_DETAIL") == nil { settings.detail = saved.detail }
+                if environmentValue("MAKEMESHES_TIMEOUT_SECONDS") == nil {
+                    settings.timeoutSeconds = saved.timeoutSeconds
+                }
+            }
+            if let endpoint = arguments["endpoint"]?.stringValue,
+               !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                settings.endpoint = endpoint
+            }
+            if let faces = intArgument(arguments, "faces") { settings.faces = faces }
+            if let textureSize = intArgument(arguments, "texture_size") {
+                settings.textureSize = textureSize
+            }
+            if let detail = arguments["detail"]?.stringValue, !detail.isEmpty {
+                settings.detail = detail
+            }
+            if let timeout = doubleArgument(arguments, "timeout_seconds") {
+                settings.timeoutSeconds = timeout
+            }
+            // Key: environment > Keychain > local-only seed file > deprecated argument.
+            var key = settings.trimmedAPIKey
+            var keyWarning: String?
+            if key.isEmpty {
+                key = StudioMCPServer.keychainValue(
+                    account: MakeMeshesSettings.keychainAccount) ?? ""
+            }
+            if key.isEmpty, let savedKey = saved?.trimmedAPIKey { key = savedKey }
+            if key.isEmpty, let argumentKey = arguments["api_key"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !argumentKey.isEmpty {
+                key = argumentKey
+                keyWarning = CopilotKeyPolicy.deprecationWarning
+            }
+            guard !key.isEmpty else {
+                throw CopilotToolError(
+                    "No makemeshes API key. Paste one in the Copilot panel (saved in macOS Keychain), set MAKEMESHES_API_KEY, or save it in Application Support/Toon Studio/makemeshes.json.")
+            }
+
+            let twoDResult = await executor.execute(
+                tool: "studio_2d_get_state", arguments: [:])
+            let twoDState = twoDResult.isError == true ? nil : jsonObject(text(of: twoDResult))
+            let twoDOpen = boolValue(twoDState?["open"])
+            let threeDResult = await executor.execute(tool: "studio_get_state", arguments: [:])
+            let threeDState = threeDResult.isError == true ? nil : jsonObject(text(of: threeDResult))
+            let threeDOpen = boolValue(threeDState?["document_open"])
+                || threeDState?["scene_name"] as? String != nil
+
+            let sceneFolder: URL
+            if twoDOpen, let path = twoDState?["path"] as? String, !path.isEmpty {
+                sceneFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
+            } else if let path = threeDState?["scene_path"] as? String, !path.isEmpty {
+                sceneFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
+            } else if let path = threeDState?["project_path"] as? String, !path.isEmpty {
+                sceneFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
+            } else {
+                sceneFolder = fallbackScenesFolder()
+            }
+
+            let result = try await MakeMeshesClient().generateModel(
+                prompt: prompt, settings: settings, apiKey: key)
+            let savedFiles = try MakeMeshesOutput.save(
+                glbData: result.glbData,
+                previewData: result.previewData,
+                prompt: prompt,
+                sceneFolder: sceneFolder)
+
+            var response: [String: Any] = [
+                "saved_path": savedFiles.glb.path,
+                "prompt": prompt,
+                "job_id": result.jobID,
+                "endpoint": settings.resolvedEndpoint,
+                "faces": result.faces,
+                "texture_size": result.textureSize,
+                "added_to_scene": false,
+            ]
+            if let preview = savedFiles.preview { response["preview_path"] = preview.path }
+            if let detail = result.detail { response["detail"] = detail }
+            if let credits = result.creditsLeft { response["credits_left"] = credits }
+            if let keyWarning { response["warning"] = keyWarning }
+
+            if threeDOpen {
+                let importResult = await executor.execute(
+                    tool: "studio_import_asset",
+                    arguments: ["path": .string(savedFiles.glb.path)])
+                if importResult.isError == true {
+                    response["scene_import_error"] = text(of: importResult)
+                } else {
+                    response["added_to_scene"] = true
+                    if let imported = jsonObject(text(of: importResult)) {
+                        response["import"] = imported
+                    }
+                }
+            } else if twoDOpen {
+                response["note"] = "Saved under the 2D scene's generated/ folder. 3D models are not placed on the 2D timeline; open it in the 3D scene or editor."
             }
 
             let data = try JSONSerialization.data(

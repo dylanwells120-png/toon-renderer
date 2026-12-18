@@ -22,6 +22,8 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     var onShowTemplate: (() -> Void)?
     /// Opens the app's MCP Server panel (status, config, start/stop).
     var onShowMCP: (() -> Void)?
+    /// Places a generated .glb into the 3D scene (or opens it as a new 3D scene).
+    var meshSceneImporter: ((URL) -> Bool)?
     private let copilotPanel = CopilotPanelWindow()
     private var shadersWindow: ShadersWindow?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
@@ -4389,6 +4391,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc func showCopilot() {
+        copilotPanel.importMeshIntoScene = { [weak self] url in
+            self?.meshSceneImporter?(url) ?? false
+        }
         copilotPanel.contextProvider = { [weak self] in
             guard let self else { return nil }
             return CopilotContext(
