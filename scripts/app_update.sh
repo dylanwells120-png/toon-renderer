@@ -147,9 +147,11 @@ if [ -z "$local_sha" ] || [ -z "$remote_sha" ]; then
     echo "ERROR: could not read git commits in $REPO" >&2
     exit 1
 fi
+# Commit recorded inside the installed app bundle by install_app.sh.
+app_commit="$(cat "$APP/Contents/Resources/BuildCommit" 2>/dev/null || true)"
 
 if [ "$MODE" = "check" ]; then
-    if [ "$local_sha" = "$remote_sha" ]; then
+    if [ "$local_sha" = "$remote_sha" ] && [ "$app_commit" = "$remote_sha" ]; then
         echo "UP_TO_DATE"
     else
         echo "UPDATE_AVAILABLE $(git -C "$REPO" rev-parse --short origin/main)"
@@ -157,19 +159,24 @@ if [ "$MODE" = "check" ]; then
     exit 0
 fi
 
-if [ "$local_sha" = "$remote_sha" ]; then
-    echo "ALREADY_UP_TO_DATE"
-    exit 0
+if [ "$local_sha" != "$remote_sha" ]; then
+    echo "Pulling latest main..."
+    if ! git -C "$REPO" checkout main >/dev/null 2>&1; then
+        echo "ERROR: could not switch the repo to main" >&2
+        exit 1
+    fi
+    if ! git -C "$REPO" pull --ff-only origin main 2>&1; then
+        echo "ERROR: could not pull main. Commit or stash local changes in $REPO and try again." >&2
+        exit 1
+    fi
 fi
 
-echo "Pulling latest main..."
-if ! git -C "$REPO" checkout main >/dev/null 2>&1; then
-    echo "ERROR: could not switch the repo to main" >&2
-    exit 1
-fi
-if ! git -C "$REPO" pull --ff-only origin main 2>&1; then
-    echo "ERROR: could not pull main. Commit or stash local changes in $REPO and try again." >&2
-    exit 1
+# Rebuild when git moved, or when the installed app was built from an older
+# commit (for example after committing and pushing from this same repo).
+local_sha="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+if [ "$local_sha" = "$remote_sha" ] && [ "$app_commit" = "$local_sha" ]; then
+    echo "ALREADY_UP_TO_DATE"
+    exit 0
 fi
 
 echo "Building Toon Studio..."

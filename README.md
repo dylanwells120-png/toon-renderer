@@ -61,9 +61,12 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.4.0`) and
+The app version is shown in the window title, in the toolbar (`v0.4.1`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
-`Sources/ToonCore/Version.swift` for `Info.plist`.
+`Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
+git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
+app when the installed bundle is older than the repo, even if local `main`
+already matches GitHub.
 
 ## Get it and run it on the Mac
 
