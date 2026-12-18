@@ -1,16 +1,17 @@
 import Foundation
 import ToonCore
-import ToonMetal
 
-struct MovieRenderedFrames: Sendable {
-    var urls: [URL]
-    var width: Int
-    var height: Int
-    var totalFrames: Int
+public struct MovieRenderedFrames: Sendable {
+    public var urls: [URL]
+    public var width: Int
+    public var height: Int
+    public var totalFrames: Int
 }
 
-enum MovieFrameRenderer {
-    static func render(
+public enum MovieFrameRenderer {
+    /// Renders the movie timeline. A non-nil `maximumDimension` marks a
+    /// preview, so preview size (960 px) and frame (3,600) limits apply.
+    public static func render(
         project: EpisodeProject,
         projectURL: URL,
         timeline: MovieTimeline,
@@ -27,16 +28,25 @@ enum MovieFrameRenderer {
             throw EpisodeProjectError.invalidProject("movie timeline contains no clips")
         }
         let shotsByID = Dictionary(uniqueKeysWithValues: project.shots.map { ($0.id, $0) })
-        var totalFrames = 0
         for clip in timeline.clips {
-            guard let count = clip.frameCount, shotsByID[clip.shotID] != nil else {
+            guard clip.frameCount != nil, shotsByID[clip.shotID] != nil else {
                 throw EpisodeProjectError.invalidProject("movie timeline contains an invalid shot clip")
             }
-            let total = totalFrames.addingReportingOverflow(count)
-            guard !total.overflow, total.partialValue <= MovieRenderLimits.fullMaximumFrames else {
-                throw EpisodeProjectError.invalidProject("movie timeline is limited to 1,000,000 frames")
+        }
+        let isPreview = maximumDimension != nil
+        let totalFrames: Int
+        do {
+            totalFrames = try MovieRenderLimits.totalFrames(
+                of: timeline.clips,
+                limit: MovieRenderLimits.maximumFrames(isPreview: isPreview)
+            )
+        } catch MovieFrameLimitError.tooManyFrames(_) {
+            if isPreview {
+                throw EpisodeProjectError.invalidProject("movie preview is limited to 3,600 frames")
             }
-            totalFrames = total.partialValue
+            throw EpisodeProjectError.invalidProject("movie timeline is limited to 1,000,000 frames")
+        } catch {
+            throw EpisodeProjectError.invalidProject("movie timeline contains an invalid shot clip")
         }
         guard totalFrames > 0 else {
             throw EpisodeProjectError.invalidProject("movie timeline contains no frames")

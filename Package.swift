@@ -55,7 +55,7 @@ targets += [
     ),
     .testTarget(
         name: "ToonMetalTests",
-        dependencies: ["ToonMetal"],
+        dependencies: ["ToonMetal", "ToonCore"],
         path: "Tests/ToonMetalTests"
     ),
 ]

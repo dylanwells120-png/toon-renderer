@@ -61,7 +61,7 @@ used. The app works from Finder.
   This does the same pull, release build, bundle swap and reopen from one
   line.
 
-The app version is shown in the window title, in the toolbar (`v0.4.4`) and
+The app version is shown in the window title, in the toolbar (`v0.4.5`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
 git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
@@ -465,7 +465,7 @@ swift test
 ```
 
 The cross-platform `ToonCore` target has 159 tests; macOS adds four MCP tests
-and two movie-export tests (165 total). They cover:
+and five movie tests (168 total). They cover:
 
 - `MathTests`: vector math, quaternion rotation, matrix order, 4x4 inverse,
   normal matrix with non-uniform scale, look-at, perspective and orthographic
@@ -499,8 +499,10 @@ and two movie-export tests (165 total). They cover:
 - `StudioMCPBridgeTests` and `HeadlessStudioExecutorTests` (macOS): Unix-socket
   request/response and owner locking, headless project creation safeguards,
   and document replacement confirmation.
-- `MovieExporterTests` (macOS): valid H.264 QuickTime output and audio-track
-  muxing.
+- `MovieExporterTests` and `MovieFrameRendererTests` (macOS): valid H.264
+  QuickTime output, audio-track muxing, renderer rejection over the 3,600-frame
+  preview and 1,000,000-frame export caps, and a real preview render that
+  writes a 960×540 PNG from a 1280×720 shot.
 
 On the target MacBook Air M2, run these manual smoke checks (automated tests
 and builds do not verify runtime shader compilation or sustained performance):
