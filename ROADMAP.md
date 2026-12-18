@@ -45,20 +45,11 @@ characters and other files become props. **Import GLB…** adds a model from
 any folder. Sample props and the rigged Sakerton dog are in `library/`.
 Thumbnails and texture loading are not built yet.
 
-## Phase 4 — Render queue
-
-A render queue panel queues single frames, PNG frame ranges and shot video
-exports with audio tracks. Jobs run in the background with a progress bar and
-per-frame status, can be cancelled, and use the same Metal pipelines as the
-preview. Finished shots get a thumbnail and a "Play result" preview in the
-window. PNG sequences and `.mp4` files go to `out/`.
-
-## Phase 5 — Episode project files (in progress)
+## Phase 4 — Episode project files (done)
 
 One project file per episode (`.toonproj`, JSON) holds the scenes, shots,
-timelines, render settings, character poses and queue presets. Opening a
-project restores every shot, camera and setting; saving is atomic. Scenes and
-shots can be copied between episodes from the project menu.
+timelines, render settings and character poses. Opening a project restores
+every shot, camera and setting; saving is atomic.
 
 Implemented in `Sources/ToonCore/ProjectDocument.swift` and the app: `.toonproj`
 stores ordered shots with each shot's complete `SceneDocument`, saves
@@ -66,6 +57,20 @@ atomically, and packages each shot's GLB dependencies in a neighboring
 `Assets/` folder. The File and Project menus create/open/save projects, import
 scenes as shots, and add/rename/duplicate/delete/navigate shots.
 
-Still to do: a visual shot browser and reordering, copying scenes/shots between
-projects, and queue presets. Project files and their `Assets/` folders must
-remain together when moved.
+Project files and their `Assets/` folders must remain together when moved.
+Still to do: a visual shot browser and reordering, and copying scenes/shots
+between projects.
+
+## Phase 5 — Render queue (in progress)
+
+The Project menu renders the current shot's inclusive PNG frame range or all
+shot ranges in an episode. Rendering runs serially in the background, evaluates
+each frame's stepped timeline, keyframes, camera, settings, rig poses and
+procedural stop-motion motion, and reuses a Metal exporter per shot. A progress
+panel reports each saved frame and can cancel between frames. Each run writes
+to a unique `out/renders-<id>/` directory grouped by shot; completed frames are
+preserved when cancelled or when a later frame fails.
+
+Still to do: resume interrupted runs, video/audio delivery, sequence thumbnails
+and playback preview, plus visual and sustained-performance validation on the
+target MacBook Air M2.

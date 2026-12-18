@@ -14,6 +14,29 @@ enum TransformMode: Int {
     case rotate = 2
 }
 
+private struct RenderQueueShot: Sendable {
+    var name: String
+    var document: SceneDocument
+    var sourceURL: URL?
+}
+
+private final class RenderQueueCancellationToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+    }
+}
+
 /// Owns the studio window: scene editor sidebar, Metal preview, timeline
 /// strip and the editable scene document.
 @MainActor
@@ -75,12 +98,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var interpolationPopup: NSPopUpButton?
     private var statusLabel: NSTextField?
     private var cameraButton: NSButton?
+    private var cameraViewMenuItem: NSMenuItem?
     private var modeControl: NSSegmentedControl?
+    private var shotPositionLabel: NSTextField?
+    private var previousShotButton: NSButton?
+    private var nextShotButton: NSButton?
     private var versionLabel: NSTextField?
     private var updateSheet: NSWindow?
     private var updateSheetLabel: NSTextField?
     private var updateSpinner: NSProgressIndicator?
     private var isUpdatingTimelineFields = false
+    private var renderQueueWindow: NSPanel?
+    private var renderQueueStatus: NSTextField?
+    private var renderQueueProgress: NSProgressIndicator?
+    private var renderQueueCancelButton: NSButton?
+    private var renderQueueCancellation: RenderQueueCancellationToken?
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -282,7 +314,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         saveAs.target = self
         fileMenu.addItem(saveAs)
 
+        fileMenu.addItem(.separator())
+
         let openProject = NSMenuItem(title: "Open Project…", action: #selector(openProject), keyEquivalent: "")
+        openProject.keyEquivalent = "o"
+        openProject.keyEquivalentModifierMask = [.command, .shift]
         openProject.target = self
         fileMenu.addItem(openProject)
 
@@ -291,8 +327,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             action: #selector(createProjectFromCurrentScene),
             keyEquivalent: ""
         )
+        newProject.keyEquivalent = "n"
+        newProject.keyEquivalentModifierMask = [.command, .shift]
         newProject.target = self
         fileMenu.addItem(newProject)
+
+        fileMenu.addItem(.separator())
+
+        let close = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(close)
 
         let projectItem = NSMenuItem()
         mainMenu.addItem(projectItem)
@@ -329,10 +372,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         nextShot.target = self
         projectMenu.addItem(nextShot)
 
-        fileMenu.addItem(.separator())
+        let renderItem = NSMenuItem()
+        mainMenu.addItem(renderItem)
+        let renderMenu = NSMenu(title: "Render")
+        renderItem.submenu = renderMenu
 
-        let close = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        fileMenu.addItem(close)
+        let renderFrame = NSMenuItem(
+            title: "Render Current Frame",
+            action: #selector(renderCurrentFrame),
+            keyEquivalent: "r"
+        )
+        renderFrame.target = self
+        renderMenu.addItem(renderFrame)
+
+        let renderCurrentRange = NSMenuItem(
+            title: "Render Current Shot Range…",
+            action: #selector(renderCurrentShotSequence),
+            keyEquivalent: "r"
+        )
+        renderCurrentRange.keyEquivalentModifierMask = [.command, .shift]
+        renderCurrentRange.target = self
+        renderMenu.addItem(renderCurrentRange)
+
+        let renderAllRanges = NSMenuItem(
+            title: "Render All Project Shots…",
+            action: #selector(renderAllProjectShots),
+            keyEquivalent: "r"
+        )
+        renderAllRanges.keyEquivalentModifierMask = [.command, .option, .shift]
+        renderAllRanges.target = self
+        renderMenu.addItem(renderAllRanges)
+
+        renderMenu.addItem(.separator())
+
+        let showOutputFolder = NSMenuItem(
+            title: "Show Output Folder",
+            action: #selector(showRenderOutputFolder),
+            keyEquivalent: ""
+        )
+        showOutputFolder.target = self
+        renderMenu.addItem(showOutputFolder)
 
         let editItem = NSMenuItem()
         mainMenu.addItem(editItem)
@@ -348,16 +427,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         redo.target = self
         editMenu.addItem(redo)
 
+        let viewItem = NSMenuItem()
+        mainMenu.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        viewItem.submenu = viewMenu
+
+        let cameraView = NSMenuItem(
+            title: "Look Through Shot Camera",
+            action: #selector(toggleCameraView),
+            keyEquivalent: ""
+        )
+        cameraView.target = self
+        cameraViewMenuItem = cameraView
+        viewMenu.addItem(cameraView)
+
+        let frameShot = NSMenuItem(
+            title: "Frame Shot Camera from View",
+            action: #selector(frameShotAction),
+            keyEquivalent: ""
+        )
+        frameShot.target = self
+        viewMenu.addItem(frameShot)
+
+        viewMenu.addItem(.separator())
+
+        let resetViewItem = NSMenuItem(title: "Reset Free View", action: #selector(resetView), keyEquivalent: "")
+        resetViewItem.target = self
+        viewMenu.addItem(resetViewItem)
+
         let animationItem = NSMenuItem()
         mainMenu.addItem(animationItem)
         let animationMenu = NSMenu(title: "Animation")
         animationItem.submenu = animationMenu
 
+        let playPause = NSMenuItem(title: "Play / Pause", action: #selector(togglePlayback), keyEquivalent: " ")
+        playPause.keyEquivalentModifierMask = []
+        playPause.target = self
+        animationMenu.addItem(playPause)
+
+        let stepBackwardItem = NSMenuItem(title: "Step Backward", action: #selector(stepBackward), keyEquivalent: "")
+        stepBackwardItem.target = self
+        animationMenu.addItem(stepBackwardItem)
+
+        let stepForwardItem = NSMenuItem(title: "Step Forward", action: #selector(stepForward), keyEquivalent: "")
+        stepForwardItem.target = self
+        animationMenu.addItem(stepForwardItem)
+
+        let start = NSMenuItem(title: "Go to Start", action: #selector(jumpToStart), keyEquivalent: "")
+        start.target = self
+        animationMenu.addItem(start)
+
+        let end = NSMenuItem(title: "Go to End", action: #selector(jumpToEnd), keyEquivalent: "")
+        end.target = self
+        animationMenu.addItem(end)
+
+        animationMenu.addItem(.separator())
+
         let addKey = NSMenuItem(title: "Add Key", action: #selector(addKeyframeAction), keyEquivalent: "k")
+        addKey.keyEquivalentModifierMask = [.command]
         addKey.target = self
         animationMenu.addItem(addKey)
 
         let capturePose = NSMenuItem(title: "Capture Pose", action: #selector(capturePoseAction), keyEquivalent: "p")
+        capturePose.keyEquivalentModifierMask = [.command, .shift]
         capturePose.target = self
         animationMenu.addItem(capturePose)
 
@@ -386,13 +518,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         ease.target = self
         animationMenu.addItem(ease)
 
+        let windowItem = NSMenuItem()
+        mainMenu.addItem(windowItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowItem.submenu = windowMenu
+
+        let minimize = NSMenuItem(
+            title: "Minimize",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        windowMenu.addItem(minimize)
+
+        let zoom = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(zoom)
+
         NSApplication.shared.mainMenu = mainMenu
     }
 
     // MARK: - Window
 
     private func buildWindow(device: MTLDevice, renderer: MetalRenderer, document: SceneDocument) {
-        // Top toolbar: file actions, key controls, camera, mode, interpolation, title
+        // Keep frequent actions compact so the toolbar fits laptop widths.
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
         toolbar.alignment = .centerY
@@ -400,25 +547,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         toolbar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
-        func toolButton(_ title: String, _ action: Selector) -> NSButton {
-            let button = NSButton(title: title, target: self, action: action)
+        func toolButton(_ title: String, symbol: String, _ action: Selector) -> NSButton {
+            let button = NSButton(title: "", target: self, action: action)
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            button.imagePosition = .imageOnly
             button.bezelStyle = .rounded
             button.controlSize = .small
-            button.font = NSFont.systemFont(ofSize: 11)
+            button.toolTip = title
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
             return button
         }
 
-        let openButton = toolButton("Open…", #selector(openScene))
-        let saveButton = toolButton("Save", #selector(saveScene))
-        let addKeyButton = toolButton("Add Key", #selector(addKeyframeAction))
-        let removeKeyButton = toolButton("Remove Key", #selector(removeKeyframeAction))
-        let capturePoseButton = toolButton("Capture Pose", #selector(capturePoseAction))
-        let clearButton = toolButton("Clear Timeline", #selector(clearTimelineAction))
-        let cameraButton = toolButton("Camera", #selector(toggleCameraView))
+        func divider() -> NSView {
+            let line = NSView()
+            line.wantsLayer = true
+            line.layer?.backgroundColor = NSColor.separatorColor.cgColor
+            line.widthAnchor.constraint(equalToConstant: 1).isActive = true
+            line.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            return line
+        }
+
+        let openButton = toolButton("Open Scene", symbol: "folder", #selector(openScene))
+        let saveButton = toolButton("Save", symbol: "square.and.arrow.down", #selector(saveScene))
+
+        let previousShotButton = toolButton("Previous Shot", symbol: "chevron.left", #selector(previousShot))
+        self.previousShotButton = previousShotButton
+        let nextShotButton = toolButton("Next Shot", symbol: "chevron.right", #selector(nextShot))
+        self.nextShotButton = nextShotButton
+        let shotPositionLabel = NSTextField(labelWithString: "Standalone Scene")
+        shotPositionLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        shotPositionLabel.textColor = .secondaryLabelColor
+        shotPositionLabel.lineBreakMode = .byTruncatingMiddle
+        shotPositionLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 130).isActive = true
+        self.shotPositionLabel = shotPositionLabel
+
+        let addKeyButton = toolButton("Add Key", symbol: "plus", #selector(addKeyframeAction))
+        let removeKeyButton = toolButton("Remove Key", symbol: "minus", #selector(removeKeyframeAction))
+        let capturePoseButton = toolButton("Capture Pose", symbol: "figure.stand", #selector(capturePoseAction))
+        let cameraButton = toolButton("Look Through Shot Camera", symbol: "camera", #selector(toggleCameraView))
         cameraButton.setButtonType(.pushOnPushOff)
         self.cameraButton = cameraButton
-        let frameShotButton = toolButton("Frame Shot", #selector(frameShotAction))
-        let checkUpdatesButton = toolButton("Check Updates", #selector(checkForUpdatesAction))
+        let frameShotButton = toolButton("Frame Shot Camera from View", symbol: "viewfinder", #selector(frameShotAction))
+        let renderFrameButton = toolButton("Render Current Frame", symbol: "photo", #selector(renderCurrentFrame))
+        let renderRangeButton = toolButton("Render Current Shot Range", symbol: "film", #selector(renderCurrentShotSequence))
 
         let modeControl = NSSegmentedControl(
             labels: ["Select", "Move", "Rotate"],
@@ -431,17 +602,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         modeControl.font = NSFont.systemFont(ofSize: 11)
         self.modeControl = modeControl
 
-        let interpolationLabel = NSTextField(labelWithString: "Interpolation")
-        interpolationLabel.font = NSFont.systemFont(ofSize: 11)
-        interpolationLabel.textColor = .secondaryLabelColor
         let interpolationPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         interpolationPopup.controlSize = .small
         interpolationPopup.font = NSFont.systemFont(ofSize: 11)
+        interpolationPopup.toolTip = "Keyframe interpolation"
         interpolationPopup.addItems(withTitles: KeyInterpolation.allCases.map(\.displayName))
         interpolationPopup.selectItem(at: KeyInterpolation.allCases.firstIndex(of: preferredInterpolation) ?? 0)
         interpolationPopup.target = self
         interpolationPopup.action = #selector(interpolationChanged(_:))
-        interpolationPopup.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        interpolationPopup.widthAnchor.constraint(equalToConstant: 112).isActive = true
         self.interpolationPopup = interpolationPopup
 
         let titleLabel = NSTextField(labelWithString: "")
@@ -460,18 +629,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         toolbar.addArrangedSubview(openButton)
         toolbar.addArrangedSubview(saveButton)
+        toolbar.addArrangedSubview(divider())
+        toolbar.addArrangedSubview(previousShotButton)
+        toolbar.addArrangedSubview(shotPositionLabel)
+        toolbar.addArrangedSubview(nextShotButton)
+        toolbar.addArrangedSubview(divider())
         toolbar.addArrangedSubview(addKeyButton)
         toolbar.addArrangedSubview(removeKeyButton)
         toolbar.addArrangedSubview(capturePoseButton)
-        toolbar.addArrangedSubview(clearButton)
+        toolbar.addArrangedSubview(divider())
+        toolbar.addArrangedSubview(modeControl)
+        toolbar.addArrangedSubview(divider())
         toolbar.addArrangedSubview(cameraButton)
         toolbar.addArrangedSubview(frameShotButton)
-        toolbar.addArrangedSubview(checkUpdatesButton)
-        toolbar.addArrangedSubview(modeControl)
-        toolbar.addArrangedSubview(interpolationLabel)
+        toolbar.addArrangedSubview(divider())
+        toolbar.addArrangedSubview(renderFrameButton)
+        toolbar.addArrangedSubview(renderRangeButton)
+        toolbar.addArrangedSubview(divider())
         toolbar.addArrangedSubview(interpolationPopup)
         toolbar.addArrangedSubview(titleLabel)
         toolbar.addArrangedSubview(versionLabel)
+        updateProjectToolbarState()
 
         // Sidebar
         let panel = SceneEditorPanel()
@@ -784,7 +962,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         camera = makeOrbitCamera(doc: evaluated, base: base)
         lookThroughCamera = false
         cameraButton?.state = .off
-        cameraButton?.title = "Camera"
+        cameraButton?.toolTip = "Look Through Shot Camera"
+        cameraViewMenuItem?.state = .off
         undoHistory.clear()
         isDirty = false
         editorPanel?.skeletons = base.skeletons
@@ -894,6 +1073,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         window?.isDocumentEdited = isDirty
         titleLabel?.stringValue = "\(displayName) · \(fileName) · \(doc.objects.count) objects\(dirtyMark)"
         versionLabel?.stringValue = "v\(ToonStudioVersion.version)"
+        updateProjectToolbarState()
+    }
+
+    private func updateProjectToolbarState() {
+        guard let project = episodeProject,
+              let activeShotID = activeShotID,
+              let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
+            shotPositionLabel?.stringValue = "Standalone Scene"
+            shotPositionLabel?.toolTip = "This scene is not part of an episode project"
+            previousShotButton?.isEnabled = false
+            nextShotButton?.isEnabled = false
+            return
+        }
+
+        let shot = project.shots[index]
+        shotPositionLabel?.stringValue = "\(index + 1) of \(project.shots.count): \(shot.name)"
+        shotPositionLabel?.toolTip = "\(project.name) — \(shot.name)"
+        previousShotButton?.isEnabled = index > 0
+        nextShotButton?.isEnabled = index + 1 < project.shots.count
     }
 
     private func selectedTargetID() -> UUID? {
@@ -1470,7 +1668,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     @objc private func toggleCameraView() {
         lookThroughCamera.toggle()
         cameraButton?.state = lookThroughCamera ? .on : .off
-        cameraButton?.title = lookThroughCamera ? "Free View" : "Camera"
+        cameraButton?.toolTip = lookThroughCamera ? "Return to Free View" : "Look Through Shot Camera"
+        cameraViewMenuItem?.state = lookThroughCamera ? .on : .off
         renderView?.needsDisplay = true
         statusMessage(lookThroughCamera ? "Looking through the shot camera" : "Free view")
     }
@@ -2067,6 +2266,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             .appendingPathComponent("out", isDirectory: true)
     }
 
+    @objc private func showRenderOutputFolder() {
+        let outputURL = renderOutputDirectory()
+        do {
+            try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
+        } catch {
+            statusMessage("Could not create output folder: \(error.localizedDescription)", isError: true)
+            return
+        }
+        guard NSWorkspace.shared.open(outputURL) else {
+            statusMessage("Could not open output folder: \(outputURL.path)", isError: true)
+            return
+        }
+        statusMessage("Opened output folder")
+    }
+
     @objc private func renderCurrentFrame() {
         guard let animated = animatedScene(), let renderer = renderer,
               let doc = document, let base = baseScene else { return }
@@ -2094,10 +2308,252 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
     }
 
+    @objc private func renderCurrentShotSequence() {
+        guard let document = document else { return }
+        if episodeProject != nil, !storeActiveShotInProject() {
+            statusMessage("Could not save the active shot into the episode project.", isError: true)
+            return
+        }
+        let shotName = episodeProject?.shots.first(where: { $0.id == activeShotID })?.name ?? document.name
+        startRenderQueue(
+            shots: [RenderQueueShot(name: shotName, document: document, sourceURL: currentSceneURL)]
+        )
+    }
+
+    @objc private func renderAllProjectShots() {
+        guard episodeProject != nil,
+              currentSceneURL != nil,
+              storeActiveShotInProject(),
+              let project = episodeProject else {
+            statusMessage("Open or create an episode project to render all shots.", isError: true)
+            return
+        }
+        let shots = project.shots.map {
+            RenderQueueShot(name: $0.name, document: $0.sceneDocument, sourceURL: currentSceneURL)
+        }
+        startRenderQueue(shots: shots)
+    }
+
+    private func startRenderQueue(shots: [RenderQueueShot]) {
+        guard renderQueueCancellation == nil else {
+            statusMessage("A render queue is already running.", isError: true)
+            return
+        }
+        guard !shots.isEmpty, let totalFrames = renderQueueFrameCount(shots) else {
+            statusMessage("The render range is empty or too large.", isError: true)
+            return
+        }
+
+        let outputRoot = renderOutputDirectory()
+            .appendingPathComponent("renders-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+        } catch {
+            presentError("Could not create render output folder", error.localizedDescription)
+            return
+        }
+
+        let token = RenderQueueCancellationToken()
+        renderQueueCancellation = token
+        showRenderQueueProgress(totalFrames: totalFrames, outputRoot: outputRoot)
+        let animate = options.animationEnabled
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var completedFrames = 0
+            var failureMessage: String?
+
+            for (shotIndex, shot) in shots.enumerated() {
+                if token.isCancelled { break }
+                do {
+                    let base = try shot.document.loadBaseScene(relativeTo: shot.sourceURL)
+                    let timeline = Timeline(
+                        fps: shot.document.fps,
+                        startFrame: shot.document.startFrame,
+                        endFrame: shot.document.endFrame,
+                        currentFrame: shot.document.startFrame,
+                        stepSize: shot.document.stepSize,
+                        stepOffset: shot.document.stepOffset
+                    )
+                    let firstDocument = shot.document.evaluated(atFrame: timeline.steppedCurrentFrame)
+                    let firstScene = firstDocument.makeScene(base: base)
+                    let exporter = try FrameSequenceExporter(
+                        scene: firstScene,
+                        settings: firstDocument.renderSettings
+                    )
+                    let shotDirectory = outputRoot.appendingPathComponent(
+                        String(format: "shot_%02ld", shotIndex + 1),
+                        isDirectory: true
+                    )
+                    let shotAnimator = StopMotionAnimator(
+                        enabled: animate && shot.document.animationEnabled
+                    )
+
+                    var frame = shot.document.startFrame
+                    while true {
+                        if token.isCancelled { break }
+
+                        let poseFrame = timeline.steppedFrame(forFrame: frame)
+                        let evaluated = shot.document.evaluated(atFrame: poseFrame)
+                        var renderScene = evaluated.makeScene(base: base)
+                        if evaluated.animationEnabled && animate {
+                            renderScene = shotAnimator.animatedScene(
+                                renderScene,
+                                time: timeline.steppedTime(forFrame: frame)
+                            )
+                        }
+                        let outputURL = shotDirectory.appendingPathComponent(
+                            String(format: "frame_%04ld.png", frame)
+                        )
+                        _ = try autoreleasepool {
+                            try exporter.writePNG(
+                                scene: renderScene,
+                                camera: evaluated.shotCamera(sceneCenter: base.bounds.center),
+                                width: evaluated.width,
+                                height: evaluated.height,
+                                to: outputURL,
+                                settings: evaluated.renderSettings,
+                                updateMeshes: !evaluated.sceneCharacters.isEmpty
+                            )
+                        }
+
+                        completedFrames += 1
+                        let completed = completedFrames
+                        let shotLabel = shot.name
+                        let renderedFrame = frame
+                        DispatchQueue.main.async {
+                            self?.updateRenderQueueProgress(
+                                completed: completed,
+                                total: totalFrames,
+                                shot: shotLabel,
+                                frame: renderedFrame
+                            )
+                        }
+
+                        if frame == shot.document.endFrame { break }
+                        frame += 1
+                    }
+                } catch {
+                    failureMessage = "Shot '\(shot.name)' failed: \(error.localizedDescription)"
+                    break
+                }
+            }
+
+            let cancelled = token.isCancelled
+            let completed = completedFrames
+            DispatchQueue.main.async {
+                self?.finishRenderQueue(
+                    outputRoot: outputRoot,
+                    completedFrames: completed,
+                    cancelled: cancelled,
+                    failureMessage: failureMessage
+                )
+            }
+        }
+    }
+
+    private func renderQueueFrameCount(_ shots: [RenderQueueShot]) -> Int? {
+        var total = 0
+        for shot in shots {
+            let difference = shot.document.endFrame.subtractingReportingOverflow(shot.document.startFrame)
+            guard !difference.overflow, difference.partialValue >= 0 else { return nil }
+            let count = difference.partialValue.addingReportingOverflow(1)
+            guard !count.overflow else { return nil }
+            let newTotal = total.addingReportingOverflow(count.partialValue)
+            guard !newTotal.overflow else { return nil }
+            total = newTotal.partialValue
+        }
+        return total
+    }
+
+    private func showRenderQueueProgress(totalFrames: Int, outputRoot: URL) {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 128),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Render Queue"
+        panel.isReleasedWhenClosed = false
+
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 128))
+        let status = NSTextField(labelWithString: "Preparing \(totalFrames) frames…")
+        status.frame = NSRect(x: 20, y: 82, width: 400, height: 20)
+        status.lineBreakMode = .byTruncatingMiddle
+
+        let progress = NSProgressIndicator(frame: NSRect(x: 20, y: 52, width: 400, height: 16))
+        progress.minValue = 0
+        progress.maxValue = Double(totalFrames)
+        progress.doubleValue = 0
+        progress.isIndeterminate = false
+        progress.style = .bar
+
+        let destination = NSTextField(labelWithString: outputRoot.path)
+        destination.frame = NSRect(x: 20, y: 25, width: 310, height: 18)
+        destination.font = NSFont.systemFont(ofSize: 10)
+        destination.textColor = .secondaryLabelColor
+        destination.lineBreakMode = .byTruncatingMiddle
+
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelRenderQueue))
+        cancel.bezelStyle = .rounded
+        cancel.frame = NSRect(x: 342, y: 18, width: 78, height: 30)
+
+        content.addSubview(status)
+        content.addSubview(progress)
+        content.addSubview(destination)
+        content.addSubview(cancel)
+        panel.contentView = content
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+
+        renderQueueWindow = panel
+        renderQueueStatus = status
+        renderQueueProgress = progress
+        renderQueueCancelButton = cancel
+    }
+
+    private func updateRenderQueueProgress(completed: Int, total: Int, shot: String, frame: Int) {
+        renderQueueProgress?.doubleValue = Double(completed)
+        renderQueueStatus?.stringValue = "\(shot) — frame \(frame) (\(completed) of \(total))"
+    }
+
+    @objc private func cancelRenderQueue() {
+        guard let cancellation = renderQueueCancellation else { return }
+        cancellation.cancel()
+        renderQueueCancelButton?.isEnabled = false
+        renderQueueCancelButton?.title = "Cancelling…"
+        renderQueueStatus?.stringValue = "Cancelling after the current frame…"
+    }
+
+    private func finishRenderQueue(
+        outputRoot: URL,
+        completedFrames: Int,
+        cancelled: Bool,
+        failureMessage: String?
+    ) {
+        renderQueueWindow?.close()
+        renderQueueWindow = nil
+        renderQueueStatus = nil
+        renderQueueProgress = nil
+        renderQueueCancelButton = nil
+        renderQueueCancellation = nil
+
+        if let failureMessage = failureMessage {
+            statusMessage(failureMessage, isError: true)
+            presentError("Render queue failed", failureMessage)
+        } else if cancelled {
+            statusMessage("Render queue cancelled after \(completedFrames) frames. Output: \(outputRoot.path)")
+        } else {
+            statusMessage("Rendered \(completedFrames) frames to \(outputRoot.path)")
+        }
+    }
+
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             if self.window?.firstResponder is NSTextView {
+                return event
+            }
+            if !event.modifierFlags.intersection([.command, .option]).isEmpty {
                 return event
             }
             switch event.keyCode {

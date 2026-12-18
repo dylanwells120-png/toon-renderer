@@ -45,7 +45,23 @@ public enum FrameExporter {
         to url: URL,
         settings: RenderSettings = RenderSettings()
     ) throws -> URL {
-        let image = try renderImage(scene: scene, camera: camera, width: width, height: height, settings: settings)
+        let exporter = try FrameSequenceExporter(scene: scene, settings: settings)
+        return try exporter.writePNG(scene: scene, camera: camera, width: width, height: height, to: url)
+    }
+
+    /// Renders one frame off-screen and returns it as an sRGB `CGImage`.
+    public static func renderImage(
+        scene: Scene,
+        camera: OrbitCamera,
+        width: Int,
+        height: Int,
+        settings: RenderSettings = RenderSettings()
+    ) throws -> CGImage {
+        let exporter = try FrameSequenceExporter(scene: scene, settings: settings)
+        return try exporter.renderImage(scene: scene, camera: camera, width: width, height: height)
+    }
+
+    fileprivate static func writePNG(_ image: CGImage, to url: URL) throws -> URL {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let destination = CGImageDestinationCreateWithURL(
@@ -62,32 +78,90 @@ public enum FrameExporter {
         }
         return url
     }
+}
 
-    /// Renders one frame off-screen and returns it as an sRGB `CGImage`.
-    public static func renderImage(
+/// Reuses a Metal renderer and export target while writing a frame sequence.
+public final class FrameSequenceExporter {
+    private let device: MTLDevice
+    private let renderer: MetalRenderer
+    private let commandQueue: MTLCommandQueue
+    private var colorTexture: MTLTexture?
+    private var targetWidth = 0
+    private var targetHeight = 0
+
+    public init(scene: Scene, settings: RenderSettings = RenderSettings()) throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw FrameExportError.noMetalDevice
+        }
+        guard let commandQueue = device.makeCommandQueue() else {
+            throw FrameExportError.commandBufferFailed("could not create a command queue")
+        }
+        self.device = device
+        self.commandQueue = commandQueue
+        self.renderer = try MetalRenderer(device: device, scene: scene, settings: settings)
+    }
+
+    /// Renders a frame and writes it as an sRGB PNG. Set `updateMeshes` when
+    /// CPU-deformed mesh vertices changed since the preceding frame.
+    @discardableResult
+    public func writePNG(
         scene: Scene,
         camera: OrbitCamera,
         width: Int,
         height: Int,
-        settings: RenderSettings = RenderSettings()
+        to url: URL,
+        settings: RenderSettings? = nil,
+        updateMeshes: Bool = false
+    ) throws -> URL {
+        let image = try renderImage(
+            scene: scene,
+            camera: camera,
+            width: width,
+            height: height,
+            settings: settings,
+            updateMeshes: updateMeshes
+        )
+        return try FrameExporter.writePNG(image, to: url)
+    }
+
+    /// Renders one frame off-screen and returns it as an sRGB `CGImage`.
+    public func renderImage(
+        scene: Scene,
+        camera: OrbitCamera,
+        width: Int,
+        height: Int,
+        settings: RenderSettings? = nil,
+        updateMeshes: Bool = false
     ) throws -> CGImage {
         guard width > 0, height > 0, width <= 16384, height <= 16384 else {
             throw FrameExportError.invalidSize
         }
-        guard let device = MTLCreateSystemDefaultDevice() else {
-            throw FrameExportError.noMetalDevice
-        }
-        let renderer = try MetalRenderer(device: device, scene: scene, settings: settings)
 
-        let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: renderer.colorPixelFormat,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
-        colorDescriptor.usage = [.renderTarget]
-        colorDescriptor.storageMode = .shared
-        guard let colorTexture = device.makeTexture(descriptor: colorDescriptor) else {
+        renderer.scene = scene
+        if let settings = settings {
+            renderer.settings = settings
+        }
+        if updateMeshes {
+            try renderer.updateMeshes(scene.meshes)
+        }
+
+        if colorTexture == nil || targetWidth != width || targetHeight != height {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: renderer.colorPixelFormat,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            descriptor.usage = [.renderTarget]
+            descriptor.storageMode = .shared
+            guard let texture = device.makeTexture(descriptor: descriptor) else {
+                throw FrameExportError.textureCreationFailed
+            }
+            colorTexture = texture
+            targetWidth = width
+            targetHeight = height
+        }
+        guard let colorTexture = colorTexture else {
             throw FrameExportError.textureCreationFailed
         }
 
@@ -97,8 +171,7 @@ public enum FrameExporter {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = renderer.clearColor
 
-        guard let queue = device.makeCommandQueue(),
-              let commandBuffer = queue.makeCommandBuffer() else {
+        guard let commandBuffer = commandQueue.makeCommandBuffer() else {
             throw FrameExportError.commandBufferFailed("could not create a command queue")
         }
         do {
@@ -120,8 +193,6 @@ public enum FrameExporter {
             throw FrameExportError.commandBufferFailed(detail)
         }
 
-        // The color texture is bgra8Unorm with shared storage, so its bytes
-        // can be read directly on Apple Silicon.
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
         pixels.withUnsafeMutableBytes { rawBuffer in

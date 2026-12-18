@@ -39,8 +39,8 @@ used. The app works from Finder.
 
 ### Updates
 
-- **App menu > Check for Updates…** (or the **Check Updates** button in the
-  window) runs the bundled `update.sh` helper. It pulls the latest `main` from
+- **App menu > Check for Updates…** runs the bundled `update.sh` helper. It
+  pulls the latest `main` from
   GitHub into `~/Developer/toon-renderer` (cloning it there if missing), builds
   the release app, swaps the bundle in `~/Applications` and opens the new
   version. A small sheet shows "Updating…"; an alert shows "Already up to
@@ -120,15 +120,23 @@ swift build -c release
 | Space            | Play / pause the timeline                         |
 | Left / Right     | Step one frame back / forward                     |
 | R                | Render the current frame to `out/frame_<n>.png`   |
-| "Reset View"     | Go back to the scene camera (or first view)       |
+| Cmd+R            | Render the current frame                          |
+| Cmd+Shift+R      | Render the current shot's PNG range               |
+| Cmd+Option+Shift+R | Render every project shot's PNG range            |
+| View > Reset Free View | Restore the scene's default orbit camera    |
+
+The compact toolbar has Open/Save, previous/next shot, keyframe and pose
+controls, transform mode, camera view, framing, and render shortcuts. Menus
+provide the same shot navigation and rendering actions, plus project,
+animation, and view commands. **Render > Show Output Folder** opens the
+destination in Finder.
 
 Notes:
 
 - The window starts at the scene camera's position and direction, so the
   first view matches the PNG export.
-- "Render Frame" and the `R` key write to `out/` inside the folder you started
-  the app from. Start it from the project root (`swift run ToonRenderer`) so
-  files land in this project's `out/` folder.
+- "Render Frame" and the `R` key write to `out/` beside the saved scene or
+  project, or in the launch folder if the scene is unsaved.
 - The window uses the window's aspect ratio. The PNG uses the `--width` and
   `--height` aspect ratio (16:9 by default, like the film).
 - To make "Render Frame" write 1920x1080, the app re-renders off-screen with
@@ -273,6 +281,22 @@ when moving or backing up an episode. Scene state is embedded and project saves
 are atomic. Shot order is insertion order; a visual shot browser, drag
 reordering, and copying shots between projects are not implemented yet.
 
+Use **Render → Render Current Shot Range…** for the active shot, or
+**Render → Render All Project Shots…** for the episode. PNG frames render
+serially in the background with progress and cancellation. Each run writes to
+a new `out/renders-<id>/` folder, with frames grouped under `shot_01/`,
+`shot_02/`, and so on. Cancelling leaves completed frames in that folder; the
+queue does not yet resume an earlier run.
+
+## Render sequences
+
+The queue renders each shot's inclusive start-to-end frame range using its
+timeline stepping, keyframes, camera, render settings, rig poses, and enabled
+procedural stop-motion motion. It reuses the Metal renderer for each shot and
+updates progress after every saved PNG. A failure is reported with the shot
+name and error, and leaves completed frames available. Video encoding, audio,
+and resume support are not implemented yet.
+
 ## Project layout
 
 ```
@@ -400,10 +424,13 @@ and builds do not verify runtime shader compilation or sustained performance):
    and the pose changes on twos (12 fps).
 5. Click "Render Frame". `out/frame_0000.png` appears. Open it: it should
    match the window (16:9 framing, 1920x1080, same colors).
-6. Run the command line exports above and open the PNGs.
-7. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
+6. Render a short shot range and verify the numbered PNGs appear under the
+   reported `out/renders-<id>/shot_01/` folder. Cancel a longer range and check
+   that completed frames remain on disk.
+7. Run the command line exports above and open the PNGs.
+8. `swift run ToonRenderer --glb samples/toon_sample.glb --style toon` shows
    the old cel + outline look.
-8. Optional: run the Blender script and load the exported `.glb`.
+9. Optional: run the Blender script and load the exported `.glb`.
 
 ## What was verified, and what was not
 
@@ -426,5 +453,5 @@ checks above.
   shapes (spheres, organic sculpts) look best.
 - GLB import reads only the first perspective camera in the file (additional
   cameras can be created in the editor).
-- PNG export is single-frame only; there is no image-sequence, render-queue,
-  video, or audio workflow yet.
+- Video and audio export, render resume, output playback, and sequence
+  thumbnails are not implemented yet.
