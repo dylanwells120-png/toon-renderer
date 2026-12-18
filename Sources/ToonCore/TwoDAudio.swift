@@ -1139,3 +1139,22 @@ extension TwoDAnimationDocument {
         }
     }
 }
+
+/// User preference for the 2D window's collapsible audio panel.
+/// Hidden/shown state survives launches; audio data itself is untouched.
+public enum TwoDAudioPanelPreferences {
+    public static let visibleKey = "toon.2d.audioPanelVisible"
+
+    public static func isVisible(
+        in defaults: UserDefaults = .standard
+    ) -> Bool {
+        if defaults.object(forKey: visibleKey) == nil { return true }
+        return defaults.bool(forKey: visibleKey)
+    }
+
+    public static func setVisible(
+        _ visible: Bool, in defaults: UserDefaults = .standard
+    ) {
+        defaults.set(visible, forKey: visibleKey)
+    }
+}

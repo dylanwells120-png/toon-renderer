@@ -1177,6 +1177,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         resetViewItem.target = self
         viewMenu.addItem(resetViewItem)
 
+        viewMenu.addItem(.separator())
+
+        let audioPanelItem = NSMenuItem(
+            title: "Toggle 2D Audio Panel",
+            action: #selector(toggleTwoDAudioPanel),
+            keyEquivalent: ""
+        )
+        audioPanelItem.target = self
+        viewMenu.addItem(audioPanelItem)
+
         let animationItem = NSMenuItem()
         mainMenu.addItem(animationItem)
         let animationMenu = NSMenu(title: "Animation")
@@ -3065,6 +3075,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
 
     /// Help ▸ AI Copilot: opens the panel in the 2D window, starting a
     /// 2D production from the template when none is open yet.
+    @objc private func toggleTwoDAudioPanel() {
+        guard let twoDAnimationWindow else {
+            NSSound.beep()
+            return
+        }
+        twoDAnimationWindow.toggleAudioPanel()
+    }
+
     @objc private func showCopilotPanel() {
         if let editor = twoDAnimationWindow {
             editor.bringToFront()

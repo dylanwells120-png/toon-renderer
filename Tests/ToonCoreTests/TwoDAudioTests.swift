@@ -608,4 +608,15 @@ final class TwoDAudioTests: XCTestCase {
             tool: "studio_2d_audio_add_marker",
             arguments: ["name": "late", "frame": 9999]))
     }
+
+    func testAudioPanelVisibilityPreferenceDefaultsShownAndRoundTrips() {
+        let suite = "TwoDAudioPanelPrefs-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(TwoDAudioPanelPreferences.isVisible(in: defaults))
+        TwoDAudioPanelPreferences.setVisible(false, in: defaults)
+        XCTAssertFalse(TwoDAudioPanelPreferences.isVisible(in: defaults))
+        TwoDAudioPanelPreferences.setVisible(true, in: defaults)
+        XCTAssertTrue(TwoDAudioPanelPreferences.isVisible(in: defaults))
+    }
 }
