@@ -1326,6 +1326,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         )
         shadersWindow.target = self
         windowMenu.addItem(shadersWindow)
+        let puppetWindowItem = NSMenuItem(
+            title: "Puppet Creator…",
+            action: #selector(showPuppetWindow),
+            keyEquivalent: ""
+        )
+        puppetWindowItem.target = self
+        windowMenu.addItem(puppetWindowItem)
         windowMenu.addItem(.separator())
 
         let minimize = NSMenuItem(
@@ -3165,6 +3172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             return
         }
         twoDAnimationWindow.showShaders()
+    }
+
+    @objc private func showPuppetWindow() {
+        guard let twoDAnimationWindow else {
+            NSSound.beep()
+            return
+        }
+        twoDAnimationWindow.showPuppet()
     }
 
     @objc private func showCopilotPanel() {

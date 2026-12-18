@@ -225,6 +225,22 @@ public enum StudioGuide {
             """
         ),
         Section(
+            title: "Puppet Creator: 2D rigging, IK, poses, walk cycles",
+            body: """
+            Open Window > Puppet Creator… or the figure icon in the 2D toolbar. A puppet is a bone rig bound to cutout layers: rig once, then pose dialogue and reaction shots in minutes instead of redrawing cels. The window fits the screen and scrolls; every control has a hover label.
+
+            - Create Puppet From Layers builds bones from your cutout/drawing layers. Name parts "Upper Arm L", "Forearm R", "Hair", "Mouth (switch)", "Blink (switch)" and roles, arm/leg IK chains and the face rig wire themselves. Add Kai Sample Puppet loads the built-in Kai rig (dark hair, olive jacket) with pose library and a baked walk.
+            - Bones list shows the hierarchy. Select a bone to set its role, pivot X/Y, mesh-deform Bend (raster parts warp as the bone rotates so elbows bend, not hinge), and Secondary spring motion for hair/clothes (stiffness/damping).
+            - Pose at Playhead: drag the selected bone rotation and root offset; edits key the pose at the playhead and bake that frame live on canvas. IK: pick a chain, set target X/Y, Solve IK; Flip Pole chooses which way the elbow/knee bends.
+            - Face rig: mouth viseme (closed/half/open/wide/round switch), Blink, Brow and Head Turn sliders key with the pose.
+            - Pose Library: Save Pose by name, Apply Pose, or Blend With Current. Key Pose at Playhead with easing; poses hold on twos.
+            - Animation: Generate Walk or Run keys a full cycle (counter-swing arms, knee bend, bob, lean). Idle breathing/blink and spring secondary motion add life at bake time; toggle them off for exact holds.
+            - Bake Range writes ordinary transform/switch keyframes on twos (or ones) so canvas, preview and export agree. Convert to Cels stamps editable drawings on twos — redraw smears and hero holds by hand.
+            - Puppet Library: Export/Import .toonpuppet files to reuse Kai, Mara or your own rigs across scenes (ids remap on import, so importing twice is safe).
+            - MCP tools: studio_2d_puppet_list, studio_2d_puppet_create, studio_2d_puppet_pose, studio_2d_puppet_ik, studio_2d_puppet_walk and studio_2d_puppet_bake.
+            """
+        ),
+        Section(
             title: "AI control (MCP)",
             body: """
             Toon Studio has an MCP server, so an AI assistant can drive the studio: create/open/save 2D scenes, draw shapes and textured brush strokes, import images/video/sheets as cels, add mirror lag, set timing, camera, look and shader stacks, build whole scenes in one call, and export celpack/movie. Tool names look like studio_2d_open, studio_2d_draw, studio_2d_build_scene, studio_2d_import_video, studio_2d_set_camera, studio_2d_set_look, studio_2d_export_movie. Shapes support linear/radial `fill_gradient` stops, `clip_polygon` masks, `smooth` Catmull-Rom curves, and `pressures` for tapered ink outlines — enough for gradient-lit, masked and calligraphic drawn cels without raster imports.

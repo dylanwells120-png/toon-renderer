@@ -1564,6 +1564,14 @@ and builds do not verify runtime shader compilation or sustained performance):
     bloom / speed-lines on a transparent layer draw outside the art,
     and the preview matches canvas and movie export.
 
+34. Puppet Creator (0.37.0): Window > Puppet Creator… opens fully
+    on screen and scrolls at minimum size; Add Kai Sample Puppet,
+    Play the baked walk, drag a bone rotation, solve Arm L IK and
+    Flip Pole, apply/blend library poses, set mouth/blink/brow/head
+    turn, Generate Run, Bake Range on twos, Convert to Cels and
+    redraw one frame, Export/Import a .toonpuppet library file.
+    Preview, canvas and movie export must agree.
+
 ## What was verified, and what was not
 
 The 366 cross-platform `ToonCore` tests pass (including the audio

@@ -26,6 +26,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     var meshSceneImporter: ((URL) -> Bool)?
     private let copilotPanel = CopilotPanelWindow()
     private var shadersWindow: ShadersWindow?
+    private var puppetWindow: PuppetWindow?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
     var hasUnsavedChanges: Bool { isDirty }
@@ -1615,6 +1616,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         if shadersWindow?.isVisible == true {
             shadersWindow?.refresh()
         }
+        if puppetWindow?.isVisible == true {
+            puppetWindow?.refresh()
+        }
     }
 
     private func updateFrameControls() {
@@ -2993,6 +2997,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             lookButton,
             audioToggle,
             makeButton("Shaders — stack 2D anime shaders on the frame or selected layer", symbol: "camera.filters", #selector(showShaders)),
+            makeButton("Puppet Creator — rig, pose, IK, walk cycles and face rig", symbol: "figure.stand", #selector(showPuppet)),
         ]))
         let toolbarBarHeight = toolbar.fittingSize.height + StudioTheme.spacingM * 2
         let toolbarBar = StudioTheme.card(wrapping: toolbar, padding: StudioTheme.spacingM)
@@ -4388,6 +4393,21 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         if let undoBase { recordUndo(undoBase) }
         document = newDocument
         markChanged()
+    }
+
+    @objc func showPuppet() {
+        let panel = puppetWindow ?? PuppetWindow()
+        panel.contextProvider = { [weak self] in
+            guard let self else { return nil }
+            return PuppetWindow.Context(
+                document: document, documentURL: documentURL,
+                selectedLayerID: selectedLayerID, currentFrame: currentFrame)
+        }
+        panel.applyDocument = { [weak self] newDocument, undoBase in
+            self?.applyShaderEdit(newDocument, undoBase: undoBase)
+        }
+        puppetWindow = panel
+        panel.show()
     }
 
     @objc func showCopilot() {

@@ -671,6 +671,46 @@ public enum GlassLungTemplate {
                 "Mask a glow layer by the character silhouette",
             ]
         ),
+        Lesson(
+            id: 24, title: "Puppet rigging: pose Kai without redrawing",
+            goal: "Rig a character once, then pose, walk and lip-sync it in minutes.",
+            detail: "Cel-by-cel is for hero action; dialogue and "
+                + "reaction shots are puppet work. Window \u{25B8} "
+                + "Puppet Creator builds a bone rig from your cutout "
+                + "layers (name parts like 'Upper Arm L', 'Hair', "
+                + "'Mouth (switch)' and roles, IK chains and the face "
+                + "rig wire themselves). Drag bone rotation, solve arm "
+                + "and leg IK to a target (Flip Pole chooses the elbow "
+                + "side), set mouth viseme, blink, brow and head turn, "
+                + "then Key Pose at the playhead — poses hold on twos "
+                + "with easing. Save poses to the library (Wave, Point, "
+                + "Listening, Resolve ship with Kai), blend between "
+                + "them, generate a walk or run cycle, and let idle "
+                + "breathing plus spring hair/clothes add life. Bake "
+                + "Range writes ordinary transform/switch keys; Convert "
+                + "to Cels stamps editable drawings on twos so you can "
+                + "redraw smears and holds by hand. Export the puppet "
+                + "as a .toonpuppet library file and import Kai or Mara "
+                + "into any scene. Puppet for speed, cels for soul: "
+                + "pose on twos, keep the Glass Lung look, and hand-fix "
+                + "the hero frames.",
+            actions: [
+                "Open the Kai puppet practice and press Play: the walk is keyed and baked on twos.",
+                "Window \u{25B8} Puppet Creator: select Upper Arm L, drag rotation, then solve Arm L IK to a target and Flip Pole.",
+                "Apply the Wave pose, blend it 50% with Listening, and Key Pose at the playhead.",
+                "Set mouth to open, tick Blink, raise the brow, turn the head; scrub and watch the face rig.",
+                "Generate Run over 48 frames, Bake Range on twos, then Convert to Cels and redraw one smear frame.",
+                "Export Puppet to a .toonpuppet file; import it into a fresh scene.",
+            ],
+            feature: "Puppet Creator (bones/pivots/roles), IK + pole, face rig, pose library/blend, walk/run generator, idle + spring secondary, mesh bend, bake/convert to cels, puppet library",
+            module: "Pro tools",
+            tryIt: [
+                "Pose Kai listening at the louvers with IK, no redraw",
+                "Blend Wave into Resolve over 12 frames on twos",
+                "Convert a walk to cels and add a hand-drawn smear",
+            ],
+            exampleFile: "tutorial-puppet-rig.toon2d"
+        ),
     ]
 
     /// Saved course progress: which lessons are ticked off. Persisted by

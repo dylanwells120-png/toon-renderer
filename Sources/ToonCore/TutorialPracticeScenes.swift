@@ -459,10 +459,19 @@ public enum TutorialPracticeScenes {
                 audio: audio))
     }
 
+    /// Kai puppet: bone rig + IK + face switches + pose library,
+    /// walk cycle keyed and baked on twos (Lesson 24).
+    public static var puppetPractice: Practice {
+        Practice(
+            id: "tutorial-puppet", title: "Tutorial — Kai Puppet Rig",
+            sampleFile: "tutorial-puppet-rig.toon2d", lessonID: 24,
+            document: TwoDPuppetSample.kaiDocument())
+    }
+
     public static var all: [Practice] {
         [drawingToolsPractice, cutoutRigPractice, switchLipSyncPractice,
          mirrorLagPractice, fxPractice, cameraParallaxPractice,
-         audioMixPractice]
+         audioMixPractice, puppetPractice]
     }
 
     public static func practice(sampleFile: String) -> Practice? {

@@ -59,7 +59,7 @@ final class TutorialCoverageTests: XCTestCase {
     }
 
     func testPracticeScenesValidateAndMatchLessons() throws {
-        XCTAssertEqual(TutorialPracticeScenes.all.count, 7)
+        XCTAssertEqual(TutorialPracticeScenes.all.count, 8)
         for practice in TutorialPracticeScenes.all {
             try practice.document.validate()
             XCTAssertEqual(practice.document.look, .glassLung, practice.id)

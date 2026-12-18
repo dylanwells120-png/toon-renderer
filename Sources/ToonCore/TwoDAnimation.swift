@@ -547,6 +547,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     /// Production reference library (turnarounds, expressions, poses,
     /// costume/environment locks) auto-included in Copilot packages.
     public var references: [ProductionReference]
+    /// 2D puppets: bone rigs bound to cutout layers (0.37.0).
+    public var puppets: [TwoDPuppet]
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -565,7 +567,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         audioFilePath: String? = nil,
         audioTimeline: TwoDAudioTimeline? = nil,
         palette: TwoDPalette = .glassLung,
-        references: [ProductionReference] = []
+        references: [ProductionReference] = [],
+        puppets: [TwoDPuppet] = []
     ) {
         self.version = version
         self.name = name
@@ -592,12 +595,13 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             self.audioTimeline = .standard
         }
         self.references = references
+        self.puppets = puppets
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
         case backgroundColor, palette, layers, cameraKeyframes, look, shaders, paper, audioFilePath
-        case audioTimeline, references
+        case audioTimeline, references, puppets
     }
 
     // Custom decoding so `.toon2d` files written before camera/look
@@ -634,6 +638,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         }
         references = try container.decodeIfPresent(
             [ProductionReference].self, forKey: .references) ?? []
+        puppets = try container.decodeIfPresent(
+            [TwoDPuppet].self, forKey: .puppets) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -662,6 +668,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         try container.encode(audioTimeline, forKey: .audioTimeline)
         if !references.isEmpty {
             try container.encode(references, forKey: .references)
+        }
+        if !puppets.isEmpty {
+            try container.encode(puppets, forKey: .puppets)
         }
     }
 

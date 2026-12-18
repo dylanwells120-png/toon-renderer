@@ -750,3 +750,24 @@ GLB through `studio_import_asset` when a 3D scene is open. Tested with
 unit tests (mocked transport, polling, naming) and a real small job.
 Honest limits: jobs wait in a queue (a few minutes); no remote cancel
 endpoint, so Cancel stops polling only; GLBLoader ignores textures.
+
+## 2D Puppet Creator + rigging (0.37.0, 2026-12-18)
+
+Bone rigs bound to cutout layers (`TwoDPuppet.swift`): part roles
+inferred from layer names, pivots, FK via parented layer transforms,
+two-bone IK with pole flip for arms/legs, mesh-deform bend warp on
+raster parts, face rig (mouth viseme switch, blink, brow, head turn),
+pose library with blend, pose keys held on twos with easing,
+walk/run cycle generator, idle breathing/blink, spring secondary
+motion for hair/clothes, bake range to transform/switch keys,
+convert to editable cels on twos, `.toonpuppet` library export/import
+with id remapping. Kai and Mara sample puppets ship programmatically
+(Kai in the Lesson 24 practice scene `tutorial-puppet-rig.toon2d`
+with Wave/Point/Listening/Resolve poses and a baked walk).
+Puppet Creator window (screen-clamped, scrollable, themed, hover
+labels), toolbar + Window menu entry, MCP tools
+`studio_2d_puppet_list/create/pose/ik/walk/bake`. Tutorial Lesson 24
++ 8 registry features keep coverage at 100%.
+Limits: parts are rigid cutouts with bend warp (no per-vertex skinning
+weights), IK is two-bone only, walk is in-place (root travel is
+keyed by hand), face turn is switch/squash rather than true 3D head.

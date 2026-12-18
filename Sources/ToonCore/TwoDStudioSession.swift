@@ -52,6 +52,9 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_shader_update", "studio_2d_shader_remove",
         "studio_2d_shaders_clear",
         "studio_2d_add_text",
+        "studio_2d_puppet_list", "studio_2d_puppet_create",
+        "studio_2d_puppet_pose", "studio_2d_puppet_ik",
+        "studio_2d_puppet_walk", "studio_2d_puppet_bake",
     ]
 
     /// Adopts a document produced by a platform media step (video/sheet
@@ -161,6 +164,18 @@ public struct TwoDStudioSession: Sendable {
             return try shaderRemove(arguments)
         case "studio_2d_shaders_clear":
             return try shadersClear(arguments)
+        case "studio_2d_puppet_list":
+            return try puppetList()
+        case "studio_2d_puppet_create":
+            return try puppetCreate(arguments)
+        case "studio_2d_puppet_pose":
+            return try puppetPose(arguments)
+        case "studio_2d_puppet_ik":
+            return try puppetIK(arguments)
+        case "studio_2d_puppet_walk":
+            return try puppetWalk(arguments)
+        case "studio_2d_puppet_bake":
+            return try puppetBake(arguments)
         default:
             throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
         }
@@ -2235,6 +2250,656 @@ public struct TwoDStudioSession: Sendable {
         self.document = document
         isDirty = true
         return shaderResult(document, layerID: layerID)
+    }
+
+    // MARK: Puppet rigging (bones / IK / poses / walk / bake)
+    //
+    // A puppet is a bone rig built from the document's character
+    // layers. Puppets, bones and IK chains are addressed by exact
+    // name or UUID (`puppet`/`puppet_id`, bone name/id inside
+    // `bones`, `chain`/`chain_id`); with a single puppet (or chain)
+    // the reference may be omitted. Posing starts from the pose
+    // evaluated at `frame` (on twos unless `on_twos: false`), keys
+    // the result at that frame unless `key: false`, and bakes that
+    // frame to layer keys when `bake: true`.
+
+    private func puppetIndex(
+        _ arguments: [String: Any], in document: TwoDAnimationDocument
+    ) throws -> Int {
+        guard !document.puppets.isEmpty else {
+            throw TwoDSceneBuilderError.invalid(
+                "no puppet exists yet; call studio_2d_puppet_create to build one from the character layers")
+        }
+        guard let reference = Self.string(arguments, "puppet")
+            ?? Self.string(arguments, "puppet_id") else {
+            guard document.puppets.count == 1 else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass puppet (exact name) or puppet_id; puppets: \(document.puppets.map(\.name).joined(separator: ", "))")
+            }
+            return 0
+        }
+        if let id = UUID(uuidString: reference),
+           let index = document.puppets.firstIndex(where: { $0.id == id }) {
+            return index
+        }
+        if let index = document.puppets.firstIndex(where: { $0.name == reference }) {
+            return index
+        }
+        let folded = document.puppets.indices.filter {
+            document.puppets[$0].name.lowercased() == reference.lowercased()
+        }
+        if folded.count == 1 { return folded[0] }
+        throw TwoDSceneBuilderError.invalid(
+            "no puppet named \"\(reference)\"; puppets: \(document.puppets.map(\.name).joined(separator: ", "))")
+    }
+
+    private func puppetBone(
+        _ reference: String, in puppet: TwoDPuppet
+    ) throws -> TwoDPuppetBone {
+        if let id = UUID(uuidString: reference), let bone = puppet.bone(id: id) {
+            return bone
+        }
+        if let bone = puppet.bones.first(where: { $0.name == reference }) {
+            return bone
+        }
+        let folded = puppet.bones.filter {
+            $0.name.lowercased() == reference.lowercased()
+        }
+        if folded.count == 1 { return folded[0] }
+        throw TwoDSceneBuilderError.invalid(
+            "no bone \"\(reference)\" on puppet \"\(puppet.name)\"; bones: \(puppet.bones.map(\.name).joined(separator: ", "))")
+    }
+
+    private func puppetChain(
+        _ arguments: [String: Any], in puppet: TwoDPuppet
+    ) throws -> TwoDPuppetIKChain {
+        guard !puppet.ikChains.isEmpty else {
+            throw TwoDSceneBuilderError.invalid(
+                "puppet \"\(puppet.name)\" has no IK chains; chains are wired from arm/leg layers by studio_2d_puppet_create")
+        }
+        guard let reference = Self.string(arguments, "chain")
+            ?? Self.string(arguments, "chain_id") else {
+            guard puppet.ikChains.count == 1 else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass chain (exact name) or chain_id; chains: \(puppet.ikChains.map(\.name).joined(separator: ", "))")
+            }
+            return puppet.ikChains[0]
+        }
+        if let id = UUID(uuidString: reference),
+           let chain = puppet.ikChains.first(where: { $0.id == id }) {
+            return chain
+        }
+        if let chain = puppet.ikChains.first(where: { $0.name == reference }) {
+            return chain
+        }
+        let folded = puppet.ikChains.filter {
+            $0.name.lowercased() == reference.lowercased()
+        }
+        if folded.count == 1 { return folded[0] }
+        throw TwoDSceneBuilderError.invalid(
+            "no IK chain \"\(reference)\" on puppet \"\(puppet.name)\"; chains: \(puppet.ikChains.map(\.name).joined(separator: ", "))")
+    }
+
+    private static func puppetPoint(_ value: Any?) -> TwoDPoint? {
+        guard let values = value as? [Any], values.count == 2,
+              let x = (values[0] as? NSNumber)?.doubleValue,
+              let y = (values[1] as? NSNumber)?.doubleValue,
+              x.isFinite, y.isFinite else { return nil }
+        return TwoDPoint(Float(x), Float(y))
+    }
+
+    private func requirePuppetFrame(
+        _ frame: Int, in document: TwoDAnimationDocument
+    ) throws {
+        guard (document.startFrame...document.endFrame).contains(frame) else {
+            throw TwoDSceneBuilderError.invalid(
+                "frame \(frame) is outside the document range \(document.startFrame)...\(document.endFrame); extend it with studio_2d_set_timing")
+        }
+    }
+
+    static func puppetPoseDictionary(
+        _ pose: TwoDPuppetPose, puppet: TwoDPuppet
+    ) -> [String: Any] {
+        [
+            "name": pose.name,
+            "root_offset": [Double(pose.rootOffset.x),
+                            Double(pose.rootOffset.y)],
+            "mouth_viseme": pose.mouthViseme as Any? ?? NSNull(),
+            "blink": pose.blink,
+            "brow_raise": Double(pose.browRaise),
+            "head_turn": Double(pose.headTurn),
+            "bones": pose.entries.map { entry in
+                [
+                    "bone_id": entry.boneID.uuidString,
+                    "bone": puppet.bone(id: entry.boneID)?.name
+                        as Any? ?? NSNull(),
+                    "rotation": Double(entry.rotationDegrees),
+                    "offset": [Double(entry.offset.x),
+                               Double(entry.offset.y)],
+                ] as [String: Any]
+            },
+        ]
+    }
+
+    static func puppetDictionary(
+        _ puppet: TwoDPuppet, document: TwoDAnimationDocument
+    ) -> [String: Any] {
+        func layerName(_ id: UUID?) -> Any {
+            id.flatMap { layerID in
+                document.layers.first { $0.id == layerID }?.name
+            } as Any? ?? NSNull()
+        }
+        func boneName(_ id: UUID?) -> Any {
+            id.flatMap { puppet.bone(id: $0)?.name } as Any? ?? NSNull()
+        }
+        return [
+            "id": puppet.id.uuidString,
+            "name": puppet.name,
+            "secondary_enabled": puppet.secondaryEnabled,
+            "idle_enabled": puppet.idleEnabled,
+            "bones": puppet.bones.map { bone in
+                [
+                    "id": bone.id.uuidString,
+                    "name": bone.name,
+                    "parent_id": bone.parentID?.uuidString
+                        as Any? ?? NSNull(),
+                    "parent": boneName(bone.parentID),
+                    "layer_id": bone.layerID?.uuidString
+                        as Any? ?? NSNull(),
+                    "layer": layerName(bone.layerID),
+                    "role": bone.role.rawValue,
+                    "rest_pivot": [Double(bone.restPivot.x),
+                                   Double(bone.restPivot.y)],
+                    "rest_end": [Double(bone.restEnd.x),
+                                 Double(bone.restEnd.y)],
+                    "bend_amount": Double(bone.bendAmount),
+                    "is_secondary": bone.isSecondary,
+                ] as [String: Any]
+            },
+            "ik_chains": puppet.ikChains.map { chain in
+                [
+                    "id": chain.id.uuidString,
+                    "name": chain.name,
+                    "root_bone_id": chain.rootBoneID.uuidString,
+                    "root_bone": boneName(chain.rootBoneID),
+                    "mid_bone_id": chain.midBoneID.uuidString,
+                    "mid_bone": boneName(chain.midBoneID),
+                    "end_bone_id": chain.endBoneID.uuidString,
+                    "end_bone": boneName(chain.endBoneID),
+                    "pole_direction": Double(chain.poleDirection),
+                ] as [String: Any]
+            },
+            "face_rig": [
+                "mouth_switch_layer_id":
+                    puppet.faceRig.mouthSwitchLayerID?.uuidString
+                    as Any? ?? NSNull(),
+                "mouth_switch_layer": layerName(
+                    puppet.faceRig.mouthSwitchLayerID),
+                "mouth_visemes": puppet.faceRig.mouthChildByViseme
+                    .keys.sorted(),
+                "blink_switch_layer_id":
+                    puppet.faceRig.blinkSwitchLayerID?.uuidString
+                    as Any? ?? NSNull(),
+                "blink_switch_layer": layerName(
+                    puppet.faceRig.blinkSwitchLayerID),
+                "blink_states": puppet.faceRig.blinkChildByState
+                    .keys.sorted(),
+                "head_bone": boneName(puppet.faceRig.headBoneID),
+                "brow_bone": boneName(puppet.faceRig.browBoneID),
+            ] as [String: Any],
+            "poses": puppet.poses.map {
+                puppetPoseDictionary($0, puppet: puppet)
+            },
+            "pose_keys": puppet.poseKeyframes
+                .sorted { $0.frame < $1.frame }
+                .map { key in
+                    [
+                        "frame": key.frame,
+                        "interpolation": key.interpolation.rawValue,
+                        "pose_name": key.pose.name,
+                        "root_offset": [Double(key.pose.rootOffset.x),
+                                        Double(key.pose.rootOffset.y)],
+                        "mouth_viseme": key.pose.mouthViseme
+                            as Any? ?? NSNull(),
+                        "blink": key.pose.blink,
+                        "brow_raise": Double(key.pose.browRaise),
+                        "head_turn": Double(key.pose.headTurn),
+                    ] as [String: Any]
+                },
+        ]
+    }
+
+    /// studio_2d_puppet_list: every puppet with its bones, IK
+    /// chains, face rig, saved poses and pose keys.
+    private func puppetList() throws -> [String: Any] {
+        let document = try documentRequired()
+        var result: [String: Any] = [
+            "count": document.puppets.count,
+            "puppets": document.puppets.map {
+                Self.puppetDictionary($0, document: document)
+            },
+        ]
+        if document.puppets.isEmpty {
+            result["note"] = "no puppets yet; call studio_2d_puppet_create to build one from the character layers"
+        }
+        return result
+    }
+
+    /// studio_2d_puppet_create: build a puppet from the document's
+    /// cutout/drawing layers. Optional `name` (default "Puppet",
+    /// uniquified when taken).
+    private mutating func puppetCreate(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        var name = Self.string(arguments, "name") ?? "Puppet"
+        if Self.string(arguments, "name") != nil,
+           document.puppets.contains(where: { $0.name == name }) {
+            throw TwoDSceneBuilderError.invalid(
+                "a puppet named \"\(name)\" already exists; puppet names must be unique for MCP addressing")
+        }
+        if document.puppets.contains(where: { $0.name == name }) {
+            var suffix = 2
+            while document.puppets.contains(
+                where: { $0.name == "\(name) \(suffix)" }) {
+                suffix += 1
+            }
+            name = "\(name) \(suffix)"
+        }
+        guard let created = document.addPuppetFromLayers(name: name) else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not build a puppet from the layers; the document needs cutout/drawing character part layers (head, torso, arms, legs...)")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let puppet = document.puppets.first { $0.id == created.id } ?? created
+        return [
+            "created": true,
+            "puppet_id": puppet.id.uuidString,
+            "name": puppet.name,
+            "puppet": Self.puppetDictionary(puppet, document: document),
+        ]
+    }
+
+    /// Keys `pose` on the puppet at `frame` (unless `key` is false)
+    /// and bakes that single frame to layer keys when `bake` is true.
+    private func keyAndMaybeBakePuppetPose(
+        _ pose: TwoDPuppetPose, puppetIndex index: Int,
+        frame: Int, key: Bool, bake: Bool,
+        interpolation: KeyInterpolation,
+        in document: inout TwoDAnimationDocument
+    ) throws {
+        if key {
+            document.puppets[index].keyPose(
+                pose, atFrame: frame, interpolation: interpolation)
+        }
+        if bake {
+            guard document.bakePuppet(
+                id: document.puppets[index].id,
+                fromFrame: frame, toFrame: frame, step: 1) else {
+                throw TwoDSceneBuilderError.invalid(
+                    "could not bake puppet \"\(document.puppets[index].name)\" at frame \(frame)")
+            }
+        }
+    }
+
+    /// studio_2d_puppet_pose: set bone rotations (degrees) by bone
+    /// name or id — `bones: {bone: degrees}` or
+    /// `bones: [{bone, rotation, offset: [x, y]}]`, also
+    /// `rotations: {bone: degrees}`, `offsets: {bone: [x, y]}` or a
+    /// single `bone` + `rotation` — plus `root_offset: [x, y]`,
+    /// `mouth`/`mouth_viseme` (null or "none" clears), `blink`,
+    /// `brow_raise` (or `brow`), `head_turn`, and the
+    /// `secondary_enabled`/`idle_enabled` flags. Starts from the
+    /// saved pose named by `pose`/`from_pose`, else the pose
+    /// evaluated at `frame` (default start_frame). Keys at `frame`
+    /// unless `key: false`; `bake: true` (or `bake_frame: true`)
+    /// also bakes that frame; `save_as` stores the result in the
+    /// pose library; `interpolation` names the key easing.
+    private mutating func puppetPose(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let index = try puppetIndex(arguments, in: document)
+        var puppet = document.puppets[index]
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        try requirePuppetFrame(frame, in: document)
+        let onTwos = Self.bool(arguments, "on_twos") ?? true
+
+        var pose: TwoDPuppetPose
+        if let poseName = Self.string(arguments, "pose")
+            ?? Self.string(arguments, "from_pose") {
+            guard let saved = puppet.poses.first(
+                where: { $0.name == poseName })
+                ?? puppet.poses.first(
+                    where: { $0.name.lowercased() == poseName.lowercased() })
+            else {
+                throw TwoDSceneBuilderError.invalid(
+                    "no saved pose \"\(poseName)\" on puppet \"\(puppet.name)\"; poses: \(puppet.poses.map(\.name).joined(separator: ", "))")
+            }
+            pose = saved
+        } else {
+            pose = puppet.pose(atFrame: frame, onTwos: onTwos)
+        }
+
+        var edits: [(bone: TwoDPuppetBone, degrees: Double?,
+                     offset: TwoDPoint?)] = []
+        func collect(_ reference: String, _ value: Any) throws {
+            let bone = try puppetBone(reference, in: puppet)
+            if let number = value as? NSNumber {
+                guard number.doubleValue.isFinite else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "rotation for bone \"\(reference)\" must be finite degrees")
+                }
+                edits.append((bone, number.doubleValue, nil))
+            } else if let dict = value as? [String: Any] {
+                let degrees = Self.double(dict, "rotation")
+                    ?? Self.double(dict, "degrees")
+                    ?? Self.double(dict, "rotation_degrees")
+                let offset = Self.puppetPoint(dict["offset"])
+                guard degrees != nil || offset != nil else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "bone \"\(reference)\" needs rotation (degrees) and/or offset [x, y]")
+                }
+                edits.append((bone, degrees, offset))
+            } else {
+                throw TwoDSceneBuilderError.invalid(
+                    "bones entries must be degrees or {rotation, offset}; got an invalid value for \"\(reference)\"")
+            }
+        }
+        if let bones = arguments["bones"] as? [String: Any] {
+            for reference in bones.keys.sorted() {
+                if let value = bones[reference] { try collect(reference, value) }
+            }
+        } else if let bones = arguments["bones"] as? [Any] {
+            for entry in bones {
+                guard let dict = entry as? [String: Any],
+                      let reference = Self.string(dict, "bone")
+                        ?? Self.string(dict, "name")
+                        ?? Self.string(dict, "bone_id")
+                        ?? Self.string(dict, "id") else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "bones list entries need bone (name or id) plus rotation and/or offset")
+                }
+                try collect(reference, dict)
+            }
+        } else if arguments["bones"] != nil {
+            throw TwoDSceneBuilderError.invalid(
+                "bones must be {bone: degrees} or [{bone, rotation, offset}]")
+        }
+        if let rotations = arguments["rotations"] as? [String: Any] {
+            for reference in rotations.keys.sorted() {
+                if let value = rotations[reference] { try collect(reference, value) }
+            }
+        }
+        if let offsets = arguments["offsets"] as? [String: Any] {
+            for reference in offsets.keys.sorted() {
+                guard let offset = Self.puppetPoint(offsets[reference]) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "offsets[\"\(reference)\"] must be [x, y] in stage pixels")
+                }
+                edits.append((try puppetBone(reference, in: puppet),
+                              nil, offset))
+            }
+        }
+        if let reference = Self.string(arguments, "bone") {
+            guard let degrees = Self.double(arguments, "rotation")
+                ?? Self.double(arguments, "degrees") else {
+                throw TwoDSceneBuilderError.invalid(
+                    "pass rotation (degrees) with bone, or use bones: {bone: degrees}")
+            }
+            edits.append((try puppetBone(reference, in: puppet),
+                          degrees, Self.puppetPoint(arguments["offset"])))
+        }
+        for edit in edits {
+            if let degrees = edit.degrees {
+                pose.setRotation(Float(degrees), for: edit.bone.id)
+            }
+            if let offset = edit.offset {
+                pose.setOffset(offset, for: edit.bone.id)
+            }
+        }
+
+        if let rootOffset = Self.puppetPoint(arguments["root_offset"]) {
+            pose.rootOffset = rootOffset
+        } else if arguments["root_offset"] != nil {
+            throw TwoDSceneBuilderError.invalid(
+                "root_offset must be [x, y] in stage pixels")
+        }
+        if arguments["mouth"] is NSNull
+            || arguments["mouth_viseme"] is NSNull {
+            pose.mouthViseme = nil
+        } else if let mouth = Self.string(arguments, "mouth")
+            ?? Self.string(arguments, "mouth_viseme") {
+            pose.mouthViseme = mouth.lowercased() == "none" ? nil : mouth
+        }
+        if let blink = Self.bool(arguments, "blink") {
+            pose.blink = blink
+        }
+        if let brow = Self.double(arguments, "brow_raise")
+            ?? Self.double(arguments, "brow") {
+            pose.browRaise = Float(brow)
+        }
+        if let headTurn = Self.double(arguments, "head_turn") {
+            pose.headTurn = Float(headTurn)
+        }
+        if let secondary = Self.bool(arguments, "secondary_enabled") {
+            puppet.secondaryEnabled = secondary
+        }
+        if let idle = Self.bool(arguments, "idle_enabled") {
+            puppet.idleEnabled = idle
+        }
+
+        var savedAs: String?
+        if let name = Self.string(arguments, "save_as") {
+            puppet.savePose(pose, named: name)
+            savedAs = name
+        }
+        document.puppets[index] = puppet
+
+        let key = Self.bool(arguments, "key") ?? true
+        let bake = Self.bool(arguments, "bake")
+            ?? Self.bool(arguments, "bake_frame") ?? false
+        let interpolation = Self.string(arguments, "interpolation")
+            .flatMap(KeyInterpolation.named) ?? .easeInOut
+        try keyAndMaybeBakePuppetPose(
+            pose, puppetIndex: index, frame: frame, key: key, bake: bake,
+            interpolation: interpolation, in: &document)
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let updated = document.puppets[index]
+        return [
+            "puppet_id": updated.id.uuidString,
+            "puppet": updated.name,
+            "frame": frame,
+            "keyed": key,
+            "baked": bake,
+            "saved_as": savedAs as Any? ?? NSNull(),
+            "interpolation": interpolation.rawValue,
+            "pose": Self.puppetPoseDictionary(pose, puppet: updated),
+            "pose_key_frames": updated.poseKeyframes
+                .map(\.frame).sorted(),
+        ]
+    }
+
+    /// studio_2d_puppet_ik: solve a two-bone IK chain toward
+    /// `target: [x, y]` (or `x`/`y`) in stage pixels, starting from
+    /// the pose at `frame` (default start_frame). Keys at `frame`
+    /// unless `key: false`; `bake: true` also bakes that frame.
+    private mutating func puppetIK(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let index = try puppetIndex(arguments, in: document)
+        let puppet = document.puppets[index]
+        let chain = try puppetChain(arguments, in: puppet)
+        let target: TwoDPoint
+        if let point = Self.puppetPoint(arguments["target"]) {
+            target = point
+        } else if let x = Self.double(arguments, "x"),
+                  let y = Self.double(arguments, "y"),
+                  x.isFinite, y.isFinite {
+            target = TwoDPoint(Float(x), Float(y))
+        } else {
+            throw TwoDSceneBuilderError.invalid(
+                "pass target: [x, y] in stage pixels (or x and y)")
+        }
+        let frame = Self.int(arguments, "frame") ?? document.startFrame
+        try requirePuppetFrame(frame, in: document)
+        let onTwos = Self.bool(arguments, "on_twos") ?? true
+        let pose = puppet.solvingIK(
+            chainID: chain.id, target: target,
+            pose: puppet.pose(atFrame: frame, onTwos: onTwos))
+        let key = Self.bool(arguments, "key") ?? true
+        let bake = Self.bool(arguments, "bake")
+            ?? Self.bool(arguments, "bake_frame") ?? false
+        let interpolation = Self.string(arguments, "interpolation")
+            .flatMap(KeyInterpolation.named) ?? .easeInOut
+        try keyAndMaybeBakePuppetPose(
+            pose, puppetIndex: index, frame: frame, key: key, bake: bake,
+            interpolation: interpolation, in: &document)
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let updated = document.puppets[index]
+        return [
+            "puppet_id": updated.id.uuidString,
+            "puppet": updated.name,
+            "chain_id": chain.id.uuidString,
+            "chain": chain.name,
+            "target": [Double(target.x), Double(target.y)],
+            "frame": frame,
+            "keyed": key,
+            "baked": bake,
+            "interpolation": interpolation.rawValue,
+            "pose": Self.puppetPoseDictionary(pose, puppet: updated),
+            "pose_key_frames": updated.poseKeyframes
+                .map(\.frame).sorted(),
+        ]
+    }
+
+    /// studio_2d_puppet_walk: generate a walk/run cycle as pose
+    /// keys. `style` is "walk" (default) or "run"; `start_frame`
+    /// (or `start`) defaults to start_frame; `frames` defaults to
+    /// one cycle (24 walk / 16 run) and keys run through
+    /// start_frame + frames. `bake: true` bakes the range with
+    /// `step` (default 2, on twos).
+    private mutating func puppetWalk(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let index = try puppetIndex(arguments, in: document)
+        let styleName = (Self.string(arguments, "style") ?? "walk")
+            .lowercased()
+        let style: TwoDPuppetWalkStyle
+        switch styleName {
+        case "walk": style = .walk
+        case "run": style = .run
+        default:
+            throw TwoDSceneBuilderError.invalid(
+                "style must be \"walk\" or \"run\"")
+        }
+        let start = Self.int(arguments, "start_frame")
+            ?? Self.int(arguments, "start") ?? document.startFrame
+        let frames = Self.int(arguments, "frames") ?? style.cycleFrames
+        guard frames > 0 else {
+            throw TwoDSceneBuilderError.invalid("frames must be at least 1")
+        }
+        try requirePuppetFrame(start, in: document)
+        try requirePuppetFrame(start + frames, in: document)
+        document.puppets[index].generateWalk(
+            startFrame: start, frames: frames, style: style)
+        let bake = Self.bool(arguments, "bake") ?? false
+        let step = Self.int(arguments, "step") ?? 2
+        guard step >= 1 else {
+            throw TwoDSceneBuilderError.invalid("step must be at least 1")
+        }
+        if bake {
+            guard document.bakePuppet(
+                id: document.puppets[index].id,
+                fromFrame: start, toFrame: start + frames, step: step)
+            else {
+                throw TwoDSceneBuilderError.invalid(
+                    "could not bake the \(styleName) cycle at frames \(start)...\(start + frames)")
+            }
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let updated = document.puppets[index]
+        return [
+            "puppet_id": updated.id.uuidString,
+            "puppet": updated.name,
+            "style": style.rawValue,
+            "start_frame": start,
+            "frames": frames,
+            "end_frame": start + frames,
+            "baked": bake,
+            "step": bake ? step as Any : NSNull() as Any,
+            "pose_key_frames": updated.poseKeyframes
+                .map(\.frame)
+                .filter { (start...(start + frames)).contains($0) }
+                .sorted(),
+        ]
+    }
+
+    /// studio_2d_puppet_bake: bake pose keys to layer transform /
+    /// switch keys from `from_frame` (or `from`, default start_frame)
+    /// to `to_frame` (or `to`, default end_frame) every `step`
+    /// frames (default 2, on twos). With `convert_to_cels: true`
+    /// the range instead becomes hand-editable cels on twos.
+    private mutating func puppetBake(
+        _ arguments: [String: Any]
+    ) throws -> [String: Any] {
+        var document = try documentRequired()
+        let index = try puppetIndex(arguments, in: document)
+        let puppet = document.puppets[index]
+        let from = Self.int(arguments, "from_frame")
+            ?? Self.int(arguments, "from") ?? document.startFrame
+        let to = Self.int(arguments, "to_frame")
+            ?? Self.int(arguments, "to") ?? document.endFrame
+        let step = Self.int(arguments, "step") ?? 2
+        guard from <= to else {
+            throw TwoDSceneBuilderError.invalid(
+                "from_frame \(from) must not be after to_frame \(to)")
+        }
+        guard step >= 1 else {
+            throw TwoDSceneBuilderError.invalid("step must be at least 1")
+        }
+        try requirePuppetFrame(from, in: document)
+        try requirePuppetFrame(to, in: document)
+        let convert = Self.bool(arguments, "convert_to_cels")
+            ?? Self.bool(arguments, "convert") ?? false
+        let done: Bool
+        if convert {
+            done = document.convertPuppetToCels(
+                id: puppet.id, fromFrame: from, toFrame: to)
+        } else {
+            done = document.bakePuppet(
+                id: puppet.id, fromFrame: from, toFrame: to, step: step)
+        }
+        guard done else {
+            throw TwoDSceneBuilderError.invalid(
+                "could not \(convert ? "convert puppet \"\(puppet.name)\" to cels" : "bake puppet \"\(puppet.name)\"") at frames \(from)...\(to)")
+        }
+        try document.validate()
+        self.document = document
+        isDirty = true
+        let updated = document.puppets.first { $0.id == puppet.id }
+            ?? puppet
+        return [
+            "puppet_id": puppet.id.uuidString,
+            "puppet": puppet.name,
+            "from_frame": from,
+            "to_frame": to,
+            "step": convert ? NSNull() as Any : step as Any,
+            "baked": !convert,
+            "converted_to_cels": convert,
+            "pose_key_frames": updated.poseKeyframes
+                .map(\.frame).sorted(),
+        ]
     }
 
     // MARK: Visual feedback / references / passes / masks
