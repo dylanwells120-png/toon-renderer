@@ -70,10 +70,14 @@ public enum TwoDColorValue: Codable, Equatable, Sendable {
             }
             var text = string.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("#") { text.removeFirst() }
+            // Short CSS forms #RGB / #RGBA expand to #RRGGBB / #RRGGBBAA.
+            if text.count == 3 || text.count == 4, text.allSatisfy(\.isHexDigit) {
+                text = String(text.flatMap { [$0, $0] })
+            }
             guard text.count == 6 || text.count == 8,
                   let value = UInt64(text, radix: 16) else {
                 throw TwoDSceneBuilderError.invalid(
-                    "color \"\(string)\" is not #RRGGBB or #RRGGBBAA hex"
+                    "color \"\(string)\" is not #RRGGBB, #RRGGBBAA, #RGB hex or a palette name"
                 )
             }
             if text.count == 6 {

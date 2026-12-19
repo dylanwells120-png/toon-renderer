@@ -549,6 +549,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     public var references: [ProductionReference]
     /// 2D puppets: bone rigs bound to cutout layers (0.37.0).
     public var puppets: [TwoDPuppet]
+    /// Reusable drawn parts placed by studio_2d_draw (see TwoDSymbols.swift).
+    public var symbols: [TwoDSymbol] = []
 
     public init(
         version: Int = TwoDAnimationDocument.currentVersion,
@@ -601,7 +603,7 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, name, width, height, fps, startFrame, endFrame
         case backgroundColor, palette, layers, cameraKeyframes, look, shaders, paper, audioFilePath
-        case audioTimeline, references, puppets
+        case audioTimeline, references, puppets, symbols
     }
 
     // Custom decoding so `.toon2d` files written before camera/look
@@ -640,6 +642,8 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             [ProductionReference].self, forKey: .references) ?? []
         puppets = try container.decodeIfPresent(
             [TwoDPuppet].self, forKey: .puppets) ?? []
+        symbols = try container.decodeIfPresent(
+            [TwoDSymbol].self, forKey: .symbols) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -671,6 +675,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         }
         if !puppets.isEmpty {
             try container.encode(puppets, forKey: .puppets)
+        }
+        if !symbols.isEmpty {
+            try container.encode(symbols, forKey: .symbols)
         }
     }
 

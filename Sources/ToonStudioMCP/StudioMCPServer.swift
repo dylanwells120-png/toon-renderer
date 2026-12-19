@@ -228,7 +228,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_draw",
-            "Draw shapes and brush strokes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each takes color (hex, palette name like kai-jacket, or [r,g,b,a]), fill, shade, line_width. Shape fills also accept fill_gradient: linear{type:\"linear\",from:[x,y],to:[x,y],stops:[{offset:0...1,color}]} or radial{type:\"radial\",center:[x,y],radius,stops}; use gradient stops for soft lighting, sky haze and metal sheen. Any shape can take clip_polygon:[[x,y]...] to clip its fills and outlines to a shape mask, smooth:true to bend polygon/polyline/stroke control points into a Catmull-Rom curve, and pressures:[0...1 per point] on a plain outline or polyline (line_width + pressures, no brush) to taper ink from thin to thick to thin. For painterly hand-drawn art use stroke{points:[[x,y] or [x,y,pressure]...], color, brush:{kind: ink|grease|paint|airbrush|eraser, size, density 0...1, hardness 0...1, spacing, seed}} — grease pencil and paint stamp textured dabs, eraser removes paint in its cel. Shapes may also take brush for their outline. The document end grows to cover frame+hold (hold default 2 = on twos).",
+            "Draw shapes and brush strokes onto a layer at a frame — the main way an AI draws a cel. Coordinates are stage pixels, origin top-left, y down. Shapes: line{from,to}, polyline/polygon{points:[[x,y]...]}, rectangle{x,y,width,height}, ellipse{center,radius_x,radius_y}, circle{center,radius}; each takes color (hex, palette name like kai-jacket, or [r,g,b,a]), fill, shade, line_width. Shape fills also accept fill_gradient: linear{type:\"linear\",from:[x,y],to:[x,y],stops:[{offset:0...1,color}]} or radial{type:\"radial\",center:[x,y],radius,stops}; use gradient stops for soft lighting, sky haze and metal sheen. Any shape can take clip_polygon:[[x,y]...] to clip its fills and outlines to a shape mask, smooth:true to bend polygon/polyline/stroke control points into a Catmull-Rom curve, and pressures:[0...1 per point] on a plain outline or polyline (line_width + pressures, no brush) to taper ink from thin to thick to thin. For painterly hand-drawn art use stroke{points:[[x,y] or [x,y,pressure]...], color, brush:{kind: ink|grease|paint|airbrush|eraser, size, density 0...1, hardness 0...1, spacing, seed}} — grease pencil and paint stamp textured dabs, eraser removes paint in its cel. Shapes may also take brush for their outline. Reuse parts with {type:\"symbol\",name,at:[x,y],rotation,scale,flip_x} after studio_2d_define_symbol. Check work with studio_2d_render_preview grid=100. The document end grows to cover frame+hold (hold default 2 = on twos).",
             properties: [
                 "layer": property("string", "Layer exact name (or use layer_id)."),
                 "layer_id": property("string", "Layer UUID from studio_2d_get_state."),
@@ -240,6 +240,17 @@ enum StudioMCPServer {
                 ),
             ],
             required: ["shapes"],
+            destructive: true
+        ),
+        tool(
+            "studio_2d_define_symbol",
+            "Define a reusable part (hand, head, eye, prop, tree) once and place it in any drawing, so it looks the same in every pose and frame. shapes are the same shape objects studio_2d_draw takes, drawn in the part's own coordinates with [0,0] as its pivot (the joint it turns around, e.g. the wrist for a hand). Place it in studio_2d_draw with {\"type\":\"symbol\",\"name\":\"hand\",\"at\":[x,y],\"rotation\":deg,\"scale\":1 or [sx,sy],\"flip_x\":true}. Symbols may place other symbols. Redefining a name replaces it for future draws (existing cels keep their shapes); delete=true removes it. Names are listed in studio_2d_get_state.",
+            properties: [
+                "name": property("string", "Symbol name, e.g. hero-hand-open."),
+                "shapes": arrayProperty("Shapes in local coordinates around the [0,0] pivot."),
+                "delete": property("boolean", "Remove the symbol."),
+            ],
+            required: ["name"],
             destructive: true
         ),
         tool(
@@ -642,7 +653,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_render_preview",
-            "VISUAL FEEDBACK: render one frame, or a contact sheet (grid with frame numbers) over a range, and return it as MCP image content plus JSON (frames/size/path) so you can inspect the result, revise, and render again. Defaults: frame=start, contact sheet every 2 frames (on twos) at scale 0.5, film look on. Options: frame or start_frame/end_frame/every, columns, scale, format png|jpeg, look on/off, solo_layer, transparent (alpha), onion (ghost neighbours), output_path to also save the file.",
+            "VISUAL FEEDBACK: render one frame, or a contact sheet (grid with frame numbers) over a range, and return it as MCP image content plus JSON (frames/size/path) so you can inspect the result, revise, and render again. Defaults: frame=start, contact sheet every 2 frames (on twos) at scale 0.5, film look on. Options: frame or start_frame/end_frame/every, columns, scale, format png|jpeg, look on/off, solo_layer, transparent (alpha), onion (ghost neighbours), grid (coordinate overlay — use it while drawing), output_path to also save the file.",
             properties: [
                 "frame": property("integer", "Single frame to render."),
                 "start_frame": property("integer", "Contact-sheet first frame."),
@@ -655,6 +666,7 @@ enum StudioMCPServer {
                 "solo_layer": property("string", "Render only this layer (name or UUID)."),
                 "transparent": property("boolean", "Transparent background / alpha."),
                 "onion": property("boolean", "Ghost previous/next drawings."),
+                "grid": property("number", "Overlay a stage-pixel coordinate grid (true = 100 px, or a spacing like 50) with x labels along the top and y labels down the left, drawn through the camera. Use it to see exactly which coordinates to change."),
                 "output_path": property("string", "Optional absolute path to also save the image."),
             ]
         ),

@@ -5093,34 +5093,62 @@ private final class TwoDCanvasView: NSView {
                 drawRasterImage(image, layer: layer, frame: frame, opacity: opacity)
             }
         }
-        // True paint fills (shade copy first), under the ink.
+        // True paint fills, then the cel shadow inside the shape: the part
+        // not covered by a copy shifted toward the light (-shadeOffset).
         for fill in cel.fills {
-            if let shade = fill.shadeColor {
-                drawFill(
-                    fill.points.map {
-                        TwoDPoint($0.x + fill.shadeOffset.x, $0.y + fill.shadeOffset.y)
-                    },
-                    color: tint ?? document.look.graded(shade),
-                    clipPoints: fill.clipPoints,
-                    layer: layer, frame: frame, opacity: opacity)
-            }
             drawFill(
                 fill.points,
                 color: tint ?? document.look.graded(fill.color),
                 gradient: tint == nil ? fill.gradient : nil,
                 clipPoints: fill.clipPoints,
                 layer: layer, frame: frame, opacity: opacity)
+            if let shade = fill.shadeColor {
+                let lit = fill.points.map {
+                    TwoDPoint($0.x - fill.shadeOffset.x, $0.y - fill.shadeOffset.y)
+                }
+                NSGraphicsContext.saveGraphicsState()
+                let rim = mappedPath(fill.points, layer: layer, frame: frame)
+                rim.close()
+                let litPath = mappedPath(lit, layer: layer, frame: frame)
+                litPath.close()
+                rim.append(litPath)
+                rim.windingRule = .evenOdd
+                rim.addClip()
+                drawFill(
+                    fill.points,
+                    color: tint ?? document.look.graded(shade),
+                    clipPoints: fill.clipPoints,
+                    layer: layer, frame: frame, opacity: opacity)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         if tint == nil {
             for maskFill in cel.maskFills {
-                if let shade = maskFill.shadeColor {
-                    drawMaskFill(maskFill, offset: maskFill.shadeOffset,
-                                 color: document.look.graded(shade),
+                guard let shade = maskFill.shadeColor else {
+                    drawMaskFill(maskFill, offset: .zero,
+                                 color: document.look.graded(maskFill.color),
                                  layer: layer, frame: frame, opacity: opacity)
+                    continue
                 }
                 drawMaskFill(maskFill, offset: .zero,
+                             color: document.look.graded(shade),
+                             layer: layer, frame: frame, opacity: opacity)
+                NSGraphicsContext.saveGraphicsState()
+                let region = NSBezierPath()
+                for rect in maskFill.rects(offset: .zero) {
+                    region.append(mappedPath([
+                        TwoDPoint(rect.x, rect.y),
+                        TwoDPoint(rect.x + rect.width, rect.y),
+                        TwoDPoint(rect.x + rect.width, rect.y + rect.height),
+                        TwoDPoint(rect.x, rect.y + rect.height),
+                    ], layer: layer, frame: frame))
+                }
+                region.addClip()
+                drawMaskFill(maskFill,
+                             offset: TwoDPoint(-maskFill.shadeOffset.x, -maskFill.shadeOffset.y),
                              color: document.look.graded(maskFill.color),
                              layer: layer, frame: frame, opacity: opacity)
+                NSGraphicsContext.restoreGraphicsState()
             }
             for patch in cel.patches {
                 drawPatch(patch, layer: layer, frame: frame, opacity: opacity)
