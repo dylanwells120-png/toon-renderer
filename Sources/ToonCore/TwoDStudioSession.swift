@@ -51,7 +51,7 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_shaders_get", "studio_2d_shader_add",
         "studio_2d_shader_update", "studio_2d_shader_remove",
         "studio_2d_shaders_clear",
-        "studio_2d_add_text",
+        "studio_2d_add_text", "studio_2d_define_symbol",
         "studio_2d_puppet_list", "studio_2d_puppet_create",
         "studio_2d_puppet_pose", "studio_2d_puppet_ik",
         "studio_2d_puppet_walk", "studio_2d_puppet_bake",
@@ -84,16 +84,18 @@ public struct TwoDStudioSession: Sendable {
             return try auditPalette(documentRequired())
         case "studio_2d_create":
             try create(arguments)
-            return state()
+            return compactState()
         case "studio_2d_open":
             try open(arguments)
-            return state()
+            return compactState()
         case "studio_2d_save":
             return try save(arguments)
         case "studio_2d_add_layer":
             return try addLayer(arguments)
         case "studio_2d_draw":
             return try draw(arguments)
+        case "studio_2d_define_symbol":
+            return try defineSymbol(arguments)
         case "studio_2d_import_raster":
             return try importRaster(arguments)
         case "studio_2d_add_mirror_lag":
@@ -102,12 +104,12 @@ public struct TwoDStudioSession: Sendable {
             return try setSwitch(arguments)
         case "studio_2d_set_timing":
             try setTiming(arguments)
-            return state()
+            return compactState()
         case "studio_2d_export_celpack":
             return try exportCelpack(arguments)
         case "studio_2d_build_scene":
             try buildScene(arguments)
-            return state()
+            return compactState()
         case "studio_2d_set_camera":
             return try setCamera(arguments)
         case "studio_2d_set_look":
@@ -182,6 +184,28 @@ public struct TwoDStudioSession: Sendable {
     }
 
     // MARK: State
+
+    /// Short reply for tools that change the whole document (create, open,
+    /// build_scene, set_timing): enough to keep drawing without the full
+    /// audio/palette/shader/reference dump. studio_2d_get_state has it all.
+    public func compactState() -> [String: Any] {
+        guard let document else { return ["mode_2d": true, "open": false] }
+        return [
+            "open": true,
+            "name": document.name,
+            "path": documentURL?.path as Any? ?? NSNull(),
+            "width": document.width,
+            "height": document.height,
+            "fps": document.fps,
+            "start_frame": document.startFrame,
+            "end_frame": document.endFrame,
+            "layers": document.layers.map {
+                ["name": $0.name, "kind": $0.kind.rawValue, "cels": $0.cels.count] as [String: Any]
+            },
+            "symbols": document.symbols.map(\.name),
+            "note": "Full details: studio_2d_get_state.",
+        ]
+    }
 
     public func state() -> [String: Any] {
         guard let document else {
@@ -296,6 +320,7 @@ public struct TwoDStudioSession: Sendable {
             "palette": Self.paletteDictionary(document.palette),
             "audio": audioDictionary(document),
             "references": document.references.map { Self.referenceDictionary($0) },
+            "symbols": document.symbols.map(\.name),
             "layers": layers,
         ]
     }
@@ -559,6 +584,38 @@ public struct TwoDStudioSession: Sendable {
         ]
     }
 
+    /// studio_2d_define_symbol: store (or delete) a reusable part.
+    private mutating func defineSymbol(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        guard let name = Self.string(arguments, "name")?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            throw TwoDSceneBuilderError.invalid("pass name")
+        }
+        if Self.bool(arguments, "delete") == true {
+            document.symbols.removeAll { $0.name == name }
+            self.document = document
+            isDirty = true
+            return ["deleted": name, "symbols": document.symbols.map(\.name)]
+        }
+        guard let shapesValue = arguments["shapes"] as? [Any], !shapesValue.isEmpty else {
+            throw TwoDSceneBuilderError.invalid("pass shapes: the part's shapes in its own coordinates, pivot at [0,0]")
+        }
+        var others = document.symbols
+        others.removeAll { $0.name == name }
+        // Validate now (nested symbols must exist, shapes must decode).
+        let expanded = try TwoDSymbolExpander.expand(shapesValue, symbols: others)
+        _ = try Self.decode([TwoDShapeSpec].self, fromJSONObject: expanded, field: "shapes")
+        let data = try JSONSerialization.data(withJSONObject: shapesValue, options: [.sortedKeys])
+        let symbol = TwoDSymbol(name: name, shapesJSON: String(decoding: data, as: UTF8.self))
+        let replaced = document.symbols.contains { $0.name == name }
+        others.append(symbol)
+        document.symbols = others
+        self.document = document
+        isDirty = true
+        return ["symbol": name, "replaced": replaced, "shape_count": shapesValue.count,
+                "symbols": document.symbols.map(\.name)]
+    }
+
     private mutating func draw(_ arguments: [String: Any]) throws -> [String: Any] {
         var document = try documentRequired()
         let layerReference = Self.string(arguments, "layer")
@@ -575,7 +632,9 @@ public struct TwoDStudioSession: Sendable {
             )
         }
         let shapes = try Self.decode(
-            [TwoDShapeSpec].self, fromJSONObject: shapesValue, field: "shapes"
+            [TwoDShapeSpec].self,
+            fromJSONObject: try TwoDSymbolExpander.expand(shapesValue, symbols: document.symbols),
+            field: "shapes"
         )
         let frame = Self.int(arguments, "frame") ?? document.startFrame
         let hold = Self.int(arguments, "hold") ?? 2
@@ -1487,7 +1546,10 @@ public struct TwoDStudioSession: Sendable {
         return ["layer_id": layerID.uuidString, "frame": frame,
                 "interpolation": interpolation.rawValue,
                 "position": [Double(transform.position.x),
-                             Double(transform.position.y)]]
+                             Double(transform.position.y)],
+                "rotation": Double(transform.rotationDegrees),
+                "scale": [Double(transform.scale.x), Double(transform.scale.y)],
+                "pivot": [Double(transform.pivot.x), Double(transform.pivot.y)]]
     }
 
 

@@ -469,18 +469,11 @@ public enum TwoDLookMedia {
                 context.restoreGState()
             }
 
-            // True paint fills: shade copy offset first, then main fill
-            // (solid colour or gradient), clipped to clipPoints if set.
+            // True paint fills: main fill (solid colour or gradient), then
+            // the cel shadow painted INSIDE the shape: the part of the
+            // shape not covered by a copy shifted toward the light
+            // (-shadeOffset). Everything respects clipPoints.
             for fill in cel.fills {
-                if let shade = fill.shadeColor {
-                    drawPolygon(
-                        fill.points.map {
-                            TwoDPoint($0.x + fill.shadeOffset.x,
-                                      $0.y + fill.shadeOffset.y)
-                        },
-                        color: look.graded(shade), opacity: opacity,
-                        clip: fill.clipPoints, map: map, context: context)
-                }
                 if let gradient = fill.gradient {
                     drawGradient(
                         points: fill.points, gradient: gradient, opacity: opacity,
@@ -491,18 +484,57 @@ public enum TwoDLookMedia {
                         opacity: opacity, clip: fill.clipPoints,
                         map: map, context: context)
                 }
+                if let shade = fill.shadeColor {
+                    let lit = fill.points.map {
+                        TwoDPoint($0.x - fill.shadeOffset.x,
+                                  $0.y - fill.shadeOffset.y)
+                    }
+                    context.saveGState()
+                    // One path holding both rings (addPolygonPath begins a
+                    // new path), so even-odd leaves shape minus lit copy.
+                    context.beginPath()
+                    for ring in [fill.points, lit] {
+                        guard let first = ring.first else { continue }
+                        context.move(to: map(first))
+                        for point in ring.dropFirst() { context.addLine(to: map(point)) }
+                        context.closePath()
+                    }
+                    context.clip(using: .evenOdd)
+                    drawPolygon(
+                        fill.points, color: look.graded(shade), opacity: opacity,
+                        clip: fill.clipPoints, map: map, context: context)
+                    context.restoreGState()
+                }
             }
 
-            // Flood-fill mask regions (bucket), shade copy first.
+            // Flood-fill mask regions (bucket): shade colour over the whole
+            // region, then the main colour shifted toward the light and
+            // clipped to the region, leaving a shadow rim inside it.
             for maskFill in cel.maskFills {
-                if let shade = maskFill.shadeColor {
-                    drawMaskFill(maskFill, offset: maskFill.shadeOffset,
-                                 color: look.graded(shade), opacity: opacity,
+                guard let shade = maskFill.shadeColor else {
+                    drawMaskFill(maskFill, offset: .zero,
+                                 color: look.graded(maskFill.color), opacity: opacity,
                                  map: map, context: context)
+                    continue
                 }
                 drawMaskFill(maskFill, offset: .zero,
+                             color: look.graded(shade), opacity: opacity,
+                             map: map, context: context)
+                context.saveGState()
+                context.beginPath()
+                for rect in maskFill.rects(offset: .zero) {
+                    context.move(to: map(TwoDPoint(rect.x, rect.y)))
+                    context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y)))
+                    context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y + rect.height)))
+                    context.addLine(to: map(TwoDPoint(rect.x, rect.y + rect.height)))
+                    context.closePath()
+                }
+                context.clip()
+                drawMaskFill(maskFill,
+                             offset: TwoDPoint(-maskFill.shadeOffset.x, -maskFill.shadeOffset.y),
                              color: look.graded(maskFill.color), opacity: opacity,
                              map: map, context: context)
+                context.restoreGState()
             }
 
             // Smudge patches over fills, under ink.
@@ -1899,7 +1931,9 @@ public enum TwoDLookToolRunner {
             else {
                 throw TwoDLookMediaError.renderFailed("preview frame \(frame) failed")
             }
-            cells.append((frame, image))
+            cells.append((frame, gridSpacing(arguments).flatMap {
+                gridOverlay(image, document: document, frame: frame, spacing: $0)
+            } ?? image))
         }
         let format = (string(arguments, "format") ?? "png").lowercased()
         let output: CGImage
@@ -1954,6 +1988,73 @@ public enum TwoDLookToolRunner {
             result["path"] = url.path
         }
         return result
+    }
+
+    /// `grid`: true (100 px) or a stage-pixel spacing (>= 20).
+    private static func gridSpacing(_ arguments: [String: Any]) -> Double? {
+        if let flag = arguments["grid"] as? Bool { return flag ? 100 : nil }
+        guard let value = double(arguments, "grid"), value > 0 else { return nil }
+        return max(20, value)
+    }
+
+    /// Draws stage-pixel grid lines (through the frame's camera) with
+    /// coordinate labels every other line, so an agent can read where
+    /// things sit and which numbers to change.
+    static func gridOverlay(
+        _ image: CGImage, document: TwoDAnimationDocument, frame: Int, spacing: Double
+    ) -> CGImage? {
+        let w = image.width, h = image.height
+        guard let context = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let sx = Double(w) / Double(document.width)
+        let sy = Double(h) / Double(document.height)
+        func pixel(_ x: Double, _ y: Double) -> CGPoint {
+            let cam = document.cameraPoint(
+                TwoDPoint(Float(x), Float(y)), parallaxFactor: 1, atFrame: frame)
+            return CGPoint(x: Double(cam.x) * sx, y: Double(h) - Double(cam.y) * sy)
+        }
+        // Cover the whole visible area even when the camera has panned.
+        let pad = Double(max(document.width, document.height))
+        let lo = -pad, hiX = Double(document.width) + pad, hiY = Double(document.height) + pad
+        var lines: [(a: CGPoint, b: CGPoint, major: Bool, value: Int, vertical: Bool)] = []
+        var v = (lo / spacing).rounded(.down) * spacing
+        while v <= max(hiX, hiY) {
+            let major = Int((v / spacing).rounded()) % 2 == 0
+            if v <= hiX { lines.append((pixel(v, lo), pixel(v, hiY), major, Int(v), true)) }
+            if v <= hiY { lines.append((pixel(lo, v), pixel(hiX, v), major, Int(v), false)) }
+            v += spacing
+        }
+        context.setLineWidth(1)
+        for line in lines {
+            context.setStrokeColor(
+                red: 1, green: 0.2, blue: 0.75, alpha: line.major ? 0.55 : 0.28)
+            context.move(to: line.a)
+            context.addLine(to: line.b)
+            context.strokePath()
+        }
+        // Labels along the top (x) and left (y) edges of the image.
+        for line in lines where line.major && line.value >= 0 {
+            let text = "\(line.value)"
+            let labelW = text.count * 12 + 4
+            let point: CGPoint
+            if line.vertical {
+                let x = line.a.x + (line.b.x - line.a.x) * (Double(h) - 4 - line.a.y) / max(1e-6, line.b.y - line.a.y)
+                point = CGPoint(x: x + 2, y: Double(h) - 22)
+            } else {
+                let y = line.a.y + (line.b.y - line.a.y) * (2 - line.a.x) / max(1e-6, line.b.x - line.a.x)
+                point = CGPoint(x: 2, y: y - 18)
+            }
+            guard point.x >= 0, point.x < Double(w) - Double(labelW),
+                  point.y >= 0, point.y < Double(h) - 18 else { continue }
+            context.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.6)
+            context.fill(CGRect(x: point.x - 2, y: point.y - 2, width: Double(labelW), height: 19))
+            drawFrameLabel(text, context: context, x: Int(point.x), y: Int(point.y))
+        }
+        return context.makeImage()
     }
 
     /// Tiny 3x5 bitmap digits for contact-sheet frame labels
