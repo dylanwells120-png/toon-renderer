@@ -283,10 +283,14 @@ private func unixAddressLength(path: String) -> socklen_t {
     socklen_t(MemoryLayout<sa_family_t>.size + path.utf8.count + 1)
 }
 
+/// Whole scene documents and pictures travel as one message, so this only
+/// stops a runaway sender.
+private let maximumMessageBytes = 512 * 1024 * 1024
+
 private func readLine(from descriptor: Int32) throws -> Data {
     var result = Data()
-    var buffer = [UInt8](repeating: 0, count: 4096)
-    while result.count < 8 * 1024 * 1024 {
+    var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+    while result.count < maximumMessageBytes {
         let count = recv(descriptor, &buffer, buffer.count, 0)
         guard count > 0 else {
             throw StudioBridgeError.systemCall("Could not read the MCP bridge request: \(systemError())")
@@ -297,7 +301,7 @@ private func readLine(from descriptor: Int32) throws -> Data {
         }
         result.append(contentsOf: buffer[..<count])
     }
-    throw StudioBridgeError.systemCall("The MCP bridge request exceeds the 8 MB limit.")
+    throw StudioBridgeError.systemCall("The MCP bridge message is larger than 512 MB.")
 }
 
 private func writeLine(_ data: Data, to descriptor: Int32) {

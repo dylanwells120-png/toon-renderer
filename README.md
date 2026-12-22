@@ -542,7 +542,7 @@ Repository: <https://github.com/dylanwells120-png/toon-renderer>
 
 ```sh
 scripts/build_installer.sh
-open dist/"Toon Studio-0.40.0-Installer.dmg"
+open dist/*-Installer.dmg
 ```
 
 Open **Install Toon Studio** in the disk image. It asks where to put the app
@@ -751,7 +751,9 @@ only for protocol messages; diagnostics go to stderr.
 
 Available tools cover reading/replacing the full scene document, opening,
 saving and creating projects, listing/selecting/managing shots, timeline
-settings, GLB import, still and sequence rendering, render progress/cancel,
+settings, GLB import, still and sequence rendering, movie export
+(`studio_export_movie`), render progress/cancel, 3D undo/redo (`studio_undo`,
+`studio_redo`),
 and live preview camera controls. For detailed object/material/light/camera
 edits, read `studio_get_scene_document`, edit its JSON, and pass the complete
 document to `studio_replace_scene_document`. Opening another document or

@@ -188,7 +188,7 @@ public enum MovieExporter {
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: width * height * Int(frameRate * 0.08),
+                AVVideoAverageBitRateKey: bitRate(width: width, height: height, frameRate: frameRate),
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ],
         ]
@@ -257,6 +257,11 @@ public enum MovieExporter {
         guard writer.status == .completed else {
             throw MovieExporterError.writerFailed(writer.error?.localizedDescription ?? "finalization failed")
         }
+    }
+
+    /// 0.08 bits per pixel. Never zero: AVFoundation stops the app for that.
+    static func bitRate(width: Int, height: Int, frameRate: Double) -> Int {
+        max(200_000, Int(Double(width * height) * frameRate * 0.08))
     }
 
     private static func readImage(at url: URL) -> CGImage? {
