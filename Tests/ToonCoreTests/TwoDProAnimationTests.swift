@@ -154,9 +154,23 @@ final class TwoDProAnimationTests: XCTestCase {
             in: buffer, seedX: 20, seedY: 20, tolerance: 40, gapClose: 0)
         XCTAssertNotNil(region)
         let count = region?.filter { $0 }.count ?? 0
-        XCTAssertEqual(count, 19 * 19)
+        // The inside plus one pixel under each side of the line, and
+        // nothing past the line.
+        XCTAssertEqual(count, 19 * 19 + 4 * 19)
+        XCTAssertEqual(region?[9 * 40 + 20], false)
         // Outside stays unfilled.
         XCTAssertEqual(region?[0], false)
+    }
+
+    /// Rows that repeat an earlier span, with a wider row between, are
+    /// their own rects (the lower half of a circle).
+    func testMaskRectsKeepRepeatedSpansInPlace() {
+        let fill = TwoDMaskFill(
+            x: 0, y: 0, color: Vec4(1, 0, 0, 1),
+            runs: [0, 2, 2, 1, 1, 4, 2, 1, 4, 3, 2, 2])
+        let rects = fill.rects()
+        XCTAssertEqual(rects.map(\.y), [0, 1, 3])
+        XCTAssertEqual(rects.map(\.height), [1, 2, 1])
     }
 
     func testFloodFillGapClosing() {

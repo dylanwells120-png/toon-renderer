@@ -26,6 +26,9 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
     public var brush: TwoDBrushSettings?
     /// Optional stage-space polygon that clips this stroke (shape masking).
     public var clipPoints: [TwoDPoint]?
+    /// Paint step inside the cel (see `TwoDCel.paintGroups`). Nil = the
+    /// first step, which is how every older file was drawn.
+    public var paintGroup: Int?
 
     public init(
         id: UUID = UUID(),
@@ -46,7 +49,7 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, points, color, width, pressures, brush, clipPoints
+        case id, points, color, width, pressures, brush, clipPoints, paintGroup
     }
 
     // Custom decoding so `.toon2d` files written before brush tools
@@ -60,6 +63,7 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
         pressures = try container.decodeIfPresent([Float].self, forKey: .pressures) ?? []
         brush = try container.decodeIfPresent(TwoDBrushSettings.self, forKey: .brush)
         clipPoints = try container.decodeIfPresent([TwoDPoint].self, forKey: .clipPoints)
+        paintGroup = try container.decodeIfPresent(Int.self, forKey: .paintGroup)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -73,6 +77,7 @@ public struct TwoDStroke: Codable, Equatable, Sendable, Identifiable {
         }
         try container.encodeIfPresent(brush, forKey: .brush)
         try container.encodeIfPresent(clipPoints, forKey: .clipPoints)
+        try container.encodeIfPresent(paintGroup, forKey: .paintGroup)
     }
 
     public var isValid: Bool {
@@ -934,6 +939,9 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
             return false
         }
         if let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame }) {
+            // A new line goes on top of everything already drawn.
+            var stroke = stroke
+            stroke.paintGroup = layers[layerIndex].cels[celIndex].topPaintGroup
             layers[layerIndex].cels[celIndex].strokes.append(stroke)
         } else {
             layers[layerIndex].cels.append(TwoDCel(frame: frame, strokes: [stroke]))

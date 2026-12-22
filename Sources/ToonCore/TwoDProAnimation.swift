@@ -54,6 +54,9 @@ public struct TwoDMaskFill: Codable, Equatable, Sendable, Identifiable {
     public var shadeColor: Vec4?
     public var shadeOffset: TwoDPoint
     public var runs: [Int]
+    /// Paint step inside the cel (see `TwoDCel.paintGroups`). Nil = the
+    /// first step, which is how every older file was drawn.
+    public var paintGroup: Int?
 
     public init(
         id: UUID = UUID(), x: Float, y: Float, scale: Float = 1,
@@ -123,18 +126,25 @@ public struct TwoDMaskFill: Codable, Equatable, Sendable, Identifiable {
     /// rows with identical spans merge into taller rects.
     public func rects(offset: TwoDPoint = .zero) -> [(x: Float, y: Float, width: Float, height: Float)] {
         var result: [(Float, Float, Float, Float)] = []
-        var open: [String: Int] = [:] // "start,length" -> result index
-        var lastRow = -2
+        // Rects that ended on the row above, by span. Only those can grow:
+        // the bottom of a circle has the same spans as its top.
+        var above: [SIMD2<Int>: Int] = [:]
+        var current: [SIMD2<Int>: Int] = [:]
+        var currentRow = Int.min
         for index in stride(from: 0, to: runs.count, by: 3) {
             let row = runs[index], start = runs[index + 1], length = runs[index + 2]
             guard length > 0 else { continue }
-            if row != lastRow + 1 { open.removeAll() }
-            lastRow = row
-            let key = "\(start),\(length)"
-            if let existing = open[key] {
+            if row != currentRow {
+                above = currentRow != .min && row == currentRow + 1 ? current : [:]
+                current = [:]
+                currentRow = row
+            }
+            let span = SIMD2(start, length)
+            if let existing = above[span] {
                 result[existing].3 += scale
+                current[span] = existing
             } else {
-                open[key] = result.count
+                current[span] = result.count
                 result.append((
                     x + Float(start) * scale + offset.x,
                     y + Float(row) * scale + offset.y,
@@ -156,6 +166,9 @@ public struct TwoDRasterPatch: Codable, Equatable, Sendable, Identifiable {
     public var width: Int
     public var height: Int
     public var pixels: Data
+    /// Paint step inside the cel (see `TwoDCel.paintGroups`). Nil = the
+    /// first step, which is how every older file was drawn.
+    public var paintGroup: Int?
 
     public init(
         id: UUID = UUID(), x: Float, y: Float, scale: Float = 2,
@@ -318,7 +331,78 @@ public enum TwoDFloodFill {
                 region[index] = false
             }
         }
+        fillPockets(in: &region, matching: matching, width: width, height: height,
+                    limit: max(gap * gap * 16, 16))
+        growUnderEdges(&region, matching: matching, buffer: buffer, seed: seed)
         return region
+    }
+
+    /// Gap closing skips sharp corners. Adds the small leftover pieces
+    /// that touch the region and are closed in by the outline.
+    private static func fillPockets(
+        in region: inout [Bool], matching: [Bool],
+        width: Int, height: Int, limit: Int
+    ) {
+        var visited = region
+        for start in matching.indices where matching[start] && !visited[start] {
+            var piece = [start]
+            visited[start] = true
+            var next = 0
+            var touchesRegion = false
+            while next < piece.count {
+                let index = piece[next]
+                next += 1
+                let x = index % width, y = index / width
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                where (0..<width).contains(nx) && (0..<height).contains(ny) {
+                    let neighbor = ny * width + nx
+                    if region[neighbor] {
+                        touchesRegion = true
+                    } else if matching[neighbor], !visited[neighbor] {
+                        visited[neighbor] = true
+                        piece.append(neighbor)
+                    }
+                }
+            }
+            if touchesRegion, piece.count <= limit {
+                for index in piece { region[index] = true }
+            }
+        }
+    }
+
+    /// Outline edges are soft, so their half-covered pixels do not match
+    /// the clicked color and would show as a light line. Extends the
+    /// region under them, only while the outline keeps getting stronger,
+    /// so paint never comes out on the far side of a thin line.
+    private static func growUnderEdges(
+        _ region: inout [Bool], matching: [Bool], buffer: TwoDRGBABuffer,
+        seed: (UInt8, UInt8, UInt8, UInt8)
+    ) {
+        let width = buffer.width, height = buffer.height
+        let pixels = buffer.pixels
+        func difference(_ index: Int) -> Int {
+            let i = index * 4
+            return abs(Int(pixels[i]) - Int(seed.0)) + abs(Int(pixels[i + 1]) - Int(seed.1))
+                + abs(Int(pixels[i + 2]) - Int(seed.2)) + abs(Int(pixels[i + 3]) - Int(seed.3))
+        }
+        var edge = region.indices.filter { region[$0] }
+        for _ in 0..<3 {
+            var added: [Int] = []
+            for index in edge {
+                let x = index % width, y = index / width
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                where (0..<width).contains(nx) && (0..<height).contains(ny) {
+                    let neighbor = ny * width + nx
+                    if !region[neighbor], !matching[neighbor],
+                       difference(neighbor) > difference(index) {
+                        region[neighbor] = true
+                        added.append(neighbor)
+                    }
+                }
+            }
+            if added.isEmpty { break }
+            edge = added
+        }
     }
 
     static func flood(
@@ -871,12 +955,18 @@ extension TwoDAnimationDocument {
     /// Adds a flood-fill mask region to the cel at `frame`.
     @discardableResult
     public mutating func addMaskFill(
-        _ fill: TwoDMaskFill, onLayer id: UUID, atFrame frame: Int
+        _ fill: TwoDMaskFill, onLayer id: UUID, atFrame frame: Int,
+        seed: TwoDPoint? = nil
     ) -> Bool {
         guard fill.isValid,
               let layerIndex = layerIndexForEditing(id),
               let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
         else { return false }
+        var fill = fill
+        // Paint goes in with the shape that was clicked, so shapes drawn
+        // in front of it and its own outline stay on top.
+        let cel = layers[layerIndex].cels[celIndex]
+        fill.paintGroup = seed.map { cel.paintGroup(at: $0) } ?? cel.topPaintGroup
         layers[layerIndex].cels[celIndex].maskFills.append(fill)
         return true
     }
@@ -896,6 +986,8 @@ extension TwoDAnimationDocument {
               let layerIndex = layerIndexForEditing(id),
               let celIndex = ensureCelIndex(onLayer: id, atFrame: frame)
         else { return false }
+        var patch = patch
+        patch.paintGroup = layers[layerIndex].cels[celIndex].topPaintGroup
         layers[layerIndex].cels[celIndex].patches.append(patch)
         if layers[layerIndex].cels[celIndex].patches.count
             >= Self.patchMergeThreshold {
@@ -912,10 +1004,16 @@ extension TwoDAnimationDocument {
               let celIndex = layers[layerIndex].cels.firstIndex(where: { $0.frame == frame })
                 ?? ensureCelIndex(onLayer: id, atFrame: frame)
         else { return 0 }
-        let patches = layers[layerIndex].cels[celIndex].patches
-        guard patches.count > 1, let merged = TwoDRasterPatch.merged(patches)
+        // Only patches from the same paint step can become one: an older
+        // patch may have shapes drawn over it.
+        let all = layers[layerIndex].cels[celIndex].patches
+        let group = all.last?.paintGroup
+        let patches = all.filter { $0.paintGroup == group }
+        guard patches.count > 1, var merged = TwoDRasterPatch.merged(patches)
         else { return 0 }
-        layers[layerIndex].cels[celIndex].patches = [merged]
+        merged.paintGroup = group
+        layers[layerIndex].cels[celIndex].patches =
+            all.filter { $0.paintGroup != group } + [merged]
         return patches.count
     }
 
@@ -1070,91 +1168,95 @@ extension TwoDCel {
                 }
             }
         }
-        for fill in fills {
-            let points = fill.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
-            guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
-                  let minY = points.map(\.y).min(), let maxY = points.map(\.y).max()
-            else { continue }
-            for y in max(Int(minY), 0)...min(Int(maxY), height - 1) {
-                for x in max(Int(minX), 0)...min(Int(maxX), width - 1)
-                where TwoDGeometry.pointInPolygon(
-                    TwoDPoint(Float(x), Float(y)), points) {
-                    blend(x: x, y: y, color: fill.color, alpha: 1)
-                }
-            }
-        }
-        for maskFill in maskFills {
-            for rect in maskFill.rects() {
-                let x0 = max(Int(rect.x * scale), 0)
-                let y0 = max(Int(rect.y * scale), 0)
-                let x1 = min(Int((rect.x + rect.width) * scale), width - 1)
-                let y1 = min(Int((rect.y + rect.height) * scale), height - 1)
-                guard x1 >= x0, y1 >= y0 else { continue }
-                for y in y0...y1 {
-                    for x in x0...x1 {
-                        blend(x: x, y: y, color: maskFill.color, alpha: 1)
+        for paint in paintGroups {
+            for fill in paint.fills {
+                let points = fill.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
+                guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+                      let minY = points.map(\.y).min(), let maxY = points.map(\.y).max(),
+                      maxX >= 0, maxY >= 0,
+                      minX <= Float(width - 1), minY <= Float(height - 1)
+                else { continue }
+                for y in max(Int(minY), 0)...min(Int(maxY), height - 1) {
+                    for x in max(Int(minX), 0)...min(Int(maxX), width - 1)
+                    where TwoDGeometry.pointInPolygon(
+                        TwoDPoint(Float(x), Float(y)), points) {
+                        blend(x: x, y: y, color: fill.color, alpha: 1)
                     }
                 }
             }
-        }
-        for patch in patches {
-            let source = patch.buffer
-            for y in 0..<patch.height {
-                for x in 0..<patch.width {
-                    let stageX = patch.x + Float(x) * patch.scale
-                    let stageY = patch.y + Float(y) * patch.scale
-                    guard let p = source.pixel(x: x, y: y), p.3 > 0 else { continue }
-                    blend(
-                        x: Int(stageX * scale), y: Int(stageY * scale),
-                        color: Vec4(Float(p.0) / 255, Float(p.1) / 255,
-                                    Float(p.2) / 255, Float(p.3) / 255),
-                        alpha: 1)
-                }
-            }
-        }
-        for stroke in strokes {
-            if stroke.brush != nil {
-                for dab in stroke.brushDabs() {
-                    let cx = dab.center.x * scale, cy = dab.center.y * scale
-                    let radius = max(dab.radius * scale, 0.6)
-                    let r = Int(radius.rounded())
-                    for y in (Int(cy) - r)...(Int(cy) + r) {
-                        for x in (Int(cx) - r)...(Int(cx) + r)
-                        where hypot(Float(x) - cx, Float(y) - cy) <= radius {
-                            if stroke.isEraser {
-                                guard (0..<width).contains(x),
-                                      (0..<height).contains(y) else { continue }
-                                let i = (y * width + x) * 4
-                                let keep = 1 - min(dab.alpha, 1)
-                                for channel in 0..<4 {
-                                    buffer.pixels[i + channel] = UInt8(
-                                        Float(buffer.pixels[i + channel]) * keep)
-                                }
-                            } else {
-                                blend(x: x, y: y, color: stroke.color, alpha: dab.alpha)
-                            }
+            for maskFill in paint.maskFills {
+                for rect in maskFill.rects() {
+                    let x0 = max(Int(rect.x * scale), 0)
+                    let y0 = max(Int(rect.y * scale), 0)
+                    let x1 = min(Int((rect.x + rect.width) * scale), width - 1)
+                    let y1 = min(Int((rect.y + rect.height) * scale), height - 1)
+                    guard x1 >= x0, y1 >= y0 else { continue }
+                    for y in y0...y1 {
+                        for x in x0...x1 {
+                            blend(x: x, y: y, color: maskFill.color, alpha: 1)
                         }
                     }
                 }
-            } else {
-                // Plain path: stamp discs along segments.
-                let radius = max(stroke.width * scale / 2, 0.6)
-                let points = stroke.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
-                let segments = points.count == 1
-                    ? [(points[0], points[0])]
-                    : Array(zip(points, points.dropFirst()))
-                for (a, b) in segments {
-                    let length = hypot(b.x - a.x, b.y - a.y)
-                    let steps = max(Int(length / max(radius * 0.5, 0.5)), 1)
-                    for step in 0...steps {
-                        let t = Float(step) / Float(steps)
-                        let cx = a.x + (b.x - a.x) * t
-                        let cy = a.y + (b.y - a.y) * t
+            }
+            for patch in paint.patches {
+                let source = patch.buffer
+                for y in 0..<patch.height {
+                    for x in 0..<patch.width {
+                        let stageX = patch.x + Float(x) * patch.scale
+                        let stageY = patch.y + Float(y) * patch.scale
+                        guard let p = source.pixel(x: x, y: y), p.3 > 0 else { continue }
+                        blend(
+                            x: Int(stageX * scale), y: Int(stageY * scale),
+                            color: Vec4(Float(p.0) / 255, Float(p.1) / 255,
+                                        Float(p.2) / 255, Float(p.3) / 255),
+                            alpha: 1)
+                    }
+                }
+            }
+            for stroke in paint.strokes {
+                if stroke.brush != nil {
+                    for dab in stroke.brushDabs() {
+                        let cx = dab.center.x * scale, cy = dab.center.y * scale
+                        let radius = max(dab.radius * scale, 0.6)
                         let r = Int(radius.rounded())
                         for y in (Int(cy) - r)...(Int(cy) + r) {
                             for x in (Int(cx) - r)...(Int(cx) + r)
                             where hypot(Float(x) - cx, Float(y) - cy) <= radius {
-                                blend(x: x, y: y, color: stroke.color, alpha: 1)
+                                if stroke.isEraser {
+                                    guard (0..<width).contains(x),
+                                          (0..<height).contains(y) else { continue }
+                                    let i = (y * width + x) * 4
+                                    let keep = 1 - min(dab.alpha, 1)
+                                    for channel in 0..<4 {
+                                        buffer.pixels[i + channel] = UInt8(
+                                            Float(buffer.pixels[i + channel]) * keep)
+                                    }
+                                } else {
+                                    blend(x: x, y: y, color: stroke.color, alpha: dab.alpha)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Plain path: stamp discs along segments.
+                    let radius = max(stroke.width * scale / 2, 0.6)
+                    let points = stroke.points.map { TwoDPoint($0.x * scale, $0.y * scale) }
+                    let segments = points.count == 1
+                        ? [(points[0], points[0])]
+                        : Array(zip(points, points.dropFirst()))
+                    for (a, b) in segments {
+                        let length = hypot(b.x - a.x, b.y - a.y)
+                        let steps = max(Int(length / max(radius * 0.5, 0.5)), 1)
+                        for step in 0...steps {
+                            let t = Float(step) / Float(steps)
+                            let cx = a.x + (b.x - a.x) * t
+                            let cy = a.y + (b.y - a.y) * t
+                            let r = Int(radius.rounded())
+                            for y in (Int(cy) - r)...(Int(cy) + r) {
+                                for x in (Int(cx) - r)...(Int(cx) + r)
+                                where hypot(Float(x) - cx, Float(y) - cy) <= radius {
+                                    blend(x: x, y: y, color: stroke.color, alpha: 1)
+                                }
                             }
                         }
                     }

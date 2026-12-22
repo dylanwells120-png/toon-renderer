@@ -216,6 +216,9 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
     public var gradient: TwoDFillGradient?
     /// Optional stage-space polygon that clips this fill (shape masking).
     public var clipPoints: [TwoDPoint]?
+    /// Paint step inside the cel (see `TwoDCel.paintGroups`). Nil = the
+    /// first step, which is how every older file was drawn.
+    public var paintGroup: Int?
 
     public init(
         id: UUID = UUID(),
@@ -236,7 +239,7 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, points, color, shadeColor, shadeOffset, gradient, clipPoints
+        case id, points, color, shadeColor, shadeOffset, gradient, clipPoints, paintGroup
     }
 
     public init(from decoder: Decoder) throws {
@@ -249,6 +252,7 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
             ?? TwoDPoint(14, 18)
         gradient = try container.decodeIfPresent(TwoDFillGradient.self, forKey: .gradient)
         clipPoints = try container.decodeIfPresent([TwoDPoint].self, forKey: .clipPoints)
+        paintGroup = try container.decodeIfPresent(Int.self, forKey: .paintGroup)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -260,6 +264,7 @@ public struct TwoDFill: Codable, Equatable, Sendable, Identifiable {
         try container.encode(shadeOffset, forKey: .shadeOffset)
         try container.encodeIfPresent(gradient, forKey: .gradient)
         try container.encodeIfPresent(clipPoints, forKey: .clipPoints)
+        try container.encodeIfPresent(paintGroup, forKey: .paintGroup)
     }
 
     public var isValid: Bool {
