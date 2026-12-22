@@ -515,9 +515,31 @@ Character locks for the show: Kai has short messy dark black hair (never
 white/silver), Mara a short dark bob with a maroon suit, and the mirror
 reflection only lags in timing with Kai's exact expression.
 
-Repository (private): <https://github.com/dylanwells120-png/toon-renderer>
+Repository: <https://github.com/dylanwells120-png/toon-renderer>
 
 ## Install the Mac app, DMG, and studio folder
+
+### Installer (choose where it goes)
+
+```sh
+scripts/build_installer.sh
+open dist/"Toon Studio-0.40.0-Installer.dmg"
+```
+
+Open **Install Toon Studio** in the disk image. It asks where to put the app
+(Applications, your own Applications folder, or any other folder or drive)
+and which folder to use for your projects, and can add a Desktop shortcut.
+It updates an older copy in place and never changes existing projects. If you
+pick a different projects folder, work in the old one stays there. The app is
+not notarized by Apple, so on another Mac a downloaded copy has to be allowed
+in System Settings > Privacy & Security the first time.
+
+The same install works from Terminal:
+
+```sh
+"/Volumes/Install Toon Studio/Install Toon Studio.app/Contents/MacOS/ToonInstaller" \
+  --silent --app-folder ~/Applications --work-folder ~/"Toon Studio"
+```
 
 ### DMG installer
 
