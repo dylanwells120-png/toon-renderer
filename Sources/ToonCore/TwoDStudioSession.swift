@@ -2249,7 +2249,7 @@ public struct TwoDStudioSession: Sendable {
         }
         if let texture {
             if texture.lowercased() == "none" {
-                entry.texture = nil
+                entry.setTexture("")
             } else {
                 guard let found = TextureLibrary.shared.texture(named: texture) else {
                     throw TwoDSceneBuilderError.invalid(

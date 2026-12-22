@@ -90,6 +90,7 @@ enum CustomShaders {
         defer { lock.unlock() }
         if pictures == nil { pictures = try? SurfaceTextureCache(device: device) }
         guard let pictures else { return [] }
+        pictures.beginFrame()
         let maps = id.flatMap { TextureLibrary.shared.surfaceMaps($0) }
         return [maps?.baseColor, maps?.normal, maps?.metallicRoughness].map { image in
             image.flatMap { pictures.texture(for: $0, isColor: false) } ?? pictures.white

@@ -19,6 +19,11 @@ final class TwoDCustomShaderTests: XCTestCase {
         var document = TwoDAnimationDocument(name: "S")
         var entry = try XCTUnwrap(TwoDShaderTemplate.named("kestrel_texture")).makeEntry()
         entry.setTexture("denim_blue")
+        XCTAssertNotEqual(entry.parameters.color, Vec4(1, 1, 1, 1))
+        var cleared = entry
+        cleared.setTexture("")
+        XCTAssertNil(cleared.texture)
+        XCTAssertEqual(cleared.parameters.color, Vec4(1, 1, 1, 1))
         XCTAssertNotNil(document.addShader(entry))
         let reopened = try JSONDecoder().decode(TwoDAnimationDocument.self, from: JSONEncoder().encode(document))
         XCTAssertEqual(reopened.shaders, [entry])

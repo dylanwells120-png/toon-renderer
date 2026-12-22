@@ -218,8 +218,15 @@ public extension TwoDShaderEntry {
     /// Picks a library texture and its usual color; an empty id clears it.
     mutating func setTexture(_ id: String) {
         let found = TextureLibrary.shared.texture(named: id)
+        guard found?.id != texture else { return }
+        // The last texture's own color goes with it; a chosen color stays.
+        let last = texture.flatMap { TextureLibrary.shared.texture(named: $0) }
+        if let found {
+            parameters.color = found.displayTint
+        } else if parameters.color == last?.displayTint {
+            parameters.color = Vec4(1, 1, 1, 1)
+        }
         texture = found?.id
-        if let found { parameters.color = found.displayTint }
     }
 
     /// Why `source` can never run, or nil. Compile errors need a Mac.
