@@ -85,6 +85,8 @@ public struct CLIOptions: Equatable, Sendable {
       --style <name>        clay = Sakerton claymation look (default)
                             toon = cel shading + ink outlines
                             realistic = sun, sky and reflections
+                            film = animated-feature look: soft lights,
+                            rounded models, glow and lens blur
       --step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
                             1 = on ones for hero close-ups (default: 2)
       --step-offset <n>     shift the hold pattern by n frames (default: 0)

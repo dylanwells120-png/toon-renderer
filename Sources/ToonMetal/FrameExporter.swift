@@ -88,6 +88,13 @@ public final class FrameSequenceExporter {
     private var colorTexture: MTLTexture?
     private var targetWidth = 0
     private var targetHeight = 0
+    /// Seconds the GPU worked on the last frame.
+    private(set) var lastGPUTime: TimeInterval = 0
+    /// Work put into each frame of the film look.
+    public var filmQuality: FilmQuality {
+        get { renderer.filmQuality }
+        set { renderer.filmQuality = newValue }
+    }
 
     public init(scene: Scene, settings: RenderSettings = RenderSettings()) throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -99,6 +106,7 @@ public final class FrameSequenceExporter {
         self.device = device
         self.commandQueue = commandQueue
         self.renderer = try MetalRenderer(device: device, scene: scene, settings: settings)
+        renderer.filmQuality = .final
     }
 
     /// Renders a frame and writes it as an sRGB PNG. Set `updateMeshes` when
@@ -188,6 +196,7 @@ public final class FrameSequenceExporter {
         }
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
+        lastGPUTime = commandBuffer.gpuEndTime - commandBuffer.gpuStartTime
         if commandBuffer.status != .completed {
             let detail = commandBuffer.error?.localizedDescription ?? "status \(commandBuffer.status.rawValue)"
             throw FrameExportError.commandBufferFailed(detail)

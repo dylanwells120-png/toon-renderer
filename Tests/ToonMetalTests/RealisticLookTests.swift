@@ -95,7 +95,8 @@ final class RealisticLookTests: XCTestCase {
             let plain = try render(grey, style: style), covered = try render(snowy, style: style)
             XCTAssertGreaterThan(covered(80, 34)[1], plain(80, 34)[1] + 30, "\(style)")
             for c in 0..<3 {
-                XCTAssertEqual(covered(80, 112)[c], plain(80, 112)[c], accuracy: 3, "\(style)")
+                // Bright snow glows a little over the whole ball in the film look.
+                XCTAssertEqual(covered(80, 112)[c], plain(80, 112)[c], accuracy: style == .film ? 6 : 3, "\(style)")
             }
         }
     }

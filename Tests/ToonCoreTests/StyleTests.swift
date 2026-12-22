@@ -17,7 +17,7 @@ final class StyleTests: XCTestCase {
         XCTAssertEqual(RenderStyle(rawValue: "toon"), .toon)
         XCTAssertEqual(RenderStyle(rawValue: "clay"), .clay)
         XCTAssertNil(RenderStyle(rawValue: "pixel"))
-        XCTAssertEqual(Set(RenderStyle.allCases), [.clay, .toon, .realistic])
+        XCTAssertEqual(Set(RenderStyle.allCases), [.clay, .toon, .realistic, .film])
     }
 
     func testClayDefaultsFollowTheFilmMaterial() {

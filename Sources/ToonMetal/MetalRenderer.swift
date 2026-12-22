@@ -86,7 +86,7 @@ private struct GPUPrimitive {
     var hasCutouts: Bool { (maps?.alphaCutoff ?? 0) > 0 && maps?.baseColor != nil }
 }
 
-/// Draws a `Scene` in the claymation look (default) or the toon look.
+/// Draws a `Scene` in the claymation, toon, realistic or film look.
 ///
 /// One `render` call runs up to three passes on the same command buffer:
 /// 1. shadow map from the key light (clay style only),
@@ -97,6 +97,8 @@ private struct GPUPrimitive {
 /// When `settings.shaders` has enabled entries, the post pass draws into an
 /// off-screen texture instead, the shader stack runs over it with the scene
 /// depth, and a copy pass writes the result into the caller's target.
+///
+/// The film look has its own passes up to the post step: see `encodeFilm`.
 ///
 /// The window and the PNG export use the same `render` call, so they match.
 public final class MetalRenderer {
@@ -134,6 +136,14 @@ public final class MetalRenderer {
     private let wrapSampler: MTLSamplerState
     private let textures: SurfaceTextureCache
     private var gpuMeshes: [[GPUPrimitive]]
+    /// The meshes as loaded, kept to round them for the film look.
+    private var sourceMeshes: [Mesh]
+    /// nil where a mesh still has to be rounded.
+    private var roundedMeshes: [[GPUPrimitive]?] = []
+    private let library: MTLLibrary
+    private var film: FilmLook?
+    /// Work put into each frame of the film look.
+    public var filmQuality = FilmQuality.interactive
 
     private let shadowMapSize = 2048
     private let shadowMap: MTLTexture
@@ -162,6 +172,8 @@ public final class MetalRenderer {
         } catch {
             throw MetalRendererError.shaderCompilationFailed(String(describing: error))
         }
+        self.library = library
+        self.sourceMeshes = scene.meshes
 
         func function(_ name: String) throws -> MTLFunction {
             guard let function = library.makeFunction(name: name) else {
@@ -342,6 +354,23 @@ public final class MetalRenderer {
     /// this when CPU-skinned character meshes change.
     public func updateMeshes(_ meshes: [Mesh]) throws {
         gpuMeshes = try MetalRenderer.buildGPUMeshes(device: device, meshes: meshes)
+        // Posing changes the characters only; keep the rounded set and props.
+        roundedMeshes = meshes.indices.map { i in
+            guard i < roundedMeshes.count, i < sourceMeshes.count, meshes[i] == sourceMeshes[i] else { return nil }
+            return roundedMeshes[i]
+        }
+        sourceMeshes = meshes
+    }
+
+    /// Low-polygon models rounded to follow their smooth shading.
+    private func filmMeshes() throws -> [[GPUPrimitive]] {
+        let built = try sourceMeshes.enumerated().map { i, mesh -> [GPUPrimitive] in
+            if i < roundedMeshes.count, let known = roundedMeshes[i] { return known }
+            let rounded = Mesh(name: mesh.name, primitives: mesh.primitives.map(SurfaceSmoothing.smoothed))
+            return try MetalRenderer.buildGPUMeshes(device: device, meshes: [rounded])[0]
+        }
+        roundedMeshes = built
+        return built
     }
 
     private static func buildGPUMeshes(device: MTLDevice, meshes: [Mesh]) throws -> [[GPUPrimitive]] {
@@ -570,6 +599,79 @@ public final class MetalRenderer {
         encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
     }
 
+    private static let fallbackMaterial = Material(name: "Default", baseColor: Vec4(1, 1, 1, 1))
+
+    /// Draws the scene's shapes without materials, for shadow maps.
+    private func drawShapes(
+        _ scene: Scene, meshes: [[GPUPrimitive]], frame: FrameUniforms,
+        encoder: MTLRenderCommandEncoder, copies: Int = 1
+    ) {
+        var frame = frame
+        for instance in scene.instances {
+            guard instance.meshIndex >= 0, instance.meshIndex < meshes.count else { continue }
+            let normalMatrix = instance.worldMatrix.normalMatrix()
+            for gpuPrimitive in meshes[instance.meshIndex] {
+                var object = ObjectUniforms(
+                    model: instance.worldMatrix,
+                    normalMatrix: normalMatrix,
+                    baseColor: SIMD4<Float>(1, 1, 1, 0),
+                    materialParams: SIMD4<Float>(0.62, 0, 0, 0),
+                    emissive: SIMD4<Float>(0, 0, 0, 0)
+                )
+                encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: gpuPrimitive.indexCount,
+                    indexType: .uint32,
+                    indexBuffer: gpuPrimitive.indexBuffer,
+                    indexBufferOffset: 0,
+                    instanceCount: copies
+                )
+            }
+        }
+    }
+
+    /// Draws the scene with its materials through the current pipeline.
+    private func drawSurfaces(
+        _ scene: Scene, meshes: [[GPUPrimitive]], frame: inout FrameUniforms, encoder: MTLRenderCommandEncoder
+    ) {
+        for instance in scene.instances {
+            guard instance.meshIndex >= 0, instance.meshIndex < meshes.count else { continue }
+            let normalMatrix = instance.worldMatrix.normalMatrix()
+            for gpuPrimitive in meshes[instance.meshIndex] {
+                let material: Material
+                if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
+                    material = scene.materials[gpuPrimitive.materialIndex]
+                } else {
+                    material = MetalRenderer.fallbackMaterial
+                }
+                let base = material.baseColor
+                let emissive = material.emissive
+                var object = ObjectUniforms(
+                    model: instance.worldMatrix,
+                    normalMatrix: normalMatrix,
+                    baseColor: SIMD4<Float>(base.x, base.y, base.z, base.w),
+                    materialParams: SIMD4<Float>(material.roughness, 0, 0, 0),
+                    emissive: SIMD4<Float>(emissive.x, emissive.y, emissive.z, 0)
+                )
+                bindSurface(of: gpuPrimitive, material: material, object: &object, encoder: encoder)
+                encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: gpuPrimitive.indexCount,
+                    indexType: .uint32,
+                    indexBuffer: gpuPrimitive.indexBuffer,
+                    indexBufferOffset: 0
+                )
+            }
+        }
+    }
+
     // MARK: - Rendering
 
     /// Renders `scene` (which may be an animated copy) into `targetPass`.
@@ -591,13 +693,13 @@ public final class MetalRenderer {
         guard let sceneColor = sceneColor, let sceneDepth = sceneDepth else { return }
 
         var frame = makeFrameUniforms(camera: camera, width: width, height: height)
+        let isFilm = settings.mode == .film
         let shaders = settings.shaders.filter(\.isEnabled)
         let stack = shaders.isEmpty ? nil : try ensureStack(width: width, height: height)
         let isToon = settings.mode == .toon
         let isRealistic = settings.mode == .realistic
         var kestrel = KestrelFrame(settings: settings, eye: camera.position())
         var waves = KestrelWave.set(steepness: 0.65, time: settings.time)
-        let fallbackMaterial = Material(name: "Default", baseColor: Vec4(1, 1, 1, 1))
 
         // The sky's light in every direction, blurred by the smaller levels.
         if isRealistic {
@@ -619,7 +721,7 @@ public final class MetalRenderer {
         }
 
         // Pass 1: shadow map from the key light (not in the toon style).
-        if !isToon {
+        if !isToon, !isFilm {
             let shadowPass = MTLRenderPassDescriptor()
             shadowPass.depthAttachment.texture = shadowMap
             shadowPass.depthAttachment.loadAction = .clear
@@ -642,29 +744,7 @@ public final class MetalRenderer {
                 encoder.setCullMode(.back)
                 encoder.setDepthBias(0.0015, slopeScale: 2.0, clamp: 0.01)
                 encoder.setRenderPipelineState(shadowPipeline)
-                for instance in scene.instances {
-                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
-                    let normalMatrix = instance.worldMatrix.normalMatrix()
-                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
-                        var object = ObjectUniforms(
-                            model: instance.worldMatrix,
-                            normalMatrix: normalMatrix,
-                            baseColor: SIMD4<Float>(1, 1, 1, 0),
-                            materialParams: SIMD4<Float>(0.62, 0, 0, 0),
-                            emissive: SIMD4<Float>(0, 0, 0, 0)
-                        )
-                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
-                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
-                        encoder.drawIndexedPrimitives(
-                            type: .triangle,
-                            indexCount: gpuPrimitive.indexCount,
-                            indexType: .uint32,
-                            indexBuffer: gpuPrimitive.indexBuffer,
-                            indexBufferOffset: 0
-                        )
-                    }
-                }
+                drawShapes(scene, meshes: gpuMeshes, frame: frame, encoder: encoder)
                 encoder.endEncoding()
             }
         }
@@ -679,7 +759,7 @@ public final class MetalRenderer {
         scenePass.depthAttachment.loadAction = .clear
         scenePass.depthAttachment.storeAction = stack == nil ? .dontCare : .store
         scenePass.depthAttachment.clearDepth = 1.0
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) {
+        if !isFilm, let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) {
             encoder.label = "ToonRenderer scene"
             encoder.setViewport(
                 MTLViewport(
@@ -714,39 +794,7 @@ public final class MetalRenderer {
                 encoder.setFragmentTexture(shadowMap, index: 0)
                 encoder.setFragmentSamplerState(shadowSampler, index: 0)
                 encoder.setFragmentSamplerState(wrapSampler, index: 1)
-                for instance in scene.instances {
-                    guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
-                    let normalMatrix = instance.worldMatrix.normalMatrix()
-                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
-                        let material: Material
-                        if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
-                            material = scene.materials[gpuPrimitive.materialIndex]
-                        } else {
-                            material = fallbackMaterial
-                        }
-                        let base = material.baseColor
-                        let emissive = material.emissive
-                        var object = ObjectUniforms(
-                            model: instance.worldMatrix,
-                            normalMatrix: normalMatrix,
-                            baseColor: SIMD4<Float>(base.x, base.y, base.z, base.w),
-                            materialParams: SIMD4<Float>(material.roughness, 0, 0, 0),
-                            emissive: SIMD4<Float>(emissive.x, emissive.y, emissive.z, 0)
-                        )
-                        bindSurface(of: gpuPrimitive, material: material, object: &object, encoder: encoder)
-                        encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
-                        encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                        encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
-                        encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-                        encoder.drawIndexedPrimitives(
-                            type: .triangle,
-                            indexCount: gpuPrimitive.indexCount,
-                            indexType: .uint32,
-                            indexBuffer: gpuPrimitive.indexBuffer,
-                            indexBufferOffset: 0
-                        )
-                    }
-                }
+                drawSurfaces(scene, meshes: gpuMeshes, frame: &frame, encoder: encoder)
             } else {
                 // Toon pass 1: outline hull (back faces only, pushed out along the normal).
                 encoder.setRenderPipelineState(outlinePipeline)
@@ -792,7 +840,7 @@ public final class MetalRenderer {
                         if gpuPrimitive.materialIndex >= 0, gpuPrimitive.materialIndex < scene.materials.count {
                             material = scene.materials[gpuPrimitive.materialIndex]
                         } else {
-                            material = fallbackMaterial
+                            material = MetalRenderer.fallbackMaterial
                         }
                         let base = material.baseColor
                         var object = ObjectUniforms(
@@ -820,6 +868,10 @@ public final class MetalRenderer {
             encoder.endEncoding()
         }
 
+        let filmPicture = isFilm ? try encodeFilm(
+            commandBuffer: commandBuffer, scene: scene, camera: camera, frame: &frame, kestrel: &kestrel,
+            waves: &waves, sceneDepth: sceneDepth, keepsDepth: stack != nil) : nil
+
         func fullScreenPass(
             _ label: String,
             into pass: MTLRenderPassDescriptor,
@@ -842,6 +894,10 @@ public final class MetalRenderer {
             encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
             encoder.setFragmentTexture(texture, index: 0)
             encoder.setFragmentSamplerState(linearSampler, index: 0)
+            if let filmPicture {
+                encoder.setFragmentTexture(filmPicture.glow, index: 1)
+                encoder.setFragmentSamplerState(filmPicture.look.glowSampler, index: 1)
+            }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
@@ -849,7 +905,8 @@ public final class MetalRenderer {
         // Pass 3: post (depth of field for clay, pass-through for toon).
         guard let stack else {
             fullScreenPass(
-                "ToonRenderer post", into: targetPass, pipeline: postPipeline, texture: sceneColor)
+                "ToonRenderer post", into: targetPass, pipeline: filmPicture?.look.printPipeline ?? postPipeline,
+                texture: filmPicture?.image ?? sceneColor)
             return
         }
 
@@ -859,7 +916,8 @@ public final class MetalRenderer {
         stackPass.colorAttachments[0].loadAction = .dontCare
         stackPass.colorAttachments[0].storeAction = .store
         fullScreenPass(
-            "ToonRenderer post", into: stackPass, pipeline: stackPostPipeline, texture: sceneColor)
+            "ToonRenderer post", into: stackPass, pipeline: filmPicture?.look.stackPrintPipeline ?? stackPostPipeline,
+            texture: filmPicture?.image ?? sceneColor)
         guard let (shaded, problem) = stack.encoder.encode(
             shaders,
             commandBuffer: commandBuffer,
@@ -877,6 +935,159 @@ public final class MetalRenderer {
         TwoDShaderPipeline.setLastError(problem)
         fullScreenPass(
             "ToonRenderer shader copy", into: targetPass, pipeline: copyPipeline, texture: shaded)
+    }
+
+    // MARK: - Film look
+
+    private struct FilmPicture {
+        let look: FilmLook
+        let image: MTLTexture
+        let glow: MTLTexture
+    }
+
+    /// Draws the scene in the film look up to the final color step, which
+    /// runs in place of the post pass.
+    private func encodeFilm(
+        commandBuffer: MTLCommandBuffer, scene: Scene, camera: OrbitCamera, frame: inout FrameUniforms,
+        kestrel: inout KestrelFrame, waves: inout [KestrelWave], sceneDepth: MTLTexture, keepsDepth: Bool
+    ) throws -> FilmPicture {
+        let look = try film ?? FilmLook(
+            device: device, library: library, targetFormat: colorPixelFormat,
+            stackFormat: MetalRenderer.stackPixelFormat)
+        film = look
+        // Shaders read the depth pixel for pixel, so with them the size stays.
+        let size = keepsDepth ? (width: sceneDepth.width, height: sceneDepth.height)
+            : filmQuality.shadingSize(width: sceneDepth.width, height: sceneDepth.height)
+        let targets = try look.targets(width: size.width, height: size.height)
+        let viewport = frame.viewport
+        frame.viewport = SIMD4(
+            Float(size.width), Float(size.height), 1 / Float(size.width), 1 / Float(size.height))
+        defer { frame.viewport = viewport }
+        let domeMaps = try look.domeMaps(filmQuality)
+        let meshes = try filmMeshes()
+        let region = FilmLook.Region(bounds: scene.bounds, camera: camera)
+        let view = frame.viewProjection
+        var inverseView = view.inverted() ?? .identity
+        frame.lightViewProjection = region.matrix(toward: settings.lightDirection.normalized())
+        var uniforms = FilmUniforms()
+
+        func encoder(_ label: String, _ pass: MTLRenderPassDescriptor) throws -> MTLRenderCommandEncoder {
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+                throw MetalRendererError.pipelineCreationFailed("could not encode the film pass '\(label)'")
+            }
+            encoder.label = "ToonRenderer film \(label)"
+            return encoder
+        }
+        func depthPass(_ texture: MTLTexture) -> MTLRenderPassDescriptor {
+            let pass = MTLRenderPassDescriptor()
+            pass.depthAttachment.texture = texture
+            pass.depthAttachment.loadAction = .clear
+            pass.depthAttachment.storeAction = .store
+            pass.depthAttachment.clearDepth = 1
+            return pass
+        }
+        func picturePass(
+            _ label: String, from source: MTLTexture, into target: MTLTexture,
+            pipeline: MTLRenderPipelineState, load: MTLLoadAction = .dontCare
+        ) throws {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = load
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            let encoder = try encoder(label, pass)
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FilmUniforms>.stride, index: 6)
+            encoder.setFragmentTexture(source, index: 0)
+            encoder.setFragmentSamplerState(linearSampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+
+        let keyEncoder = try encoder("key shadow", depthPass(shadowMap))
+        keyEncoder.setDepthStencilState(shadowDepthState)
+        keyEncoder.setCullMode(.none)
+        keyEncoder.setRenderPipelineState(shadowPipeline)
+        drawShapes(scene, meshes: meshes, frame: frame, encoder: keyEncoder)
+        keyEncoder.endEncoding()
+
+        let passes = filmQuality.passes
+        for pass in 0..<passes {
+            uniforms = FilmLook.uniforms(
+                settings: settings, region: region, keyMapSize: shadowMapSize, quality: filmQuality,
+                pass: pass, hasFocus: camera.dofEnabled)
+            let dome = FilmLook.domeDirections(count: filmQuality.domeLights, pass: pass, passes: passes).map {
+                FilmDomeLight(viewProjection: region.matrix(toward: $0), direction: SIMD4($0.x, $0.y, $0.z, 0))
+            }
+            guard let domeBuffer = device.makeBuffer(
+                bytes: dome, length: MemoryLayout<FilmDomeLight>.stride * dome.count, options: .storageModeShared)
+            else { throw MetalRendererError.bufferCreationFailed("film lights") }
+
+            let domePass = depthPass(domeMaps)
+            domePass.renderTargetArrayLength = dome.count
+            let domeEncoder = try encoder("soft lights", domePass)
+            domeEncoder.setDepthStencilState(shadowDepthState)
+            domeEncoder.setCullMode(.none)
+            domeEncoder.setRenderPipelineState(look.domePipeline)
+            domeEncoder.setVertexBuffer(domeBuffer, offset: 0, index: 7)
+            // Nobody sees the corners of a rough shape in light this soft.
+            drawShapes(
+                scene, meshes: filmQuality == .final ? meshes : gpuMeshes, frame: frame,
+                encoder: domeEncoder, copies: dome.count)
+            domeEncoder.endEncoding()
+
+            let jitter = FilmLook.jitter(pass: pass)
+            frame.viewProjection = Mat4.translation(
+                Vec3(jitter.x * 2 * frame.viewport.z, jitter.y * 2 * frame.viewport.w, 0)) * view
+
+            let scenePass = depthPass(targets.depth)
+            scenePass.colorAttachments[0].texture = targets.color
+            scenePass.colorAttachments[0].resolveTexture = targets.resolved
+            scenePass.colorAttachments[0].loadAction = .clear
+            scenePass.colorAttachments[0].storeAction = .multisampleResolve
+            scenePass.depthAttachment.storeAction = .dontCare
+            if keepsDepth, pass == 0 {
+                scenePass.depthAttachment.resolveTexture = sceneDepth
+                scenePass.depthAttachment.storeAction = .multisampleResolve
+            }
+            let sceneEncoder = try encoder("scene", scenePass)
+            sceneEncoder.setDepthStencilState(sceneDepthState)
+            sceneEncoder.setFrontFacing(.counterClockwise)
+            sceneEncoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            sceneEncoder.setFragmentBytes(&kestrel, length: MemoryLayout<KestrelFrame>.stride, index: 3)
+            sceneEncoder.setFragmentBytes(&waves, length: MemoryLayout<KestrelWave>.stride * waves.count, index: 4)
+            sceneEncoder.setFragmentBytes(&inverseView, length: MemoryLayout<Mat4>.stride, index: 5)
+            sceneEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<FilmUniforms>.stride, index: 6)
+            sceneEncoder.setFragmentBuffer(domeBuffer, offset: 0, index: 7)
+            sceneEncoder.setRenderPipelineState(look.backdropPipeline)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            sceneEncoder.setRenderPipelineState(look.surfacePipeline)
+            sceneEncoder.setFragmentTexture(shadowMap, index: 0)
+            sceneEncoder.setFragmentTexture(domeMaps, index: 6)
+            sceneEncoder.setFragmentSamplerState(shadowSampler, index: 0)
+            sceneEncoder.setFragmentSamplerState(wrapSampler, index: 1)
+            sceneEncoder.setFragmentSamplerState(look.depthSampler, index: 3)
+            drawSurfaces(scene, meshes: meshes, frame: &frame, encoder: sceneEncoder)
+            sceneEncoder.endEncoding()
+
+            if passes > 1 {
+                try picturePass(
+                    "average", from: targets.resolved, into: targets.sum, pipeline: look.addPipeline,
+                    load: pass == 0 ? .clear : .load)
+            }
+        }
+        frame.viewProjection = view
+
+        try picturePass(
+            "lens", from: passes > 1 ? targets.sum : targets.resolved, into: targets.lens,
+            pipeline: look.lensPipeline)
+        try picturePass("glow", from: targets.lens, into: targets.glow, pipeline: look.glowPipeline)
+        if targets.glow.mipmapLevelCount > 1, let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: targets.glow)
+            blit.endEncoding()
+        }
+        return FilmPicture(look: look, image: targets.lens, glow: targets.glow)
     }
 }
 #endif

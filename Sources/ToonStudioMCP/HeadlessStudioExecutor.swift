@@ -317,7 +317,8 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             let sceneDocument = SceneDocument(
                 importing: base,
                 name: base.name,
-                glbPath: url.standardizedFileURL.path
+                glbPath: url.standardizedFileURL.path,
+                settings: RenderSettings(mode: .film)
             )
             document = sceneDocument
             baseScene = base
