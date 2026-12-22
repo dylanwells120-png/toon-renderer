@@ -27,6 +27,18 @@ final class TwoDPerformanceTests: XCTestCase {
         XCTAssertEqual(TwoDParallel.map(count: 0, threads: 8) { $0 }, [])
     }
 
+    func testParallelMapReleasesItsResults() {
+        final class Token: Sendable {}
+        final class WeakToken { weak var token: Token? }
+        let results = (0..<100).map { _ in WeakToken() }
+        do {
+            let tokens = TwoDParallel.map(count: 100, threads: 8) { _ in Token() }
+            for (result, token) in zip(results, tokens) { result.token = token }
+            XCTAssertEqual(results.filter { $0.token != nil }.count, 100)
+        }
+        XCTAssertEqual(results.filter { $0.token != nil }.count, 0)
+    }
+
     func testParallelBlendAndCleanupMatchSerial() {
         var a = solidBuffer(width: 64, height: 48, rgba: (200, 40, 30, 255))
         var b = solidBuffer(width: 64, height: 48, rgba: (20, 90, 220, 255))
