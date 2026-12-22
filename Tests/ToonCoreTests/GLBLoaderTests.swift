@@ -459,6 +459,81 @@ final class GLBLoaderTests: XCTestCase {
         XCTAssertGreaterThan(camera.forward.dot(toDog.normalized()), 0.8)
     }
 
+    /// The dog's parts must not inherit the stretched scale of the body, skull
+    /// or tail mesh: that shrinks the head and legs inside the body.
+    func testSakertonSampleDogPartsAreOutsideTheBodyAtRealSizes() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scene = try GLBLoader.load(contentsOf: packageRoot.appendingPathComponent("samples/sakerton_state_a_set01.glb"))
+
+        func instance(_ name: String) throws -> MeshInstance {
+            let matches = scene.instances.filter { $0.name == name }
+            XCTAssertEqual(matches.count, 1, "expected one mesh named \(name)")
+            return try XCTUnwrap(matches.first)
+        }
+        func points(_ name: String) throws -> [Vec3] {
+            let part = try instance(name)
+            return scene.meshes[part.meshIndex].primitives
+                .flatMap(\.positions)
+                .map { part.worldMatrix.transformPoint($0) }
+        }
+        func bounds(_ name: String) throws -> (min: Vec3, max: Vec3, size: Vec3) {
+            let all = try points(name)
+            let first = try XCTUnwrap(all.first)
+            var low = first
+            var high = first
+            for p in all {
+                low = Vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+                high = Vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+            }
+            return (low, high, high - low)
+        }
+        // The body mesh is a unit sphere, so a point is inside the body when
+        // it is closer than 1 to the origin of the body's own space.
+        let toBody = try XCTUnwrap(try instance("Sakerton").worldMatrix.inverted())
+        func shareOutsideBody(_ name: String) throws -> Double {
+            let all = try points(name)
+            return Double(all.filter { toBody.transformPoint($0).length > 1 }.count) / Double(all.count)
+        }
+
+        let body = try bounds("Sakerton")
+        XCTAssertEqual(body.size.y, 0.40, accuracy: 0.03)
+        XCTAssertEqual(body.size.z, 0.72, accuracy: 0.03)
+
+        // Head: about 26 cm, clear of the body, above and in front of it.
+        let head = try bounds("Head")
+        XCTAssertEqual(head.size.x, 0.26, accuracy: 0.03)
+        XCTAssertEqual(head.size.y, 0.24, accuracy: 0.03)
+        XCTAssertEqual(head.size.z, 0.28, accuracy: 0.03)
+        XCTAssertEqual(try shareOutsideBody("Head"), 1)
+        XCTAssertGreaterThan(head.max.y, body.max.y)
+        XCTAssertGreaterThan(head.max.z, body.max.z)
+        for part in ["Muzzle", "Nose", "Eye.L", "Eye.R", "Ear.L", "Ear.R", "Tail_Tip"] {
+            XCTAssertEqual(try shareOutsideBody(part), 1, "\(part) is inside the body")
+        }
+        XCTAssertGreaterThan(try bounds("Nose").max.z, head.max.z)
+
+        // Legs: 30 cm tall, standing on the floor and showing below the body.
+        for corner in ["FL", "FR", "BL", "BR"] {
+            let leg = try bounds("Leg_\(corner)")
+            XCTAssertEqual(leg.min.y, 0, accuracy: 0.005, "Leg_\(corner) must stand on the floor")
+            XCTAssertEqual(leg.size.y, 0.30, accuracy: 0.01)
+            XCTAssertEqual(leg.size.x, 0.09, accuracy: 0.01)
+            XCTAssertGreaterThan(body.min.y - leg.min.y, 0.15, "Leg_\(corner) must show below the body")
+            XCTAssertGreaterThanOrEqual(try shareOutsideBody("Leg_\(corner)"), 0.5)
+            XCTAssertEqual(try bounds("Paw_\(corner)").min.y, 0, accuracy: 0.005)
+        }
+
+        // The idle animation still finds its nodes and moves them.
+        let animated = StopMotionAnimator().animatedScene(scene, time: 0.4)
+        for name in ["Sakerton", "Head", "Tail", "Ear.R", "Scarf"] {
+            let moved = try XCTUnwrap(animated.instances.first { $0.name == name })
+            XCTAssertNotEqual(moved.worldMatrix, try instance(name).worldMatrix, "\(name) should move")
+        }
+    }
+
     func testSakertonSampleLoadsThroughRenderCameraSetup() throws {
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

@@ -14,6 +14,9 @@ The scene matches tools/generate_sakerton_sample_glb.py: SAKERTON State A
 1920x1080. The clay material follows the film's MAT_Sakerton_Clay: Principled
 BSDF with roughness 0.62, subsurface weight 0.12, subsurface scale 0.004,
 specular IOR level 0.35, and a subtle fingerprint Wave + Noise bump.
+
+Coordinates are glTF's (+Y up, the dog faces +Z), the same numbers as in the
+Python generator, so the export must not convert the axes again.
 """
 
 import argparse
@@ -22,7 +25,7 @@ import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 
 def parse_args():
@@ -117,9 +120,8 @@ def add_cylinder(name, material, location, scale, rotation=(0.0, 0.0, 0.0), segm
     obj = bpy.context.active_object
     obj.name = name
     obj.data.name = name
-    for vertex in obj.data.vertices:
-        vertex.co.z += 0.5
-    obj.rotation_euler = (-math.pi / 2.0, 0.0, 0.0)
+    # Turn the mesh itself, so the object's scale and rotation act on +Y.
+    obj.data.transform(Matrix.Rotation(-math.pi / 2.0, 4, "X") @ Matrix.Translation((0.0, 0.0, 0.5)))
     obj.scale = scale
     obj.location = location
     obj.rotation_euler = rotation
@@ -128,18 +130,28 @@ def add_cylinder(name, material, location, scale, rotation=(0.0, 0.0, 0.0), segm
 
 
 def add_cone(name, material, location, scale, rotation=(0.0, 0.0, 0.0), segments=8):
+    # Cone along +Y with its base at the object origin (matches the glTF sample).
     bpy.ops.mesh.primitive_cone_add(vertices=segments, radius1=1.0, radius2=0.0, depth=1.0, location=(0.0, 0.0, 0.0))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.name = name
-    for vertex in obj.data.vertices:
-        vertex.co.z += 0.5
-    obj.rotation_euler = (-math.pi / 2.0, 0.0, 0.0)
+    # Turn the mesh itself, so the object's scale and rotation act on +Y.
+    obj.data.transform(Matrix.Rotation(-math.pi / 2.0, 4, "X") @ Matrix.Translation((0.0, 0.0, 0.5)))
     obj.scale = scale
     obj.location = location
     obj.rotation_euler = rotation
     obj.data.materials.append(material)
     return obj
+
+
+def add_group(name, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0)):
+    # Unscaled parent: children inherit scale, so a stretched mesh must never
+    # be the parent of other parts.
+    group = bpy.data.objects.new(name, None)
+    link(group)
+    group.location = location
+    group.rotation_euler = rotation
+    return group
 
 
 def add_camera(name, eye, target, yfov_degrees, znear, zfar):
@@ -151,8 +163,10 @@ def add_camera(name, eye, target, yfov_degrees, znear, zfar):
     camera = bpy.data.objects.new(name, camera_data)
     link(camera)
     camera.location = eye
-    direction = Vector(target) - Vector(eye)
-    camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    # Look at the target with +Y up.
+    back = (Vector(eye) - Vector(target)).normalized()
+    right = Vector((0.0, 1.0, 0.0)).cross(back).normalized()
+    camera.rotation_euler = Matrix((right, back.cross(right), back)).transposed().to_euler()
     return camera
 
 
@@ -215,14 +229,15 @@ def build_scene():
     for part in set_parts:
         part.parent = set_root
 
-    # Sakerton State A. The animated group nodes (Sakerton, Head, Tail) carry a
-    # mesh themselves so the renderer sees them as instances and the
-    # stop-motion animator can move them together with their children.
-    sakerton = add_sphere("Sakerton", m_clay, (0.0, 0.42, -0.05), (0.20, 0.20, 0.36))
+    # Sakerton State A. The group nodes are unscaled empties. The stretched
+    # body, skull and tail meshes are children named Sakerton, Head and Tail:
+    # the stop-motion animator finds mesh instances by those names.
+    sakerton = add_group("Sakerton_Group")
 
-    head = add_sphere("Head", m_clay, (0.0, 0.66, 0.36), (0.13, 0.12, 0.14))
+    head = add_group("Head_Group", (0.0, 0.66, 0.36))
     head.parent = sakerton
     head_parts = [
+        add_sphere("Head", m_clay, (0.0, 0.0, 0.0), (0.13, 0.12, 0.14)),
         add_sphere("Muzzle", m_cream, (0.0, -0.02, 0.15), (0.075, 0.065, 0.11), segments=8, rings=4),
         add_sphere("Nose", m_nose, (0.0, 0.0, 0.255), (0.035, 0.03, 0.03), segments=6, rings=3),
         add_sphere("Eye.L", m_eye_ice, (0.065, 0.05, 0.115), (0.028, 0.032, 0.028), segments=6, rings=3),
@@ -237,14 +252,16 @@ def build_scene():
     for part in head_parts:
         part.parent = head
 
-    tail = add_sphere("Tail", m_clay, (0.0, 0.50, -0.40), (0.05, 0.05, 0.16), rotation=(-0.5, 0.0, 0.0), segments=8, rings=4)
+    tail = add_group("Tail_Group", (0.0, 0.50, -0.40), rotation=(-0.5, 0.0, 0.0))
     tail.parent = sakerton
     for part in [
+        add_sphere("Tail", m_clay, (0.0, 0.0, 0.0), (0.05, 0.05, 0.16), segments=8, rings=4),
         add_sphere("Tail_Tip", m_cream, (0.0, 0.08, -0.10), (0.035, 0.035, 0.06), segments=8, rings=4),
     ]:
         part.parent = tail
 
     sakerton_parts = [
+        add_sphere("Sakerton", m_clay, (0.0, 0.42, -0.05), (0.20, 0.20, 0.36)),
         add_sphere("Chest", m_cream, (0.0, 0.40, 0.20), (0.17, 0.18, 0.16), segments=8, rings=4),
         add_sphere("Flank_L", m_silver, (0.17, 0.38, -0.05), (0.06, 0.13, 0.22), segments=8, rings=4),
         add_sphere("Flank_R", m_silver, (-0.17, 0.38, -0.05), (0.06, 0.13, 0.22), segments=8, rings=4),
@@ -280,13 +297,13 @@ def export_glb(out_path):
         export_format="GLB",
         export_apply=True,
         export_cameras=True,
-        export_yup=True,
+        export_yup=False,  # the scene is already +Y up
         export_materials="EXPORT",
     )
     try:
         bpy.ops.export_scene.gltf(**options)
     except TypeError:
-        bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_cameras=True)
+        bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_cameras=True, export_yup=False)
     return os.path.getsize(out_path)
 
 
