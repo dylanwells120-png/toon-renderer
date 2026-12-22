@@ -8,10 +8,14 @@ import Foundation
 ///   light and inverted-hull ink outlines. It is kept so nothing is lost.
 /// - `.realistic` lights the scene with the Kestrel engine's shaders: metal
 ///   and rough surfaces, a real sky with moving clouds, and a filmic finish.
+/// - `.film` aims for a computer-animated feature: large soft key, fill and rim
+///   lights, light under the skin, rounded models, lens blur, glow and a film
+///   curve. It uses the light, color and focus fields of `ClayStyle`.
 public enum RenderStyle: String, CaseIterable, Sendable, Codable {
     case clay
     case toon
     case realistic
+    case film
 }
 
 /// The sky of the realistic look.

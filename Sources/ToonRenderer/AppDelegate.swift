@@ -162,6 +162,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     /// Shaders window for the 3D scene; the 2D window owns its own.
     private var shadersWindow: ShadersWindow?
     private var shaderPreviewExporter: FrameSequenceExporter?
+    /// Redraws a resting view of the film look at a higher quality.
+    private var filmRefinement: DispatchWorkItem?
+    private var isRefiningView = false
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -206,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 let url = resolveInitialGLBURL(Self.default3DModelPath)
                 let base = try GLBLoader.load(contentsOf: url)
                 loadedDocument = makeDefaultSceneDocument(
-                    from: base, glbPath: Self.default3DModelPath, style: .toon)
+                    from: base, glbPath: Self.default3DModelPath, style: .film)
                 loadedBase = base
                 loadedURL = nil
             }
@@ -481,7 +484,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 loadedDocument = SceneDocument(
                     importing: base,
                     name: base.name,
-                    glbPath: url.path
+                    glbPath: url.path,
+                    settings: RenderSettings(mode: .film)
                 )
             } else if url.pathExtension.lowercased() == "toonscene" {
                 loadedDocument = try SceneDocument.load(from: url)
@@ -2224,7 +2228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         do {
             base = try GLBLoader.load(contentsOf: url)
             doc = makeDefaultSceneDocument(
-                from: base, glbPath: Self.default3DModelPath, style: .toon)
+                from: base, glbPath: Self.default3DModelPath, style: .film)
         } catch {
             presentError("Could not start 3D production", error.localizedDescription)
             return
@@ -2549,7 +2553,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 importedDocument = SceneDocument(
                     importing: importedBase,
                     name: importedBase.name,
-                    glbPath: assetURL.standardizedFileURL.path
+                    glbPath: assetURL.standardizedFileURL.path,
+                    settings: RenderSettings(mode: .film)
                 )
             }
 
@@ -4835,6 +4840,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         }
         let width = Int(view.drawableSize.width)
         let height = Int(view.drawableSize.height)
+        renderer.filmQuality = isRefiningView ? .still : .interactive
+        filmRefinement?.cancel()
+        filmRefinement = nil
+        if renderer.settings.mode == .film, !isRefiningView, !timeline.isPlaying {
+            // Once the view rests, draw it again with more care.
+            let refinement = DispatchWorkItem { [weak self] in
+                self?.isRefiningView = true
+                self?.renderView?.needsDisplay = true
+            }
+            filmRefinement = refinement
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: refinement)
+        }
+        isRefiningView = false
         do {
             try renderer.render(
                 commandBuffer: commandBuffer,

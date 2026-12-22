@@ -444,14 +444,14 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         stack.addArrangedSubview(makeSingleRow("Shadow Softness", key: "clay.shadowSoftness"))
 
         let pointLightHint = NSTextField(
-            wrappingLabelWithString: "Select a light in the Scene tab to edit its color, intensity and position or direction. Enable/disable it there too. Up to four point lights affect every style; the active directional light drives Toon shading, the Clay key and the Realistic sun."
+            wrappingLabelWithString: "Select a light in the Scene tab to edit its color, intensity and position or direction. Enable/disable it there too. Up to four point lights affect every style; the active directional light drives Toon shading, the Clay and Film key and the Realistic sun."
         )
         pointLightHint.font = NSFont.systemFont(ofSize: 11)
         pointLightHint.textColor = .secondaryLabelColor
         stack.addArrangedSubview(pointLightHint)
 
         let modeHint = NSTextField(
-            wrappingLabelWithString: "Soft shadows and the ambient amount are used by the Clay and Realistic styles; the sky and ground colors by Clay only. Toon uses the active directional light without shadows."
+            wrappingLabelWithString: "Soft shadows and the ambient amount are used by the Clay, Realistic and Film styles; the sky and ground colors by Clay and Film. In Film, a higher Shadow Softness makes the key light larger. Toon uses the active directional light without shadows."
         )
         modeHint.font = NSFont.systemFont(ofSize: 11)
         modeHint.textColor = .secondaryLabelColor
@@ -465,7 +465,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         stack.addArrangedSubview(sectionLabel("Style"))
         stylePopup.controlSize = .small
         stylePopup.font = NSFont.systemFont(ofSize: 11)
-        stylePopup.addItems(withTitles: ["Clay (claymation)", "Toon (cel + outlines)", "Realistic (sun and sky)"])
+        stylePopup.addItems(withTitles: ["Clay (claymation)", "Toon (cel + outlines)", "Realistic (sun and sky)", "Film (animated feature)"])
         stylePopup.target = self
         stylePopup.action = #selector(styleChanged(_:))
         stylePopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
@@ -1069,7 +1069,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         fields["clay.dof"]?.stringValue = format(clay.dofMaxRadius)
     }
 
-    private static let styles: [RenderStyle] = [.clay, .toon, .realistic]
+    private static let styles: [RenderStyle] = [.clay, .toon, .realistic, .film]
 
     private func showMaterial(_ material: Material) {
         materialColorWell.color = nsColor(fromLinear: material.baseColor.xyz)

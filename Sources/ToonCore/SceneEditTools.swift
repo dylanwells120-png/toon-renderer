@@ -503,7 +503,7 @@ public enum SceneEditTools {
         var changed = false
         if let raw = string(arguments, "style") {
             guard let style = RenderStyle(rawValue: raw.lowercased()) else {
-                throw SceneEditError("style must be clay, toon or realistic.")
+                throw SceneEditError("style must be clay, toon, realistic or film.")
             }
             document.style = style; changed = true
         }

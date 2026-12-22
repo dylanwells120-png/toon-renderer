@@ -750,6 +750,6 @@ enum ToonShaders {
         }
         return float4(sum / weightSum, 1.0);
     }
-    """#
+    """# + FilmShaders.source
 }
 #endif

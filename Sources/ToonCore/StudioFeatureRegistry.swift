@@ -166,6 +166,7 @@ public enum StudioFeatureRegistry {
         f("glb-blender", "GLB import from Blender (meshes/materials/camera/skinning)", "3D production", [19]),
         f("clay-style", "Clay style (fingerprint bump, subsurface, soft shadows)", "3D production", [19]),
         f("toon-style", "Toon style (cel bands, rim, ink outlines)", "3D production", [19]),
+        f("film-style", "Film style (large soft lights, subsurface, rounded models, glow, lens blur)", "3D production", [19]),
         f("orbit-camera", "Orbit/zoom camera + Reset Free View + framing", "3D production", [19]),
         f("dof", "Depth of field (f-stop/focus)", "3D production", [19]),
         f("timeline-3d", "3D timeline: play/step, stop-motion stepping on twos/ones, step offset", "3D production", [19]),

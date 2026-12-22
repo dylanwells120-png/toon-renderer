@@ -59,7 +59,7 @@ public struct Material: Equatable, Sendable, Codable {
     public var roughness: Float
     /// glTF `emissiveFactor` (linear RGB). Used for lamp glow and eyes.
     public var emissive: Vec3
-    /// 0 = not metal, 1 = metal. nil means 0. Used by the realistic look.
+    /// 0 = not metal, 1 = metal. nil means 0. Used by the realistic and film looks.
     public var metallic: Float?
     /// nil shows the model's own pictures, `noTexture` shows none, and any
     /// other value is the id of a library texture.
