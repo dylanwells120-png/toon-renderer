@@ -1,13 +1,15 @@
 import AppKit
 import Foundation
+import ToonInstallerCore
 
 /// One organized folder for saved work.
 ///
-/// When the app runs from the studio folder that the DMG installs
+/// The projects folder chosen in the installer comes first. Otherwise, when
+/// the app runs from the studio folder that the DMG installs
 /// (`Toon Studio/Toon Studio.app` with `Projects/`, `Scenes/`, `Assets/`,
 /// `Renders/` or `Read Me.txt` beside it), that folder is the workspace.
 /// Otherwise the app uses `~/Toon Studio`. The `TOON_STUDIO_FOLDER`
-/// environment variable overrides both for testing.
+/// environment variable overrides all of these for testing.
 enum StudioWorkspace {
     static let folderName = "Toon Studio"
     static let projectsFolder = "Projects"
@@ -20,6 +22,8 @@ enum StudioWorkspace {
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true).standardizedFileURL
         }
+        // The folder chosen in the installer.
+        if let chosen = StudioFolderSetting.folder(in: .standard) { return chosen }
         let fileManager = FileManager.default
         let appFolder = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
         // Skip a mounted disk image (read-only) and the debug build folder.

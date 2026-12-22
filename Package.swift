@@ -24,14 +24,26 @@ products += [
     .library(name: "ToonMetal", targets: ["ToonMetal"]),
     .executable(name: "ToonRenderer", targets: ["ToonRenderer"]),
     .executable(name: "ToonStudioMCP", targets: ["ToonStudioMCP"]),
+    .executable(name: "ToonInstaller", targets: ["ToonInstaller"]),
 ]
 targets += [
     .target(name: "ToonMetal", dependencies: ["ToonCore"], path: "Sources/ToonMetal"),
     .target(name: "StudioMCPBridge", path: "Sources/StudioMCPBridge"),
     .executableTarget(
         name: "ToonRenderer",
-        dependencies: ["ToonCore", "ToonMetal", "StudioMCPBridge"],
+        dependencies: ["ToonCore", "ToonMetal", "StudioMCPBridge", "ToonInstallerCore"],
         path: "Sources/ToonRenderer"
+    ),
+    .target(name: "ToonInstallerCore", path: "Sources/ToonInstallerCore"),
+    .executableTarget(
+        name: "ToonInstaller",
+        dependencies: ["ToonInstallerCore"],
+        path: "Sources/ToonInstaller"
+    ),
+    .testTarget(
+        name: "ToonInstallerCoreTests",
+        dependencies: ["ToonInstallerCore"],
+        path: "Tests/ToonInstallerCoreTests"
     ),
     .executableTarget(
         name: "ToonStudioMCP",
