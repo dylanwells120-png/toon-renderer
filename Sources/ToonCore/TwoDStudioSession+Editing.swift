@@ -590,7 +590,7 @@ extension TwoDStudioSession {
             customLock: Self.string(arguments, "custom_lock"), style: style,
             celCount: Self.int(arguments, "cel_count") ?? 4,
             holdFrames: Self.int(arguments, "hold") ?? 2,
-            targetLayerName: layer?.name ?? "Cels", targetFrame: frame,
+            targetLayerName: layer?.name ?? document.defaultImportLayer?.name ?? "Cels", targetFrame: frame,
             referenceFiles: references.map(\.fileName),
             productionReferences: matched, palette: document.palette)
         let package = try CopilotPackage.write(

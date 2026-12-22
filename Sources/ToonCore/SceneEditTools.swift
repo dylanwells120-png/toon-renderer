@@ -20,6 +20,11 @@ public enum SceneEditTools {
         "studio_set_render_settings", "studio_set_keyframe", "studio_rig",
     ]
 
+    /// Every tool in this file, for hosts that dispatch by name.
+    public static let toolNames: Set<String> = sceneToolNames.union([
+        "studio_movie_timeline", "studio_list_library", "studio_guide",
+    ])
+
     /// Tools that only read. They must not mark the scene changed.
     public static func isReadOnly(tool: String, arguments: [String: Any]) -> Bool {
         let action = string(arguments, "action") ?? "get"
@@ -28,8 +33,26 @@ public enum SceneEditTools {
     }
 
     /// Runs one tool. `frame` is the current pose frame; an explicit
-    /// `frame` argument overrides it.
+    /// `frame` argument overrides it. An edit that would leave a document
+    /// the app cannot load again throws.
     public static func execute(
+        tool: String,
+        arguments: [String: Any],
+        document: inout SceneDocument,
+        base: Scene,
+        frame currentFrame: Int
+    ) throws -> [String: Any] {
+        var edited = document
+        let result = try perform(
+            tool: tool, arguments: arguments, document: &edited, base: base, frame: currentFrame)
+        if edited != document {
+            _ = try SceneDocument.decode(JSONEncoder().encode(edited))
+            document = edited
+        }
+        return result
+    }
+
+    private static func perform(
         tool: String,
         arguments: [String: Any],
         document: inout SceneDocument,

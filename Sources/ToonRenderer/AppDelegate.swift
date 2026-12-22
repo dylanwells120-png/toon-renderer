@@ -388,8 +388,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     }
 
     private func executeMCPTool(_ tool: String, arguments: [String: Any]) async throws -> Any {
+        if TwoDStudioSession.hostToolNames.contains(tool) {
+            return try executeTwoDHostTool(tool, arguments: arguments)
+        }
         if TwoDStudioSession.toolNames.contains(tool) {
             return try await executeTwoDMCPTool(tool, arguments: arguments)
+        }
+        if SceneEditTools.toolNames.contains(tool) {
+            return try executeSceneEditTool(tool, arguments: arguments)
         }
         switch tool {
         case "studio_get_state":
@@ -522,6 +528,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         case "studio_save":
             if let path = arguments["path"] as? String {
                 let url = try absoluteMCPURL(path)
+                let expected = episodeProject == nil ? "toonscene" : "toonproj"
+                guard url.pathExtension.lowercased() == expected else {
+                    throw StudioControlError(
+                        "Pass path ending in .\(expected); \(url.lastPathComponent) cannot hold this document.")
+                }
                 if var project = episodeProject {
                     guard let document, let activeShotID,
                           let index = project.shots.firstIndex(where: { $0.id == activeShotID }) else {
@@ -543,13 +554,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 updateTitle()
                 return ["saved": url.path]
             }
-            guard currentSceneURL != nil else {
+            guard let currentSceneURL, !Self.isModelFile(currentSceneURL) else {
                 throw StudioControlError("Provide path to save this unsaved scene or project.")
             }
             guard saveCurrentDocument(forceDialog: false) else {
                 throw StudioControlError("The scene or project could not be saved.")
             }
-            return ["saved": currentSceneURL?.path ?? ""]
+            return ["saved": self.currentSceneURL?.path ?? ""]
 
         case "studio_list_shots":
             guard let project = episodeProject else {
@@ -568,13 +579,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
 
         case "studio_select_shot":
             let id = try requiredMCPUUID("shot_id", arguments)
-            guard let project = episodeProject,
-                  let shot = project.shots.first(where: { $0.id == id }) else {
-                throw StudioControlError("The requested shot does not exist in the active project.")
-            }
+            // Store first: the requested shot can be the active one.
             _ = storeActiveShotInProject()
-            guard let currentProject = episodeProject else {
-                throw StudioControlError("The active project is unavailable.")
+            guard let currentProject = episodeProject,
+                  let shot = currentProject.shots.first(where: { $0.id == id }) else {
+                throw StudioControlError("The requested shot does not exist in the active project.")
             }
             let base: Scene
             if let projectURL = currentSceneURL {
@@ -673,6 +682,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         }
     }
 
+    /// 3D editing tools: the same ToonCore edits the headless server runs,
+    /// applied to the open scene with undo.
+    private func executeSceneEditTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+        switch tool {
+        case "studio_guide":
+            return try SceneEditTools.guide(topic: arguments["topic"] as? String)
+        case "studio_list_library":
+            return SceneEditTools.library(
+                folders: propLibraryFolders(), query: arguments["query"] as? String)
+        case "studio_movie_timeline":
+            guard storeActiveShotInProject(), var project = episodeProject else {
+                throw StudioControlError("Open or create an episode project first.")
+            }
+            let result = try SceneEditTools.movieTimeline(arguments, project: &project)
+            if !SceneEditTools.isReadOnly(tool: tool, arguments: arguments) {
+                // The assembly window keeps its own copy of the cut and
+                // would write it back over this edit.
+                movieAssemblyWindow?.close()
+                movieAssemblyWindow = nil
+                episodeProject = project
+                markDirty()
+                invalidateMoviePreview()
+            }
+            return result
+        default:
+            guard var document, let baseScene else {
+                throw StudioControlError("No scene is currently open.")
+            }
+            let result = try SceneEditTools.execute(
+                tool: tool, arguments: arguments, document: &document,
+                base: baseScene, frame: timeline.steppedCurrentFrame)
+            if !SceneEditTools.isReadOnly(tool: tool, arguments: arguments) {
+                pushUndo()
+                applyAnimationDocument(document)
+                _ = storeActiveShotInProject()
+            }
+            return result
+        }
+    }
+
+    private func executeTwoDHostTool(_ tool: String, arguments: [String: Any]) throws -> Any {
+        guard let editor = twoDAnimationWindow else {
+            throw StudioControlError("No 2D document is open in Toon Studio.")
+        }
+        if tool == "studio_2d_transport" {
+            let action = (arguments["action"] as? String) ?? "status"
+            guard let state = editor.performMCPTransport(
+                action: action, frame: (arguments["frame"] as? NSNumber)?.intValue) else {
+                throw StudioControlError("action must be status, play, stop or seek; seek needs frame.")
+            }
+            return state
+        }
+        let redo = tool == "studio_2d_redo"
+        guard editor.performMCPHistory(redo: redo) else {
+            throw StudioControlError("Nothing to \(redo ? "redo" : "undo").")
+        }
+        return ["done": redo ? "redo" : "undo"]
+    }
+
     /// Live 2D cel tools: the same ToonCore session logic the headless
     /// executor runs, applied to the open 2D window (created on
     /// create/open/build_scene). The session runs on a copy first, so a
@@ -685,9 +753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         ].contains(tool)
         // Copilot list/get are pure file reads; they work with no 2D
         // window open so an AI can check for pending requests first.
-        let copilotFileTool = [
-            "studio_2d_copilot_list_requests", "studio_2d_copilot_get_request",
-        ].contains(tool)
+        let copilotFileTool = TwoDStudioSession.documentFreeToolNames.contains(tool)
 
         if tool == "studio_2d_get_state", twoDAnimationWindow == nil {
             return ["mode": "live", "mode_2d": true, "open": false]
@@ -720,38 +786,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         // the window stays responsive; the session copy comes back with
         // the result and is applied below like any other MCP edit.
         var result: Any
-        let mediaTools = ["studio_2d_import_video", "studio_2d_import_sheet",
-            "studio_2d_export_movie", "studio_2d_render_preview",
-            "studio_2d_continuity_check", "studio_2d_render_passes",
-            "studio_2d_flood_fill", "studio_2d_add_text"]
-        if mediaTools.contains(tool),
-           (arguments["path"] as? String) != nil
-            || ["studio_2d_render_preview", "studio_2d_continuity_check",
-                "studio_2d_render_passes", "studio_2d_flood_fill",
-                "studio_2d_add_text"].contains(tool) {
-            let sessionCopy = session
+        let sessionCopy = session
+        let sourceEditor = twoDAnimationWindow
+        if TwoDLookToolRunner.toolNames.contains(tool) {
             let outcome = try await Task.detached {
                 var working = sessionCopy
                 let media = try await TwoDLookToolRunner.run(
                     tool: tool, arguments: arguments, session: &working)
                 return (media, working)
             }.value
-            guard let media = outcome.0 else {
-                throw StudioControlError("Media tool did not run.")
+            if let media = outcome.0 {
+                session = outcome.1
+                result = media
+            } else {
+                // Import/export without a path: the core session plans it.
+                result = try session.execute(tool: tool, arguments: arguments)
             }
-            session = outcome.1
-            result = media
+            // The window stayed usable while this ran. Never put a result
+            // built on the old scene over newer edits.
+            if session.document != sessionCopy.document,
+               twoDAnimationWindow !== sourceEditor
+                || twoDAnimationWindow?.mcpDocument != sessionCopy.document {
+                throw StudioControlError(
+                    "The 2D scene changed while \(tool) was running, so its result was not applied. Run it again.")
+            }
         } else {
             result = try session.execute(tool: tool, arguments: arguments)
         }
 
+        // Reads and exports leave the window alone (playback, selection,
+        // window order and any edits made meanwhile).
+        let sessionChanged = createsDocument
+            || session.document != sessionCopy.document
+            || session.documentURL != sessionCopy.documentURL
+            || session.isDirty != sessionCopy.isDirty
         if let editor = twoDAnimationWindow {
-            if let document = session.document {
+            if sessionChanged, let document = session.document {
                 editor.applyMCPDocument(
                     document, url: session.documentURL, isDirty: session.isDirty
                 )
             }
-        } else if let document = session.document {
+        } else if sessionChanged, let document = session.document {
             let editor = TwoDAnimationWindow(
                 document: document, documentURL: session.documentURL
             )
@@ -2535,13 +2610,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     @discardableResult
     private func saveDocument(forceDialog: Bool) -> Bool {
         guard let doc = document else { return false }
-        var targetURL = currentSceneURL
+        // A scene opened from a .glb needs its own file: saving over the
+        // model would destroy it.
+        var targetURL = currentSceneURL.flatMap { Self.isModelFile($0) ? nil : $0 }
         if forceDialog || targetURL == nil {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [UTType(filenameExtension: "toonscene") ?? .json]
             if let currentURL = currentSceneURL {
                 panel.directoryURL = currentURL.deletingLastPathComponent()
-                panel.nameFieldStringValue = currentURL.lastPathComponent
+                panel.nameFieldStringValue = Self.isModelFile(currentURL)
+                    ? "\(doc.name).toonscene" : currentURL.lastPathComponent
             } else {
                 StudioWorkspace.prepare(panel, folder: StudioWorkspace.scenesURL)
                 panel.nameFieldStringValue = "\(doc.name).toonscene"
@@ -3044,7 +3122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         statusMessage("Captured rig pose at frame \(frame) (\((existing ?? preferredInterpolation).displayName))")
     }
 
-    private func refreshLibrary() {
+    private static func isModelFile(_ url: URL) -> Bool {
+        ["glb", "gltf"].contains(url.pathExtension.lowercased())
+    }
+
+    private func propLibraryFolders() -> [URL] {
         let bundledLibrary = Bundle.main.resourceURL?.appendingPathComponent("library", isDirectory: true)
         var folders = PropLibrary.defaultFolders(sceneURL: currentSceneURL, resourceFolder: bundledLibrary)
         StudioWorkspace.ensureFolders()
@@ -3052,7 +3134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         if !folders.contains(where: { $0.standardizedFileURL.path == assets.path }) {
             folders.append(assets)
         }
-        let items = PropLibrary.scan(folders: folders)
+        return folders
+    }
+
+    private func refreshLibrary() {
+        let items = PropLibrary.scan(folders: propLibraryFolders())
         editorPanel?.setPropLibraryItems(items)
     }
 

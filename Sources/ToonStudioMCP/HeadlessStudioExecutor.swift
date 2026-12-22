@@ -47,11 +47,19 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     private var renderTask: Task<Void, Never>?
     /// 2D cel document state, alongside (not replacing) the 3D scene state.
     private var twoDSession = TwoDStudioSession()
+    private var twoDUndo = UndoHistory<TwoDAnimationDocument>()
 
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
         do {
+            if TwoDStudioSession.hostToolNames.contains(tool) {
+                return try success(try twoDHostTool(tool))
+            }
+            if SceneEditTools.toolNames.contains(tool) {
+                return try success(try editScene(tool, try Self.jsonArguments(arguments)))
+            }
             if TwoDStudioSession.toolNames.contains(tool) {
                 let json = try Self.jsonArguments(arguments)
+                let before = twoDSession.document
                 // Look-pipeline media tools (video/sheet import, movie
                 // export) run for real headless via AVFoundation +
                 // CoreGraphics; without a path they return core plans.
@@ -59,10 +67,19 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 if let media = try await TwoDLookToolRunner.run(
                     tool: tool, arguments: json, session: &mediaSession
                 ) {
-                    twoDSession = mediaSession
+                    // Another call may have edited the scene while this
+                    // one was rendering or decoding.
+                    if mediaSession.document != before {
+                        guard twoDSession.document == before else {
+                            throw StudioMCPError("The 2D scene changed while \(tool) was running, so its result was not applied. Run it again.")
+                        }
+                        twoDSession = mediaSession
+                        recordTwoDUndo(before, tool: tool)
+                    }
                     return try success(media)
                 }
                 let result = try twoDSession.execute(tool: tool, arguments: json)
+                recordTwoDUndo(before, tool: tool)
                 return try success(result)
             }
             switch tool {
@@ -90,7 +107,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 )
                 return try success(state())
             case "studio_save":
-                try save()
+                try save(to: arguments["path"]?.stringValue.map(absoluteURL))
                 return try success(["saved": true, "path": documentURL?.path ?? ""])
             case "studio_list_shots":
                 return try success(shotList())
@@ -125,6 +142,66 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             }
         } catch {
             return failure(error.localizedDescription)
+        }
+    }
+
+    private func recordTwoDUndo(_ before: TwoDAnimationDocument?, tool: String) {
+        if tool == "studio_2d_create" || tool == "studio_2d_open" {
+            twoDUndo.clear()
+        } else if let before, twoDSession.document != before {
+            twoDUndo.record(before)
+        }
+    }
+
+    private func twoDHostTool(_ tool: String) throws -> [String: Any] {
+        guard tool != "studio_2d_transport" else {
+            throw StudioMCPError("Playback is available only when Toon Studio is running. Use studio_2d_render_preview to look at frames.")
+        }
+        guard let current = twoDSession.document else {
+            throw StudioMCPError("No 2D document is open.")
+        }
+        let isRedo = tool == "studio_2d_redo"
+        guard let restored = isRedo
+            ? twoDUndo.redo(current: current) : twoDUndo.undo(current: current) else {
+            throw StudioMCPError("Nothing to \(isRedo ? "redo" : "undo").")
+        }
+        twoDSession.adopt(document: restored, url: twoDSession.documentURL, isDirty: true)
+        return ["done": isRedo ? "redo" : "undo",
+                "can_undo": twoDUndo.canUndo, "can_redo": twoDUndo.canRedo]
+    }
+
+    private func editScene(_ tool: String, _ arguments: [String: Any]) throws -> [String: Any] {
+        switch tool {
+        case "studio_guide":
+            return try SceneEditTools.guide(topic: arguments["topic"] as? String)
+        case "studio_list_library":
+            return SceneEditTools.library(
+                folders: PropLibrary.defaultFolders(sceneURL: documentURL),
+                query: arguments["query"] as? String)
+        case "studio_movie_timeline":
+            storeActiveDocumentInProject()
+            guard var project else { throw StudioMCPError("Open or create an episode project first.") }
+            let result = try SceneEditTools.movieTimeline(arguments, project: &project)
+            self.project = project
+            return result
+        default:
+            var document = try documentRequired()
+            guard let baseScene else {
+                throw StudioMCPError("The active scene geometry is unavailable.")
+            }
+            let poseFrame = Timeline(
+                fps: document.fps, startFrame: document.startFrame,
+                endFrame: document.endFrame, currentFrame: currentFrame,
+                stepSize: document.stepSize, stepOffset: document.stepOffset
+            ).steppedCurrentFrame
+            let result = try SceneEditTools.execute(
+                tool: tool, arguments: arguments, document: &document,
+                base: baseScene, frame: poseFrame)
+            if !SceneEditTools.isReadOnly(tool: tool, arguments: arguments) {
+                self.document = document
+                storeActiveDocumentInProject()
+            }
+            return result
         }
     }
 
@@ -251,9 +328,13 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         documentURL = url.standardizedFileURL
     }
 
-    private func save() throws {
-        guard let documentURL else {
-            throw StudioMCPError("No current file path. Open a file or create a project first.")
+    private func save(to destination: URL?) throws {
+        guard let target = destination ?? documentURL else {
+            throw StudioMCPError("No current file path. Pass path, open a file or create a project first.")
+        }
+        let expected = project == nil ? "toonscene" : "toonproj"
+        guard target.pathExtension.lowercased() == expected else {
+            throw StudioMCPError("Pass path ending in .\(expected); \(target.lastPathComponent) cannot hold this document.")
         }
         if var project {
             guard let activeShotID,
@@ -263,13 +344,14 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             }
             project.shots[index].sceneDocument = document
             self.project = try project.savePackaged(
-                to: documentURL,
+                to: target,
                 resolvingAssetsRelativeTo: documentURL
             )
             self.document = self.project?.shots[index].sceneDocument
         } else {
-            try documentRequired().save(to: documentURL)
+            try documentRequired().save(to: target)
         }
+        documentURL = target
     }
 
     private func replaceSceneDocument(_ json: String) throws {
@@ -283,14 +365,12 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     }
 
     private func selectShot(_ id: UUID) throws {
-        guard let project,
-              let shot = project.shots.first(where: { $0.id == id }),
+        // Store first: the requested shot can be the active one.
+        storeActiveDocumentInProject()
+        guard let updatedProject = project,
+              let shot = updatedProject.shots.first(where: { $0.id == id }),
               let projectURL = documentURL else {
             throw StudioMCPError("The requested shot does not exist in the active project.")
-        }
-        storeActiveDocumentInProject()
-        guard let updatedProject = self.project else {
-            throw StudioMCPError("The active project is unavailable.")
         }
         let base = try updatedProject.loadBaseScene(forShot: id, relativeTo: projectURL)
         document = shot.sceneDocument
@@ -355,7 +435,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     }
 
     private func setTimeline(_ arguments: [String: Value]) throws {
-        guard var document else { throw StudioMCPError("Open a scene or project first.") }
+        guard var document else { throw StudioMCPError("Open a scene or project first. studio_open_scene also accepts a .glb model.") }
         if let value = arguments["fps"]?.doubleValue { document.fps = value }
         if let value = arguments["start_frame"]?.intValue { document.startFrame = value }
         if let value = arguments["end_frame"]?.intValue { document.endFrame = value }
@@ -435,7 +515,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         let shots: [HeadlessRenderShot]
         switch scope {
         case "current_shot":
-            guard let document else { throw StudioMCPError("Open a scene or project first.") }
+            guard let document else { throw StudioMCPError("Open a scene or project first. studio_open_scene also accepts a .glb model.") }
             shots = [HeadlessRenderShot(name: document.name, document: document, sourceURL: documentURL)]
         case "project":
             guard let documentURL else {
@@ -584,7 +664,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     }
 
     private func documentRequired() throws -> SceneDocument {
-        guard let document else { throw StudioMCPError("Open a scene or project first.") }
+        guard let document else { throw StudioMCPError("Open a scene or project first. studio_open_scene also accepts a .glb model.") }
         return document
     }
 

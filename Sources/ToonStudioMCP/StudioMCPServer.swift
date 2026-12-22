@@ -5,7 +5,9 @@ import StudioMCPBridge
 import ToonCore
 
 enum StudioMCPServer {
-    static let tools: [Tool] = [
+    static let tools: [Tool] = coreTools + editingTools
+
+    private static let coreTools: [Tool] = [
         tool("studio_get_state", "Read the current scene, project, active shot, timeline and render status."),
         tool("studio_get_scene_document", "Read the complete editable scene document as JSON."),
         tool(
@@ -872,7 +874,7 @@ enum StudioMCPServer {
             name: "toon-studio",
             version: "1.0.0",
             title: "Toon Studio",
-            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_get_state and studio_get_scene_document before changing a scene. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_shader_add/studio_2d_shader_update stack 2D anime shaders (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone) on the whole frame or a layer, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. 3D models: studio_copilot_generate_mesh (makemeshes) generates a .glb from a prompt, saves the GLB and preview PNG under <scene or project folder>/generated/, and imports the model into the open 3D scene when one is open. Key: MAKEMESHES_API_KEY, the Copilot panel macOS Keychain, or a local-only makemeshes.json. Keys: environment or Keychain only — api_key arguments are deprecated."
+            instructions: "Control the Toon Studio scene editor, episode projects, timeline and renderer, plus 2D cel animation. For 3D, read studio_list_scene, then use studio_edit_object, studio_edit_light, studio_edit_camera, studio_edit_material, studio_set_render_settings, studio_set_keyframe and studio_rig; studio_movie_timeline edits the episode cut. Use studio_replace_scene_document only for what those cannot do. Correct 2D work with studio_2d_update_layer, studio_2d_edit_cel, studio_2d_erase and studio_2d_undo; studio_2d_puppet_* poses and walks cutout characters; studio_guide explains the app. For 2D, read studio_2d_get_state first; draw whole scenes with studio_2d_build_scene or cel by cel with studio_2d_draw (stage pixels, origin top-left, y down; layers by exact name; drawings on twos hold 2 frames at 24 fps; mirror layers lag the identical cel, expression never changes; switch layers hold child alternatives and studio_2d_set_switch keys which child shows). Shapes support gradient fills, clip polygons, smooth curves and pressure-tapered ink strokes. Look pipeline: studio_2d_import_video turns a generated clip into cels on twos, studio_2d_set_camera adds push-ins/multiplane, studio_2d_set_look applies the Glass Lung film finish, studio_2d_shader_add/studio_2d_shader_update stack 2D anime shaders (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone) on the whole frame or a layer, studio_2d_export_movie renders PNGs + MP4. AI Copilot: the Copilot panel can draw request packages directly with Google Gemini (Nano Banana) or OpenAI (GPT Image) using its own API key — request packages (brief + locks + references) live under copilot-requests/. Use studio_2d_copilot_list_requests / studio_2d_copilot_get_request to read one, studio_2d_copilot_generate to generate the cels with GEMINI_API_KEY or OPENAI_API_KEY in the server environment, or generate them yourself into results/ and call studio_2d_copilot_fulfill to import them on twos. Free or keyed image generation: call studio_2d_copilot_generate_image with a prompt (e.g. \"generate image: a foggy harbor at dusk\") — AI Horde reads the local-only saved key and settings from Application Support/Toon Studio/aihorde.json when present (registered key defaults to Flux.1-Schnell fp8 (Compact), 1024x576, 4 steps; blank key uses free anonymous 512x512, 4 steps; a refused larger request retries once at 512x512), saves the PNG under <scene folder>/generated/, and adds it to the open 2D scene on a Generated layer; endpoint, model, width, height, steps and optional api_key are arguments or AIHORDE_* env vars; AIHORDE_API_KEY in the environment overrides the saved key. Pro animation: studio_2d_sculpt pushes/smooths/pinches stroke points and raster cels (mesh warp), studio_2d_flood_fill buckets inside ink outlines at full resolution (raster cels decoded), studio_2d_add_fx adds rain/steam/flicker/glow (true halation)/shadow_wipe (cycle_frames or position_keys) layers, studio_2d_set_transform_key keys layer motion with easing (hold/linear/ease_in/ease_out/ease_in_out). Audio: studio_2d_audio_list reads tracks/clips/markers/mix status, studio_2d_audio_add_clip places dialogue/music/SFX/ambience clips (trim/volume/pan/fades/loop), studio_2d_audio_add_marker adds cues; exports mix every audible track. studio_2d_audio_fx edits clip/track/master insert chains (EQ/comp/de-ess/gate/denoise/reverb/delay/pitch/distortion/telephone/limiter + presets like radio-guard/concrete-hall), studio_2d_audio_automation sets volume/pan keys, ducking, LUFS mastering target and clip rate/pitch; exports mix every audible track through the chains. Visual feedback: after drawing/generating/importing, call studio_2d_render_preview (one frame or contact sheet, returns image content) to inspect your work, revise, and re-render; studio_2d_continuity_check catches palette/flicker/silhouette/framing drift; studio_2d_render_passes exports transparent layer passes; studio_2d_references_list/add manage production locks auto-included in Copilot packages; studio_2d_set_layer_mask masks by layer alpha. 3D models: studio_copilot_generate_mesh (makemeshes) generates a .glb from a prompt, saves the GLB and preview PNG under <scene or project folder>/generated/, and imports the model into the open 3D scene when one is open. Key: MAKEMESHES_API_KEY, the Copilot panel macOS Keychain, or a local-only makemeshes.json. Keys: environment or Keychain only — api_key arguments are deprecated."
         )
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -897,7 +899,7 @@ enum StudioMCPServer {
         return server
     }
 
-    private static func tool(
+    static func tool(
         _ name: String,
         _ description: String,
         properties: [String: Value] = [:],
@@ -923,39 +925,39 @@ enum StudioMCPServer {
         )
     }
 
-    private static func property(_ type: String, _ description: String) -> Value {
+    static func property(_ type: String, _ description: String) -> Value {
         .object([
             "type": .string(type),
             "description": .string(description),
         ])
     }
 
-    private static func enumeration(_ values: [String]) -> Value {
+    static func enumeration(_ values: [String]) -> Value {
         .object([
             "type": .string("string"),
             "enum": .array(values.map(Value.string)),
         ])
     }
 
-    private static func arrayProperty(_ description: String) -> Value {
+    static func arrayProperty(_ description: String) -> Value {
         .object([
             "type": .string("array"),
             "description": .string(description),
         ])
     }
 
-    private static func objectProperty(_ description: String) -> Value {
+    static func objectProperty(_ description: String) -> Value {
         .object([
             "type": .string("object"),
             "description": .string(description),
         ])
     }
 
-    private static func anyProperty(_ description: String) -> Value {
+    static func anyProperty(_ description: String) -> Value {
         .object(["description": .string(description)])
     }
 
-    private static func colorProperty(_ description: String) -> Value {
+    static func colorProperty(_ description: String) -> Value {
         .object([
             "description": .string(
                 description + " \"#RRGGBB\"/\"#RRGGBBAA\" hex or [r, g, b] / [r, g, b, a] with components 0...1."

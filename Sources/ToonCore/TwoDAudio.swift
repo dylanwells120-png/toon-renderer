@@ -1111,6 +1111,8 @@ public struct TwoDAudioAssemblePlan: Equatable, Sendable {
 extension TwoDAnimationDocument {
     /// `audioFilePath` is a derived legacy mirror of the audio
     /// timeline, so equality ignores it (the timeline is the truth).
+    /// Every other field must be compared: undo, unsaved-change checks and
+    /// MCP edits skip a change that leaves two documents "equal".
     public static func == (
         lhs: TwoDAnimationDocument, rhs: TwoDAnimationDocument
     ) -> Bool {
@@ -1124,6 +1126,12 @@ extension TwoDAnimationDocument {
             && lhs.cameraKeyframes == rhs.cameraKeyframes
             && lhs.look == rhs.look
             && lhs.audioTimeline == rhs.audioTimeline
+            && lhs.palette == rhs.palette
+            && lhs.shaders == rhs.shaders
+            && lhs.paper == rhs.paper
+            && lhs.references == rhs.references
+            && lhs.puppets == rhs.puppets
+            && lhs.symbols == rhs.symbols
     }
 
     /// Keep the legacy mirror in step after direct timeline edits.

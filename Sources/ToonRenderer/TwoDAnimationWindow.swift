@@ -410,6 +410,32 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         return saveDocument(forceDialog: forceDialog)
     }
 
+    /// Undo, redo and transport for the MCP bridge. Returns false when
+    /// there is nothing to undo or redo.
+    func performMCPHistory(redo: Bool) -> Bool {
+        guard !(redo ? redoStack : undoStack).isEmpty else { return false }
+        stopPlayback()
+        if redo { performRedo() } else { performUndo() }
+        return true
+    }
+
+    func performMCPTransport(action: String, frame: Int?) -> [String: Any]? {
+        switch action {
+        case "status": break
+        case "play": if !isPlaying { togglePlayback() }
+        case "stop": stopPlayback()
+        case "seek":
+            guard let frame else { return nil }
+            stopPlayback()
+            seek(to: frame)
+        default: return nil
+        }
+        return [
+            "playing": isPlaying, "frame": currentFrame,
+            "start_frame": document.startFrame, "end_frame": document.endFrame,
+        ]
+    }
+
     func performUndo() {
         guard let previous = undoStack.popLast() else {
             NSSound.beep()
@@ -1119,7 +1145,15 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                         tool: tool, arguments: arguments, session: &working)
                     return (result, working)
                 }.value
-                if let updated = outcome.1.document, updated != document {
+                // Exports return the document they started from. Applying it
+                // would throw away edits made while the export ran.
+                if let updated = outcome.1.document, updated != session.document {
+                    guard document == session.document else {
+                        showError(
+                            "Scene Changed During Import",
+                            "You edited the scene while the import was running, so the result was not applied. Run the import again.")
+                        return
+                    }
                     applyMCPDocument(
                         updated, url: outcome.1.documentURL,
                         isDirty: outcome.1.isDirty)
@@ -3872,37 +3906,12 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     /// cropped result as a patch over the original paint.
     private func smudge(path: [TwoDPoint]) {
         guard let layerID = editableLayerForDrawing(), path.count >= 2 else { return }
-        // Full stage resolution (0.14.0); patches auto-merge in core.
-        let scale: Float = 1
-        guard var buffer = TwoDLookMedia.renderCelBuffer(
-            document: document, layerID: layerID, frame: currentFrame,
-            scale: scale,
+        guard let patch = TwoDLookMedia.smudgePatch(
+            document: document, layerID: layerID, frame: currentFrame, path: path,
+            radius: Float(sizeSlider.doubleValue),
+            strength: Float(densitySlider.doubleValue) / 100,
             documentDirectory: documentURL?.deletingLastPathComponent())
-        else {
-            showError("Could Not Smudge", "The cel could not be rendered for smudging.")
-            return
-        }
-        let radius = Float(sizeSlider.doubleValue) * scale
-        let scaledPath = path.map { TwoDPoint($0.x * scale, $0.y * scale) }
-        guard TwoDSmudge.apply(
-            to: &buffer, path: scaledPath, radius: max(radius, 2),
-            strength: Float(densitySlider.doubleValue) / 100) > 0 else { return }
-        // Crop to the path bounds + radius so the patch stays small.
-        let minX = max(Int((scaledPath.map(\.x).min() ?? 0) - radius - 2), 0)
-        let minY = max(Int((scaledPath.map(\.y).min() ?? 0) - radius - 2), 0)
-        let maxX = min(Int((scaledPath.map(\.x).max() ?? 0) + radius + 2), buffer.width - 1)
-        let maxY = min(Int((scaledPath.map(\.y).max() ?? 0) + radius + 2), buffer.height - 1)
-        guard maxX >= minX, maxY >= minY else { return }
-        var pixels: [UInt8] = []
-        pixels.reserveCapacity((maxX - minX + 1) * (maxY - minY + 1) * 4)
-        for y in minY...maxY {
-            let start = (y * buffer.width + minX) * 4
-            pixels.append(contentsOf: buffer.pixels[start..<(start + (maxX - minX + 1) * 4)])
-        }
-        let patch = TwoDRasterPatch(
-            x: Float(minX) / scale, y: Float(minY) / scale, scale: 1 / scale,
-            width: maxX - minX + 1, height: maxY - minY + 1,
-            pixels: Data(pixels))
+        else { return }
         let previous = document
         guard document.addPatch(patch, onLayer: layerID, atFrame: currentFrame)
         else { return }
@@ -3972,7 +3981,9 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 button.hoverText = kind.displayName
                 button.widthAnchor.constraint(equalToConstant: 112).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 54).isActive = true
-                StudioTheme.style(button, as: .tool)
+                // Not style(): it adds the 28 pt control height, which cuts
+                // off the name.
+                StudioTheme.paint(button, as: .tool)
                 brushSwatchButtons[kind] = button
                 row.append(button)
             }
@@ -5244,7 +5255,7 @@ private final class TwoDCanvasView: NSView {
                         * (0.9 + 0.1 * sin(Float(currentFrame) * fx.speed * 0.11)),
                     tint: fx.color, radius: max(3, width / 128),
                     threads: performance.resolvedThreads()),
-                  let cg = TwoDLookMedia.cgImage(from: glow)
+                  let cg = TwoDLookMedia.cgImageUpright(from: glow)
             else { return }
             glowImage = NSImage(cgImage: cg, size: NSSize(width: width, height: height))
             if glowCache.count > 64 { glowCache.removeAll() }

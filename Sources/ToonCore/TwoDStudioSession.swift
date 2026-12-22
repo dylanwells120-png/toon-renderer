@@ -1278,12 +1278,15 @@ public struct TwoDStudioSession: Sendable {
 
         let layerReference = Self.string(arguments, "layer")
             ?? Self.string(arguments, "layer_id")
-            ?? request?.targetLayerName
-            ?? (document.layers.contains { $0.name == "Cels" } ? "Cels" : nil)
+            // A request can outlive its layer, or name the usual "Cels"
+            // layer in a scene without one.
+            ?? request?.targetLayerName.flatMap { name in
+                document.layers.contains { $0.name == name } ? name : nil
+            }
         let layerID: UUID
         if let layerReference {
             layerID = try document.layerID(namedOrID: layerReference)
-        } else if let top = document.layers.last(where: { $0.kind != .switchGroup }) {
+        } else if let top = document.defaultImportLayer {
             layerID = top.id
         } else {
             throw TwoDSceneBuilderError.invalid("document has no layer to import onto")
@@ -3169,7 +3172,7 @@ public struct TwoDStudioSession: Sendable {
     /// Stores an imported image relative to the document when it lives in
     /// the same folder or in a sibling `Assets/` folder (for example
     /// `../Assets/cel.png`), so a studio folder stays portable.
-    func storedPath(for url: URL) -> String {
+    public func storedPath(for url: URL) -> String {
         guard let documentURL else { return url.path }
         let folder = documentURL.deletingLastPathComponent().standardizedFileURL
         let target = url.standardizedFileURL

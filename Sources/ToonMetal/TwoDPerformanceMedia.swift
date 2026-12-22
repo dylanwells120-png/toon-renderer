@@ -76,7 +76,7 @@ public final class TwoDImageCache: @unchecked Sendable {
             + "#\(Int(raster.size.x))x\(Int(raster.size.y))"
         if let cached = cache.value(forKey: key) { return cached }
         guard let decoded = image(path: raster.filePath, documentDirectory: documentDirectory),
-              let buffer = TwoDLookMedia.rgbaBuffer(from: decoded)
+              let buffer = TwoDLookMedia.topDownBuffer(from: decoded)
         else { return nil }
         let width = max(Int(raster.size.x.rounded()), 1)
         let height = max(Int(raster.size.y.rounded()), 1)
@@ -94,7 +94,7 @@ public final class TwoDImageCache: @unchecked Sendable {
     public func decodedBuffer(path: String, documentDirectory: URL?) -> TwoDRGBABuffer? {
         guard let image = image(path: path, documentDirectory: documentDirectory)
         else { return nil }
-        return TwoDLookMedia.rgbaBuffer(from: image)
+        return TwoDLookMedia.topDownBuffer(from: image)
     }
 
     public func removeAll() { cache.removeAll() }

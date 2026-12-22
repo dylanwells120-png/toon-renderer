@@ -1076,6 +1076,12 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     }
 
     public func save(to url: URL) throws {
+        // A scene opened straight from a model has the model's URL. Writing
+        // the scene JSON there would destroy the model.
+        guard !["glb", "gltf"].contains(url.pathExtension.lowercased()) else {
+            throw SceneDocumentError.writeFailed(
+                "a scene cannot be saved over a model file; choose a .toonscene path")
+        }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
