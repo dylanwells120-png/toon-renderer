@@ -2073,7 +2073,7 @@ public struct TwoDStudioSession: Sendable {
 
     /// Compiles custom shader code and returns what is wrong with it. The
     /// Mac app and server set this; other platforms cannot compile Metal.
-    public nonisolated(unsafe) static var shaderChecker: (@Sendable (String) -> String?)?
+    public nonisolated(unsafe) static var shaderChecker: (@Sendable (_ source: String, _ is3D: Bool) -> String?)?
 
     static func shaderEntryDictionary(_ entry: TwoDShaderEntry) -> [String: Any] {
         var result = shaderSettingsDictionary(entry)
@@ -2145,7 +2145,7 @@ public struct TwoDStudioSession: Sendable {
             "target must be \"frame\" or \"layer\" (with layer/layer_id)")
     }
 
-    private func shaderParameters(
+    private static func shaderParameters(
         from arguments: [String: Any],
         base: TwoDShaderParameters,
         palette: TwoDPalette
@@ -2230,7 +2230,9 @@ public struct TwoDStudioSession: Sendable {
 
     /// Applies name, source and texture. Code that does not compile is
     /// refused with the compiler's message.
-    private func setCustomShader(_ arguments: [String: Any], _ entry: inout TwoDShaderEntry) throws {
+    private static func setCustomShader(
+        _ arguments: [String: Any], _ entry: inout TwoDShaderEntry, is3D: Bool = false
+    ) throws {
         let name = Self.string(arguments, "name")
         let source = Self.string(arguments, "source")
         let texture = Self.string(arguments, "texture")
@@ -2241,7 +2243,7 @@ public struct TwoDStudioSession: Sendable {
         }
         if let name { entry.name = String(name.prefix(200)) }
         if let source {
-            if let problem = TwoDShaderEntry.sourceProblem(source) ?? Self.shaderChecker?(source) {
+            if let problem = TwoDShaderEntry.sourceProblem(source) ?? Self.shaderChecker?(source, is3D) {
                 throw TwoDSceneBuilderError.invalid(
                     "the shader does not compile, so nothing changed: \(problem)")
             }
@@ -2260,21 +2262,53 @@ public struct TwoDStudioSession: Sendable {
         }
     }
 
-    private mutating func shaderAdd(_ arguments: [String: Any]) throws -> [String: Any] {
-        var document = try documentRequired()
-        guard let rawKind = Self.string(arguments, "kind")
-            ?? Self.string(arguments, "shader") else {
+    private static func newShader(_ arguments: [String: Any]) throws -> TwoDShaderEntry {
+        guard let rawKind = string(arguments, "kind") ?? string(arguments, "shader") else {
             throw TwoDSceneBuilderError.invalid(
-                "kind is required (\(Self.shaderKindNames.joined(separator: ", ")))")
+                "kind is required (\(shaderKindNames.joined(separator: ", ")))")
         }
-        guard var entry = TwoDShaderTemplate.named(rawKind)?.makeEntry()
+        guard let entry = TwoDShaderTemplate.named(rawKind)?.makeEntry()
             ?? TwoDShaderKind.named(rawKind).map({ TwoDShaderEntry(kind: $0) }) else {
             throw TwoDSceneBuilderError.invalid(
-                "unknown shader kind \"\(rawKind)\" (use \(Self.shaderKindNames.joined(separator: ", ")))")
+                "unknown shader kind \"\(rawKind)\" (use \(shaderKindNames.joined(separator: ", ")))")
         }
+        return entry
+    }
+
+    /// A 3D scene's whole stack from AI tool input. An item with the id of a
+    /// current shader changes that one; the others need a kind.
+    static func sceneShaders(
+        from items: [[String: Any]], current: [TwoDShaderEntry]
+    ) throws -> [TwoDShaderEntry] {
+        let stack = try items.map { item in
+            var entry: TwoDShaderEntry
+            if let id = string(item, "id") {
+                guard let known = current.first(where: { $0.id.uuidString == id.uppercased() }) else {
+                    throw TwoDSceneBuilderError.invalid("shader id \"\(id)\" is not in this scene")
+                }
+                entry = known
+            } else {
+                entry = try newShader(item)
+            }
+            try setCustomShader(item, &entry, is3D: true)
+            entry.parameters = try shaderParameters(
+                from: item, base: entry.parameters, palette: .glassLung)
+            entry.isEnabled = bool(item, "enabled") ?? entry.isEnabled
+            return entry
+        }
+        guard TwoDShaderEntry.isValidStack(stack) else {
+            throw TwoDSceneBuilderError.invalid(
+                "shaders need unique ids and at most \(TwoDShaderEntry.maximumStackCount) entries")
+        }
+        return stack
+    }
+
+    private mutating func shaderAdd(_ arguments: [String: Any]) throws -> [String: Any] {
+        var document = try documentRequired()
+        var entry = try Self.newShader(arguments)
         let layerID = try shaderTargetLayer(arguments, document: document)
-        try setCustomShader(arguments, &entry)
-        entry.parameters = try shaderParameters(
+        try Self.setCustomShader(arguments, &entry)
+        entry.parameters = try Self.shaderParameters(
             from: arguments, base: entry.parameters, palette: document.palette)
         entry.isEnabled = Self.bool(arguments, "enabled") ?? true
         guard let id = document.addShader(entry, forLayer: layerID) else {
@@ -2315,8 +2349,8 @@ public struct TwoDStudioSession: Sendable {
         if let enabled = Self.bool(arguments, "enabled") {
             entry.isEnabled = enabled
         }
-        try setCustomShader(arguments, &entry)
-        entry.parameters = try shaderParameters(
+        try Self.setCustomShader(arguments, &entry)
+        entry.parameters = try Self.shaderParameters(
             from: arguments, base: entry.parameters, palette: document.palette)
         guard document.updateShader(id: id, forLayer: layerID, { $0 = entry }) else {
             throw TwoDSceneBuilderError.invalid("shader settings are invalid")

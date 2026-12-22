@@ -99,12 +99,12 @@ extension StudioMCPServer {
         ),
         tool(
             "studio_list_textures",
-            "List the library textures (ground, rock, buildings, nature, fabrics) for studio_edit_material and for custom and kestrel_texture 2D shaders, with id, name, category and the size of one repeat.",
+            "List the library textures (ground, rock, buildings, nature, fabrics) for studio_edit_material and for custom and kestrel_texture shaders, with id, name, category and the size of one repeat.",
             properties: ["category": property("string", "Only categories containing this text, e.g. fabric.")]
         ),
         tool(
             "studio_set_render_settings",
-            "Set render style, size, depth of field and the clay/toon look or sky. realistic lights the scene with a real sun and sky (the key light is the sun). studio_list_scene shows the clay, toon and sky field names.",
+            "Set render style, size, depth of field, the clay/toon look or sky, and the shaders over the 3D picture. realistic lights the scene with a real sun and sky (the key light is the sun). studio_list_scene shows the clay, toon and sky field names.",
             properties: [
                 "style": enumeration(["clay", "toon", "realistic"]),
                 "width": property("integer", "Render width in pixels."),
@@ -115,6 +115,7 @@ extension StudioMCPServer {
                 "clay": objectProperty("Clay fields to change; the others keep their values."),
                 "toon": objectProperty("Toon fields to change; the others keep their values."),
                 "sky": objectProperty("Sky of the realistic style: is_visible, cloud_coverage 0...1, cloud_speed 0...0.5, haze 1...10."),
+                "shaders": arrayProperty("The whole shader stack of the 3D scene, first runs first; [] removes all. Each item: kind (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone, \(TwoDShaderTemplate.all.map(\.id).joined(separator: ", "))) or the id of a current shader from studio_list_scene to keep or change it, plus optional enabled, strength/threshold/density 0...1, direction -180...180, color, name, texture and source. source is Metal code; the shaders topic of studio_guide explains what it can use."),
             ],
             destructive: true
         ),

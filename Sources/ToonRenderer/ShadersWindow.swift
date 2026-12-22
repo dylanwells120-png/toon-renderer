@@ -3,24 +3,26 @@ import AppKit
 import ToonCore
 import ToonMetal
 
-/// Dedicated Shaders window: stack 2D anime shaders on the whole frame or
-/// the selected 2D layer. Entries can be added, removed, reordered and
+/// Dedicated Shaders window: stack shaders on the whole 2D or 3D frame, or
+/// on the selected 2D layer. Entries can be added, removed, reordered and
 /// toggled; the selected entry has its own controls and a live preview
-/// rendered through the same Metal look pipeline as export.
+/// rendered through the same Metal pipeline as export.
 @MainActor
 final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     struct Context {
-        var document: TwoDAnimationDocument
-        var documentURL: URL?
-        var selectedLayerID: UUID?
+        var document: any ShaderStackHost
         var currentFrame: Int
+        /// The selected 2D layer. 3D scenes only have a whole-frame stack.
+        var selectedLayer: (id: UUID, name: String)?
+        /// Renders a frame, at most this many pixels wide.
+        var renderPreview: (_ frame: Int, _ maximumWidth: Int) -> CGImage?
     }
 
-    /// Reads the open 2D document and selection from the main window.
+    /// Reads the open document and selection from the main window.
     var contextProvider: (() -> Context?)?
-    /// Applies an edited document. `undoBase` non-nil records one undo
-    /// step; nil means "same gesture as the previous change".
-    var applyDocument: ((TwoDAnimationDocument, TwoDAnimationDocument?) -> Void)?
+    /// Applies an edited document. True records one undo step; false means
+    /// "same gesture as the previous change".
+    var applyDocument: ((any ShaderStackHost, Bool) -> Void)?
 
     private var window: NSWindow?
     private let targetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -55,11 +57,10 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     /// Shown for custom shaders only.
     private var customViews: [NSView] = []
     private let editor = ShaderEditorWindow()
-    private var gestureBase: TwoDAnimationDocument?
+    private var isInGesture = false
     private var gestureTimer: Timer?
-    private let imageCache = TwoDImageCache()
 
-    var isVisible: Bool { window?.isVisible == true }
+    var isVisible: Bool { window?.isVisible == true || editor.isVisible }
 
     // MARK: Lifecycle
 
@@ -69,6 +70,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         refresh()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func close() {
+        editor.close()
+        window?.close()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -98,7 +104,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private func context() -> Context? { contextProvider?() }
 
     private func targetLayerID(_ context: Context) -> UUID? {
-        targetIsLayer ? context.selectedLayerID : nil
+        targetIsLayer ? context.selectedLayer?.id : nil
     }
 
     // MARK: Layout
@@ -125,9 +131,9 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         self.window = window
 
         let intro = NSTextField(wrappingLabelWithString:
-            "Stack 2D anime shaders on the whole frame or the selected layer. "
-            + "They run in Metal in the look pipeline and apply in the canvas "
-            + "preview, PNG renders and movie export.")
+            "Stack shaders on the whole frame, or on the selected layer in 2D. "
+            + "They run in Metal and apply in the 2D canvas or 3D viewport, "
+            + "PNG renders and movie export.")
         intro.font = StudioTheme.bodyFont
         intro.textColor = StudioTheme.textSecondary
 
@@ -335,7 +341,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         if isApplyingOwnEdit { schedulePreview(); return }
         guard let context = context() else {
             statusLabel.stringValue =
-                "Open a 2D scene to edit its shader stacks."
+                "Open a 2D or 3D scene to edit its shader stacks."
             statusLabel.isHidden = false
             previewView.image = nil
             return
@@ -343,9 +349,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         isUpdatingControls = true
         defer { isUpdatingControls = false }
 
-        let selectedLayer = context.selectedLayerID.flatMap { id in
-            context.document.layers.first { $0.id == id }
-        }
+        let selectedLayer = context.selectedLayer
         if targetIsLayer, selectedLayer == nil { targetIsLayer = false }
         targetPopup.removeAllItems()
         targetPopup.addItem(withTitle: "Whole Frame")
@@ -431,9 +435,8 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             enableCheckbox.state = .off
         }
 
-        let targetName = layerID.flatMap { id in
-            context.document.layers.first { $0.id == id }?.name
-        }.map { "Layer: \($0)" } ?? "Whole Frame"
+        let targetName = targetIsLayer
+            ? selectedLayer.map { "Layer: \($0.name)" } ?? "Whole Frame" : "Whole Frame"
         previewLabel.stringValue = "Live preview — frame \(context.currentFrame), \(targetName)"
         if let error = TwoDShaderPipeline.lastError, context.document.hasEnabledShaders {
             statusLabel.stringValue = error
@@ -456,14 +459,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func renderPreview() {
         guard let context = context() else { return }
-        let width = max(64, min(context.document.width, 440))
-        let scale = Double(width) / Double(max(context.document.width, 1))
-        let height = max(36, Int((Double(context.document.height) * scale).rounded()))
-        let directory = context.documentURL?.deletingLastPathComponent()
-        let image = TwoDLookMedia.renderFrame(
-            document: context.document, frame: context.currentFrame,
-            width: width, height: height, documentDirectory: directory,
-            cache: imageCache, performance: TwoDPerformanceStore.settings)
+        let image = context.renderPreview(context.currentFrame, 440)
         if let image {
             previewView.image = NSImage(
                 cgImage: image,
@@ -536,7 +532,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let layerID = targetLayerID(context)
         guard let id = document.addShader(entry, forLayer: layerID) else {
             statusLabel.stringValue =
-                "Could not add shader — the stack is full (\(TwoDAnimationDocument.maximumShaderCount) max) or the layer is gone."
+                "Could not add shader — the stack is full (\(TwoDShaderEntry.maximumStackCount) max) or the layer is gone."
             statusLabel.isHidden = false
             return
         }
@@ -699,32 +695,30 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     // MARK: Commit + undo coalescing
 
     private func commit(
-        _ newDocument: TwoDAnimationDocument, context: Context, coalesce: Bool
+        _ newDocument: any ShaderStackHost, context: Context, coalesce: Bool
     ) {
-        guard newDocument != context.document else { return }
+        let layerID = targetLayerID(context)
+        guard newDocument.shaderStack(forLayer: layerID)
+                != context.document.shaderStack(forLayer: layerID) else { return }
         isApplyingOwnEdit = true
         defer { isApplyingOwnEdit = false }
         if coalesce {
-            if gestureBase == nil {
-                gestureBase = context.document
-                applyDocument?(newDocument, context.document)
-            } else {
-                applyDocument?(newDocument, nil)
-            }
+            applyDocument?(newDocument, !isInGesture)
+            isInGesture = true
             gestureTimer?.invalidate()
             gestureTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.endGesture() }
             }
         } else {
             endGesture()
-            applyDocument?(newDocument, context.document)
+            applyDocument?(newDocument, true)
         }
     }
 
     private func endGesture() {
         gestureTimer?.invalidate()
         gestureTimer = nil
-        gestureBase = nil
+        isInGesture = false
     }
 }
 #endif

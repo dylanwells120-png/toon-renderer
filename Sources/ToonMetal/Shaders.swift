@@ -714,6 +714,13 @@ enum ToonShaders {
         return out;
     }
 
+    // Copies the shaded frame into the final target, pixel for pixel.
+    fragment float4 copy_fragment(PostVarying v [[stage_in]],
+                                  texture2d<float> image [[texture(0)]])
+    {
+        return float4(image.read(uint2(v.position.xy)).rgb, 1.0);
+    }
+
     fragment float4 post_fragment(PostVarying v [[stage_in]],
                                   constant FrameUniforms &frame [[buffer(1)]],
                                   texture2d<float> sceneColor [[texture(0)]],

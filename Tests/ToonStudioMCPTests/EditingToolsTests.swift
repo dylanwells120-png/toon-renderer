@@ -147,6 +147,19 @@ final class EditingToolsTests: XCTestCase {
         })
     }
 
+    func test3DShadersRefuseBrokenCodeAndRender() async throws {
+        let executor = HeadlessStudioExecutor()
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        func shaders(_ source: String) -> [String: Value] {
+            ["shaders": .array([.object(["kind": .string("custom"), "source": .string(source)])])]
+        }
+        let message = await fails(executor, "studio_set_render_settings", shaders(
+            "float4 shade(ShaderInput in, Canvas canvas) { return nope; }"))
+        XCTAssertTrue(message.contains("nope"), message)
+        try await call(executor, "studio_set_render_settings", shaders(
+            "float4 shade(ShaderInput in, Canvas canvas) { return float4(canvas.world(in.uv), 1.0); }"))
+    }
+
     func testEpisodeExportsAsAMovie() async throws {
         let executor = HeadlessStudioExecutor()
         let movie = directory.appendingPathComponent("episode.mov")

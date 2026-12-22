@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     private var moviePreviewWindow: MoviePreviewWindow?
     private var twoDAnimationWindow: TwoDAnimationWindow?
     private var isClosing2DForReplacement = false
+    /// Shaders window for the 3D scene; the 2D window owns its own.
+    private var shadersWindow: ShadersWindow?
+    private var shaderPreviewExporter: FrameSequenceExporter?
 
     private var playTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
@@ -1590,6 +1593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         cameraButton.setButtonType(.pushOnPushOff)
         self.cameraButton = cameraButton
         let frameShotButton = toolButton("Frame Shot Camera from View", symbol: "viewfinder", #selector(frameShotAction))
+        let shadersButton = toolButton("Shaders — stack shaders on the 3D frame", symbol: "camera.filters", #selector(showShadersWindow))
         let renderFrameButton = toolButton("Render Current Frame (Cmd+R)", symbol: "photo", #selector(renderCurrentFrame))
         let renderRangeButton = toolButton("Render Current Shot Range (Cmd+Shift+R)", symbol: "film", #selector(renderCurrentShotSequence))
 
@@ -1659,7 +1663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         let actionRow = makeToolbarRow([
             addKeyButton, removeKeyButton, capturePoseButton, makeToolbarSeparator(),
             labeledControl("Interp", interpolationPopup), makeToolbarSeparator(),
-            renderFrameButton, renderRangeButton,
+            shadersButton, renderFrameButton, renderRangeButton,
         ])
         toolbar.addArrangedSubview(titleRow)
         toolbar.addArrangedSubview(actionRow)
@@ -1979,6 +1983,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         renderer.scene = renderScene
         renderer.settings = doc.renderSettings(atFrame: timeline.steppedCurrentFrame)
         renderView?.clearColor = renderer.clearColor
+        refreshShadersWindow()
         return renderScene
     }
 
@@ -2315,6 +2320,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         moviePreviewWindow = nil
         movieAssemblyWindow?.close()
         movieAssemblyWindow = nil
+        shadersWindow?.close()
+        shadersWindow = nil
+        shaderPreviewExporter = nil
         document = nil
         baseScene = nil
         currentSceneURL = nil
@@ -2937,6 +2945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             editorPanel?.document = updated
         } else if let renderer = renderer {
             renderer.settings = doc.renderSettings(atFrame: timeline.steppedCurrentFrame)
+            refreshShadersWindow()
         }
         updateLabels()
         updateTimelineView()
@@ -3326,12 +3335,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         twoDAnimationWindow.toggleAudioPanel()
     }
 
+    /// Window ▸ Shaders…: edits the open 2D production, or the 3D scene.
     @objc private func showShadersWindow() {
-        guard let twoDAnimationWindow else {
+        if let twoDAnimationWindow {
+            twoDAnimationWindow.showShaders()
+            return
+        }
+        guard document != nil else {
             NSSound.beep()
             return
         }
-        twoDAnimationWindow.showShaders()
+        let panel = shadersWindow ?? ShadersWindow()
+        panel.contextProvider = { [weak self] in
+            guard let self, let document = self.document else { return nil }
+            return ShadersWindow.Context(
+                document: document, currentFrame: self.timeline.currentFrame,
+                renderPreview: { [weak self] in self?.renderShaderPreview(frame: $0, maximumWidth: $1) })
+        }
+        panel.applyDocument = { [weak self] newDocument, startsUndoStep in
+            guard let newDocument = newDocument as? SceneDocument else { return }
+            self?.applyShaderEdit(newDocument, startsUndoStep: startsUndoStep)
+        }
+        shadersWindow = panel
+        panel.show()
+    }
+
+    private func refreshShadersWindow() {
+        if shadersWindow?.isVisible == true { shadersWindow?.refresh() }
+    }
+
+    /// Applies a stack edit. Geometry is untouched, so only the renderer
+    /// settings change; slider drags stay smooth on heavy scenes.
+    private func applyShaderEdit(_ newDocument: SceneDocument, startsUndoStep: Bool) {
+        if startsUndoStep { pushUndo() }
+        document = newDocument
+        editorPanel?.document = newDocument
+        renderer?.settings = newDocument.renderSettings(atFrame: timeline.steppedCurrentFrame)
+        refreshShadersWindow()
+        markDirty()
+        renderView?.needsDisplay = true
+    }
+
+    /// A frame through the shot camera, as Render Frame saves it.
+    private func renderShaderPreview(frame: Int, maximumWidth: Int) -> CGImage? {
+        guard let document, let base = baseScene else { return nil }
+        let frameTimeline = makeTimeline(for: document, currentFrame: frame)
+        let poseFrame = frameTimeline.steppedCurrentFrame
+        // The current frame can hold edits that have no key yet.
+        let doc = frame == timeline.currentFrame ? document : document.evaluated(atFrame: poseFrame)
+        var scene = doc.makeScene(base: base)
+        if doc.animationEnabled {
+            scene = animator.animatedScene(scene, time: frameTimeline.steppedCurrentTime)
+        }
+        let size = MovieRenderLimits.outputSize(
+            width: doc.width, height: doc.height, maximumDimension: maximumWidth)
+        let settings = doc.renderSettings(atFrame: poseFrame)
+        do {
+            let exporter = try shaderPreviewExporter
+                ?? FrameSequenceExporter(scene: scene, settings: settings)
+            shaderPreviewExporter = exporter
+            return try exporter.renderImage(
+                scene: scene, camera: doc.shotCamera(sceneCenter: base.bounds.center),
+                width: size.width, height: size.height,
+                settings: settings, updateMeshes: true)
+        } catch {
+            statusMessage("Shader preview failed: \(error.localizedDescription)", isError: true)
+            return nil
+        }
     }
 
     @objc private func showPuppetWindow() {

@@ -168,6 +168,10 @@ public struct RenderSettings: Equatable, Sendable, Codable {
     public var sky: SkyStyle
     /// Seconds into the shot, for clouds and waves.
     public var time: Float
+    /// Shader stack run over the finished frame. Index 0 runs first.
+    public var shaders: [TwoDShaderEntry]
+    /// Frame that seeds animated shaders such as film grain.
+    public var shaderFrame: Int
 
     public init(
         mode: RenderStyle = .clay,
@@ -175,7 +179,9 @@ public struct RenderSettings: Equatable, Sendable, Codable {
         toon: ToonStyle = ToonStyle(),
         pointLights: [PointLightSetting] = [],
         sky: SkyStyle = SkyStyle(),
-        time: Float = 0
+        time: Float = 0,
+        shaders: [TwoDShaderEntry] = [],
+        shaderFrame: Int = 0
     ) {
         self.mode = mode
         self.clay = clay
@@ -183,6 +189,8 @@ public struct RenderSettings: Equatable, Sendable, Codable {
         self.pointLights = pointLights
         self.sky = sky
         self.time = time
+        self.shaders = shaders
+        self.shaderFrame = shaderFrame
     }
 
     /// Unit vector that points from the scene toward the key light.

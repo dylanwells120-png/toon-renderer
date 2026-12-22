@@ -41,12 +41,27 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
         in.tint       the chosen color (rgb)
         in.strength   slider, 0 to 1
 
+        In a 3D scene in.is3D is true and these are filled in (zero in 2D):
+        in.hit        false where only the backdrop shows
+        in.world      the place in the scene; y is up
+        in.normal     the way the surface faces
+        in.distance   how far it is from the camera
+        in.view       direction from the camera
+        in.eye        where the camera is
+        in.low        height of the bottom of the scene
+        in.high       height of the top of the scene
+        in.pixelSize  size of one pixel at that distance
+
         canvas.art(uv)       the art somewhere else
         canvas.texture(uv)   the chosen texture; it repeats
         canvas.normal(uv)    its surface direction
         canvas.surface(uv)   x shade, y roughness, z height
         canvas.sky(dir)      Kestrel sky, y is up. Threshold sets clouds, Density the sun's height, Direction its side
         canvas.wave(p)       Kestrel water at p: .normal and .crest
+        canvas.world(uv)     3D: the place in the scene shown there
+        canvas.distance(uv)  3D: how far it is from the camera
+        canvas.screen(place) 3D: where a place shows: xy is uv, z its distance (negative behind the camera)
+        canvas.texture(uv, pixels)  the texture when one repeat is that many pixels wide; canvas.normal and canvas.surface too
 
         Kestrel functions: skyFbm(float3) and skyValueNoise(float3) for noise, foamNet(p, time), srgbToLinear, linearToSrgb, kestrelTonemap(color, exposure), applyPostGrade(color, contrast, saturation, tint).
         """
@@ -69,12 +84,18 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
     public static let kestrel: [TwoDShaderTemplate] = [
         TwoDShaderTemplate(
             id: "kestrel_sky", name: "Kestrel Sky",
-            summary: "Fills the art with a sky and moving clouds, so put it on a background layer. Threshold sets the clouds, density the sun's height, direction the sun's side.",
+            summary: "Fills the art with a sky and moving clouds, so put it on a background layer. In 3D it goes behind the scene; put it before water. Threshold sets the clouds, density the sun's height, direction the sun's side.",
             parameters: TwoDShaderParameters(
                 strength: 1, threshold: 0.45, color: Vec4(1, 1, 1, 1), direction: 60, density: 0.5),
             source: """
                 // The horizon sits at the bottom edge of the picture.
                 float4 shade(ShaderInput in, Canvas canvas) {
+                    if (in.is3D) {
+                        // Behind the scene, in the direction the camera looks.
+                        if (in.hit) { return in.color; }
+                        float3 dir = normalize(float3(in.view.x, max(in.view.y, 0.002), in.view.z));
+                        return float4(linearToSrgb(kestrelTonemap(canvas.sky(dir), 1.0)) * in.tint, 1.0);
+                    }
                     float across = (in.uv.x - 0.5) * in.size.x / in.size.y;
                     float up = max(1.0 - in.uv.y, 0.002);
                     float3 color = canvas.sky(normalize(float3(across, up * 0.9, -1.0)));
@@ -84,11 +105,59 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
                 """),
         TwoDShaderTemplate(
             id: "kestrel_water", name: "Kestrel Water",
-            summary: "Floods the bottom of the picture with water that reflects the art above it. Threshold sets the waterline, density the wave size, color the water.",
+            summary: "Floods the bottom of the picture with water that reflects the art above it. In 3D it floods the scene itself. Threshold sets the waterline, density the wave size, color the water.",
             parameters: TwoDShaderParameters(
                 strength: 1, threshold: 0.6, color: Vec4(0.08, 0.32, 0.42, 1), direction: 0, density: 0.4),
             source: """
                 float4 shade(ShaderInput in, Canvas canvas) {
+                    if (in.is3D) {
+                        // A flat sheet of water through the scene, up to half its height.
+                        float tall = max(in.high - in.low, 0.01);
+                        float level = in.low + tall * 0.5 * (1.0 - in.threshold);
+                        if (in.eye.y <= level) {
+                            float murky = 1.0 - exp(-in.distance / tall);
+                            return float4(mix(in.color.rgb, in.tint, in.hit ? murky : 1.0), 1.0);
+                        }
+                        if (in.view.y >= -0.0001) { return in.color; }
+                        float reach = (level - in.eye.y) / in.view.y;
+                        if (in.hit && in.distance <= reach) { return in.color; }
+                        float3 spot = in.eye + in.view * reach;
+                        float2 place = spot.xz / (tall * mix(0.08, 0.8, in.density));
+                        float turn = in.direction * M_PI_F / 180.0;
+                        place = float2(place.x * cos(turn) - place.y * sin(turn),
+                                       place.x * sin(turn) + place.y * cos(turn));
+                        WaveResult wave = canvas.wave(place);
+                        // Far waves are smaller than a pixel, so they flatten out.
+                        float calm = saturate(reach / (tall * 25.0));
+                        float3 normal = normalize(mix(wave.normal, float3(0.0, 1.0, 0.0), 0.35 + 0.65 * calm));
+                        // What is under the water, bent and tinted by its depth.
+                        float deep = in.hit ? in.distance - reach : tall * 10.0;
+                        float2 bend = normal.xz * 0.05 * saturate(deep / tall * 4.0);
+                        if (canvas.distance(in.uv + bend) < reach) { bend = float2(0.0); }
+                        float3 under = mix(canvas.art(in.uv + bend).rgb, in.tint, 1.0 - exp(-deep * 2.5 / tall));
+                        // What the water mirrors: the scene where the picture shows it, else the sky.
+                        float3 away = reflect(in.view, normal);
+                        away = normalize(float3(away.x, max(away.y, 0.02), away.z));
+                        float3 mirror = linearToSrgb(kestrelTonemap(canvas.sky(away), 1.0));
+                        float walked = tall * 0.01, stride = tall * 0.02;
+                        for (int i = 0; i < 40; ++i) {
+                            walked += stride;
+                            float3 seen = canvas.screen(spot + away * walked);
+                            if (seen.z <= 0.0 || any(seen.xy < 0.0) || any(seen.xy > 1.0)) { break; }
+                            float behind = seen.z - canvas.distance(seen.xy);
+                            if (behind > 0.0 && behind < stride * 2.0 + tall * 0.02) {
+                                mirror = canvas.art(seen.xy).rgb;
+                                break;
+                            }
+                            stride *= 1.09;
+                        }
+                        float glance = 0.04 + 0.96 * pow(1.0 - saturate(dot(-in.view, normal)), 4.0);
+                        float3 water = mix(under, mirror, saturate(glance));
+                        // Foam where the water meets things, and on steep waves.
+                        float edge = in.hit ? 1.0 - smoothstep(0.0, tall * 0.05, deep) : 0.0;
+                        float foam = foamNet(place * 1.6, in.time) * max(edge, smoothstep(0.3, 0.7, wave.crest) * (1.0 - calm));
+                        return float4(mix(water, float3(0.93, 0.97, 1.0), saturate(foam) * 0.8), 1.0);
+                    }
                     float line = in.threshold;
                     if (in.uv.y <= line) { return in.color; }
                     float below = in.uv.y - line;
@@ -115,11 +184,25 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
                 """),
         TwoDShaderTemplate(
             id: "kestrel_underwater", name: "Kestrel Underwater",
-            summary: "Sinks the art under water: it sways, fades into the deep and light ripples over it. Threshold sets the ripples, density how murky it is, color the water.",
+            summary: "Sinks the art under water: it sways, fades into the deep and light ripples over it. In 3D far things fade most. Threshold sets the ripples, density how murky it is, color the water.",
             parameters: TwoDShaderParameters(
                 strength: 1, threshold: 0.5, color: Vec4(0.05, 0.38, 0.5, 1), direction: 0, density: 0.5),
             source: """
                 float4 shade(ShaderInput in, Canvas canvas) {
+                    if (in.is3D) {
+                        // Things sink into the murk with distance, and light ripples on top of them.
+                        float tall = max(in.high - in.low, 0.01);
+                        float2 wobble = canvas.wave(in.uv * 3.0).normal.xz * 0.008;
+                        float3 color = srgbToLinear(canvas.art(in.uv + wobble).rgb);
+                        float3 deep = srgbToLinear(in.tint) * mix(0.5, 1.3, saturate(in.view.y + 0.5));
+                        if (!in.hit) { return float4(linearToSrgb(saturate(mix(color, deep, saturate(in.density * 4.0)))), 1.0); }
+                        float murk = 1.0 - exp(-in.distance / tall * in.density * 0.7);
+                        color *= mix(float3(1.0), float3(0.35, 0.85, 1.0), in.density);
+                        float2 bent = in.world.xz / tall * 6.0;
+                        float light = foamNet(bent, in.time * 1.6) * foamNet(bent * 0.63 + 4.0, in.time * 1.1);
+                        color += color * light * saturate(in.normal.y) * in.threshold * 6.0;
+                        return float4(linearToSrgb(saturate(mix(color, deep, murk))), 1.0);
+                    }
                     float2 place = in.uv * float2(in.size.x / in.size.y, 1.0);
                     float2 sway = canvas.wave(place * 3.0).normal.xz * 0.02;
                     float4 art = canvas.art(in.uv + sway);
@@ -136,11 +219,24 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
                 """),
         TwoDShaderTemplate(
             id: "kestrel_snow", name: "Kestrel Snow",
-            summary: "Settles snow on top of the shapes in a layer; it needs a layer, not the whole frame. Threshold sets how uneven it is, density how deep, color the snow.",
+            summary: "Settles snow on top of the shapes in a layer; in 2D it needs a layer, not the whole frame. In 3D it lies on everything that faces up. Threshold sets how uneven it is, density how deep, color the snow.",
             parameters: TwoDShaderParameters(
                 strength: 1, threshold: 0.6, color: Vec4(0.93, 0.96, 1, 1), direction: 0, density: 0.35),
             source: """
                 float4 shade(ShaderInput in, Canvas canvas) {
+                    if (in.is3D) {
+                        // Snow lies on every surface that faces up.
+                        if (!in.hit) { return in.color; }
+                        float tall = max(in.high - in.low, 0.01);
+                        float uneven = skyFbm(in.world / tall * 9.0) - 0.45;
+                        float facing = in.normal.y + uneven * in.threshold * 1.2;
+                        float slope = mix(0.98, 0.15, in.density);
+                        float cover = smoothstep(slope - 0.06, slope + 0.06, facing);
+                        // Keep the shadows that fall on it.
+                        float shade = mix(0.5, 1.0, smoothstep(0.02, 0.45, dot(in.color.rgb, float3(0.3, 0.6, 0.1))));
+                        float3 snow = in.tint * mix(float3(0.72, 0.82, 0.95), float3(1.0), shade) * shade;
+                        return float4(mix(in.color.rgb, saturate(snow), cover), 1.0);
+                    }
                     float4 art = in.color;
                     if (art.a < 0.01) { return art; }
                     // How far up is the top of this shape?
@@ -178,12 +274,33 @@ public struct TwoDShaderTemplate: Sendable, Identifiable {
                 """),
         TwoDShaderTemplate(
             id: "kestrel_texture", name: "Kestrel Texture",
-            summary: "Puts a library texture on the art, such as denim on trousers or brick on a wall. Density sets its size, threshold how bumpy it looks, direction turns it.",
+            summary: "Puts a library texture on the art, such as denim on trousers or brick on a wall. In 3D it covers the whole scene; use a material to texture one object. Density sets its size, threshold how bumpy it looks, direction turns it.",
             parameters: TwoDShaderParameters(
                 strength: 1, threshold: 0.5, color: Vec4(1, 1, 1, 1), direction: 0, density: 0.75),
             texture: "gingham_check",
             source: """
                 float4 shade(ShaderInput in, Canvas canvas) {
+                    if (in.is3D) {
+                        // Wrapped around the scene from three sides, so it sits on the surfaces.
+                        if (!in.hit) { return in.color; }
+                        float size = max(in.high - in.low, 0.01) * mix(0.04, 0.6, in.density);
+                        float angle = in.direction * M_PI_F / 180.0;
+                        float2x2 spin = float2x2(cos(angle), sin(angle), -sin(angle), cos(angle));
+                        float2 sides[3] = {
+                            spin * float2(in.world.z, -in.world.y) / size,
+                            spin * float2(in.world.x, in.world.z) / size,
+                            spin * float2(in.world.x, -in.world.y) / size };
+                        float3 weight = pow(abs(in.normal), 6.0);
+                        weight /= weight.x + weight.y + weight.z;
+                        float pixels = size / max(in.pixelSize, 0.00001);
+                        float3 cover = float3(0.0);
+                        for (int i = 0; i < 3; ++i) {
+                            if (weight[i] < 0.01) { continue; }
+                            float light = dot(canvas.normal(sides[i], pixels), normalize(float3(-0.5, 0.6, 0.75))) / 0.69;
+                            cover += canvas.texture(sides[i], pixels).rgb * mix(1.0, light, in.threshold) * weight[i];
+                        }
+                        return float4(saturate(cover * in.tint * in.color.rgb), 1.0);
+                    }
                     float turn = in.direction * M_PI_F / 180.0;
                     float2 place = in.pixel / in.size.y * mix(7.0, 0.5, in.density);
                     place = float2(place.x * cos(turn) - place.y * sin(turn),

@@ -5,6 +5,7 @@ import Foundation
 // A document can carry a stack of 2D look shaders for the whole frame
 // (`TwoDAnimationDocument.shaders`) and each layer can carry its own
 // stack (`TwoDLayer.shaders`). Entries are ordered: index 0 runs first.
+// 3D scenes carry a whole-frame stack too (`SceneDocument.shaders`).
 // The macOS renderer (ToonMetal) executes the stack in Metal; pure
 // validation and stack editing live here so they are unit-tested on
 // every platform and shared by the app and the MCP tools.
@@ -46,7 +47,7 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
     public var summary: String {
         switch self {
         case .outline:
-            "Sobel edge detection draws ink lines. Threshold sets edge cutoff, density sets line thickness, color is the ink."
+            "Edge detection draws ink lines; in 3D it also follows object silhouettes. Threshold sets edge cutoff, density sets line thickness, color is the ink."
         case .posterize:
             "Quantizes colors into flat cel bands. Density sets the band count, threshold shifts contrast, color tints the shadows."
         case .bloom:
@@ -348,47 +349,35 @@ public struct TwoDShaderPreset: Sendable, Identifiable {
     }
 }
 
-public extension TwoDAnimationDocument {
-    static let maximumShaderCount = 32
-
+/// A document that carries shader stacks: a whole-frame stack and, for 2D
+/// documents, one stack per layer. The Shaders window and the MCP tools
+/// edit every production type through this one interface.
+public protocol ShaderStackHost {
+    /// 3D scenes give shaders their depth and camera.
+    var is3D: Bool { get }
+    var fps: Double { get }
+    var startFrame: Int { get }
+    var endFrame: Int { get }
     /// The stack for the whole frame (layerID nil) or a specific layer.
-    func shaderStack(forLayer layerID: UUID?) -> [TwoDShaderEntry] {
-        guard let layerID else { return shaders }
-        return layers.first(where: { $0.id == layerID })?.shaders ?? []
-    }
-
-    /// True when the frame stack or any layer stack has an enabled shader.
-    var hasEnabledShaders: Bool {
-        shaders.contains(where: \.isEnabled)
-            || layers.contains { $0.shaders.contains(where: \.isEnabled) }
-    }
-
-    /// Replaces a stack after validating count, entry ranges and unique ids.
+    func shaderStack(forLayer layerID: UUID?) -> [TwoDShaderEntry]
+    /// Replaces a stack after validating it. False when the stack is
+    /// invalid or the layer does not exist.
     @discardableResult
     mutating func setShaderStack(
-        _ stack: [TwoDShaderEntry], forLayer layerID: UUID?
-    ) -> Bool {
-        guard stack.count <= Self.maximumShaderCount,
-              stack.allSatisfy(\.isValid),
-              Set(stack.map(\.id)).count == stack.count else { return false }
-        if let layerID {
-            guard let index = layers.firstIndex(where: { $0.id == layerID }) else {
-                return false
-            }
-            layers[index].shaders = stack
-        } else {
-            shaders = stack
-        }
-        return true
-    }
+        _ stack: [TwoDShaderEntry], forLayer layerID: UUID?) -> Bool
+    /// True when any stack has an enabled shader.
+    var hasEnabledShaders: Bool { get }
+}
+
+public extension ShaderStackHost {
+    static var maximumShaderCount: Int { TwoDShaderEntry.maximumStackCount }
 
     /// Replaces a stack with a preset's entries.
     @discardableResult
     mutating func applyShaderPreset(
         _ preset: TwoDShaderPreset, forLayer layerID: UUID?
     ) -> Bool {
-        if let layerID, !layers.contains(where: { $0.id == layerID }) { return false }
-        return setShaderStack(preset.makeStack(), forLayer: layerID)
+        setShaderStack(preset.makeStack(), forLayer: layerID)
     }
 
     /// Appends a shader to the frame stack or a layer stack.
@@ -399,23 +388,17 @@ public extension TwoDAnimationDocument {
         isEnabled: Bool = true,
         forLayer layerID: UUID? = nil
     ) -> UUID? {
-        let entry = TwoDShaderEntry(
-            kind: kind, isEnabled: isEnabled,
-            parameters: parameters ?? kind.defaultParameters)
-        guard entry.isValid else { return nil }
-        var stack = shaderStack(forLayer: layerID)
-        guard stack.count < Self.maximumShaderCount else { return nil }
-        if let layerID, !layers.contains(where: { $0.id == layerID }) { return nil }
-        stack.append(entry)
-        guard setShaderStack(stack, forLayer: layerID) else { return nil }
-        return entry.id
+        addShader(
+            TwoDShaderEntry(
+                kind: kind, isEnabled: isEnabled,
+                parameters: parameters ?? kind.defaultParameters),
+            forLayer: layerID)
     }
 
     /// Appends a ready-made entry, such as one from a template.
     @discardableResult
     mutating func addShader(_ entry: TwoDShaderEntry, forLayer layerID: UUID? = nil) -> UUID? {
-        if let layerID, !layers.contains(where: { $0.id == layerID }) { return nil }
-        return setShaderStack(shaderStack(forLayer: layerID) + [entry], forLayer: layerID) ? entry.id : nil
+        setShaderStack(shaderStack(forLayer: layerID) + [entry], forLayer: layerID) ? entry.id : nil
     }
 
     /// Edits one shader entry in place. The transform runs on a copy and
@@ -452,5 +435,68 @@ public extension TwoDAnimationDocument {
         let clamped = min(max(target, 0), stack.count)
         stack.insert(entry, at: clamped)
         return setShaderStack(stack, forLayer: layerID)
+    }
+}
+
+public extension TwoDShaderEntry {
+    static let maximumStackCount = 32
+
+    /// Shared stack rule: bounded count, entries in range, unique ids.
+    static func isValidStack(_ stack: [TwoDShaderEntry]) -> Bool {
+        stack.count <= maximumStackCount
+            && stack.allSatisfy(\.isValid)
+            && Set(stack.map(\.id)).count == stack.count
+    }
+}
+
+extension TwoDAnimationDocument: ShaderStackHost {
+    public var is3D: Bool { false }
+
+    public func shaderStack(forLayer layerID: UUID?) -> [TwoDShaderEntry] {
+        guard let layerID else { return shaders }
+        return layers.first(where: { $0.id == layerID })?.shaders ?? []
+    }
+
+    public var hasEnabledShaders: Bool {
+        shaders.contains(where: \.isEnabled)
+            || layers.contains { $0.shaders.contains(where: \.isEnabled) }
+    }
+
+    @discardableResult
+    public mutating func setShaderStack(
+        _ stack: [TwoDShaderEntry], forLayer layerID: UUID?
+    ) -> Bool {
+        guard TwoDShaderEntry.isValidStack(stack) else { return false }
+        if let layerID {
+            guard let index = layers.firstIndex(where: { $0.id == layerID }) else {
+                return false
+            }
+            layers[index].shaders = stack
+        } else {
+            shaders = stack
+        }
+        return true
+    }
+}
+
+/// 3D scenes have one whole-frame stack and no layers.
+extension SceneDocument: ShaderStackHost {
+    public var is3D: Bool { true }
+
+    public func shaderStack(forLayer layerID: UUID?) -> [TwoDShaderEntry] {
+        layerID == nil ? shaders ?? [] : []
+    }
+
+    public var hasEnabledShaders: Bool {
+        (shaders ?? []).contains(where: \.isEnabled)
+    }
+
+    @discardableResult
+    public mutating func setShaderStack(
+        _ stack: [TwoDShaderEntry], forLayer layerID: UUID?
+    ) -> Bool {
+        guard layerID == nil, TwoDShaderEntry.isValidStack(stack) else { return false }
+        shaders = stack.isEmpty ? nil : stack
+        return true
     }
 }
