@@ -542,7 +542,7 @@ Repository: <https://github.com/dylanwells120-png/toon-renderer>
 
 ```sh
 scripts/build_installer.sh
-open dist/"Toon Studio-0.40.0-Installer.dmg"
+open dist/*-Installer.dmg
 ```
 
 Open **Install Toon Studio** in the disk image. It asks where to put the app
