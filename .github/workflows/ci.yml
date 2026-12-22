@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-      - "claude/**"
 
 permissions:
   contents: read
@@ -32,4 +31,4 @@ jobs:
       - name: Build
         run: swift build --build-tests
       - name: Test
-        run: swift test --skip-build
+        run: swift test --skip-build --parallel
