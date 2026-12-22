@@ -27,10 +27,11 @@ public enum MetalRendererError: Error, LocalizedError {
 }
 
 /// Per-vertex data uploaded to the GPU. Layout matches `struct Vertex` in MSL:
-/// two float3 values, 32 bytes stride, 16-byte alignment.
+/// two float3 values and a float2, 48 bytes stride, 16-byte alignment.
 struct GPUVertex {
     var position: SIMD3<Float>
     var normal: SIMD3<Float>
+    var uv: SIMD2<Float>
 }
 
 /// Per-frame uniforms. Layout matches `struct FrameUniforms` in MSL.
@@ -67,6 +68,8 @@ struct ObjectUniforms {
     var baseColor: SIMD4<Float>
     var materialParams: SIMD4<Float>
     var emissive: SIMD4<Float>
+    var maps: SIMD4<Float> = .zero
+    var mapParams: SIMD4<Float> = .zero
 }
 
 private struct GPUPrimitive {
@@ -74,6 +77,9 @@ private struct GPUPrimitive {
     let indexBuffer: MTLBuffer
     let indexCount: Int
     let materialIndex: Int
+    let maps: SurfaceMaps?
+
+    var hasCutouts: Bool { (maps?.alphaCutoff ?? 0) > 0 && maps?.baseColor != nil }
 }
 
 /// Draws a `Scene` in the claymation look (default) or the toon look.
@@ -110,6 +116,8 @@ public final class MetalRenderer {
     private let shadowDepthState: MTLDepthStencilState
     private let shadowSampler: MTLSamplerState
     private let linearSampler: MTLSamplerState
+    private let wrapSampler: MTLSamplerState
+    private let textures: SurfaceTextureCache
     private var gpuMeshes: [[GPUPrimitive]]
 
     private let shadowMapSize = 2048
@@ -233,6 +241,20 @@ public final class MetalRenderer {
         }
         self.linearSampler = linearSampler
 
+        let wrapDescriptor = MTLSamplerDescriptor()
+        wrapDescriptor.label = "Surface texture sampler"
+        wrapDescriptor.minFilter = .linear
+        wrapDescriptor.magFilter = .linear
+        wrapDescriptor.mipFilter = .linear
+        wrapDescriptor.maxAnisotropy = 8
+        wrapDescriptor.sAddressMode = .repeat
+        wrapDescriptor.tAddressMode = .repeat
+        guard let wrapSampler = device.makeSamplerState(descriptor: wrapDescriptor) else {
+            throw MetalRendererError.pipelineCreationFailed("could not create the texture sampler")
+        }
+        self.wrapSampler = wrapSampler
+        self.textures = try SurfaceTextureCache(device: device)
+
         let shadowDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .depth32Float,
             width: shadowMapSize,
@@ -269,7 +291,8 @@ public final class MetalRenderer {
                     vertices.append(
                         GPUVertex(
                             position: SIMD3<Float>(p.x, p.y, p.z),
-                            normal: SIMD3<Float>(n.x, n.y, n.z)
+                            normal: SIMD3<Float>(n.x, n.y, n.z),
+                            uv: i < primitive.uvs.count ? primitive.uvs[i] : .zero
                         )
                     )
                 }
@@ -293,7 +316,8 @@ public final class MetalRenderer {
                         vertexBuffer: vertexBuffer,
                         indexBuffer: indexBuffer,
                         indexCount: primitive.indices.count,
-                        materialIndex: primitive.materialIndex
+                        materialIndex: primitive.materialIndex,
+                        maps: primitive.uvs.isEmpty ? nil : primitive.maps
                     )
                 )
             }
@@ -401,6 +425,26 @@ public final class MetalRenderer {
         )
     }
 
+    /// Fills in the picture settings of `object` and binds the pictures.
+    private func bindSurface(
+        of primitive: GPUPrimitive, object: inout ObjectUniforms, encoder: MTLRenderCommandEncoder
+    ) {
+        let maps = primitive.maps
+        let bound = [
+            maps?.baseColor.flatMap { textures.texture(for: $0, isColor: true) },
+            maps?.normal.flatMap { textures.texture(for: $0, isColor: false) },
+            maps?.metallicRoughness.flatMap { textures.texture(for: $0, isColor: false) },
+            maps?.emissive.flatMap { textures.texture(for: $0, isColor: true) },
+        ]
+        for (index, texture) in bound.enumerated() {
+            object.maps[index] = texture == nil ? 0 : 1
+            encoder.setFragmentTexture(texture ?? textures.white, index: index + 1)
+        }
+        object.mapParams = SIMD4<Float>(maps?.normalScale ?? 1, maps?.alphaCutoff ?? 0, 0, 0)
+        encoder.setCullMode(maps?.isDoubleSided == true ? .none : .back)
+        encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+    }
+
     // MARK: - Rendering
 
     /// Renders `scene` (which may be an animated copy) into `targetPass`.
@@ -506,6 +550,7 @@ public final class MetalRenderer {
                 encoder.setCullMode(.back)
                 encoder.setFragmentTexture(shadowMap, index: 0)
                 encoder.setFragmentSamplerState(shadowSampler, index: 0)
+                encoder.setFragmentSamplerState(wrapSampler, index: 1)
                 for instance in scene.instances {
                     guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
                     let normalMatrix = instance.worldMatrix.normalMatrix()
@@ -525,6 +570,7 @@ public final class MetalRenderer {
                             materialParams: SIMD4<Float>(material.roughness, 0, 0, 0),
                             emissive: SIMD4<Float>(emissive.x, emissive.y, emissive.z, 0)
                         )
+                        bindSurface(of: gpuPrimitive, object: &object, encoder: encoder)
                         encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
                         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
                         encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
@@ -545,7 +591,8 @@ public final class MetalRenderer {
                 for instance in scene.instances {
                     guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
                     let normalMatrix = instance.worldMatrix.normalMatrix()
-                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                    // The hull would fill the holes of a cut-out picture with ink.
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] where !gpuPrimitive.hasCutouts {
                         var object = ObjectUniforms(
                             model: instance.worldMatrix,
                             normalMatrix: normalMatrix,
@@ -568,6 +615,7 @@ public final class MetalRenderer {
 
                 // Toon pass 2: cel-shaded surfaces.
                 encoder.setRenderPipelineState(toonPipeline)
+                encoder.setFragmentSamplerState(wrapSampler, index: 1)
                 encoder.setCullMode(.back)
                 for instance in scene.instances {
                     guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
@@ -587,6 +635,7 @@ public final class MetalRenderer {
                             materialParams: SIMD4<Float>(0, 0, 0, 0),
                             emissive: SIMD4<Float>(0, 0, 0, 0)
                         )
+                        bindSurface(of: gpuPrimitive, object: &object, encoder: encoder)
                         encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
                         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
                         encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
