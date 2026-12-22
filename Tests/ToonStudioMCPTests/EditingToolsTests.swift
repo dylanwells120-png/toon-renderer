@@ -94,6 +94,87 @@ final class EditingToolsTests: XCTestCase {
         XCTAssertTrue(lights?.contains { $0["name"] as? String == "Test Rim" } ?? false)
     }
 
+    func testDuplicatingAShotThatIsNotOpenShowsTheCopy() async throws {
+        let executor = HeadlessStudioExecutor()
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        try await call(executor, "studio_create_project", [
+            "path": .string(directory.appendingPathComponent("p.toonproj").path)])
+        let state = try await call(executor, "studio_get_state")
+        let first = try XCTUnwrap(state["active_shot_id"] as? String)
+        try await call(executor, "studio_manage_shot", ["action": .string("add"), "name": .string("Second")])
+        try await call(executor, "studio_edit_light", ["action": .string("add"), "name": .string("Only In Second")])
+        try await call(executor, "studio_manage_shot", ["action": .string("duplicate"), "shot_id": .string(first)])
+        let scene = try await call(executor, "studio_list_scene")
+        let lights = try XCTUnwrap(scene["lights"] as? [[String: Any]])
+        XCTAssertFalse(lights.contains { $0["name"] as? String == "Only In Second" })
+        _ = await fails(executor, "studio_undo")
+    }
+
+    func testSceneEditsCanBeUndoneAndRedone() async throws {
+        let executor = HeadlessStudioExecutor()
+        _ = await fails(executor, "studio_undo")
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        let original = try await call(executor, "studio_get_scene_document")
+        try await call(executor, "studio_set_timeline", ["frame": .int(1)])
+        _ = await fails(executor, "studio_undo")
+
+        try await call(executor, "studio_set_timeline", ["fps": .int(12), "end_frame": .int(5)])
+        var changed = original
+        changed["name"] = "Replaced"
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: changed), as: UTF8.self)
+        try await call(executor, "studio_replace_scene_document", ["document_json": .string(json)])
+        try await call(executor, "studio_undo")
+        var state = try await call(executor, "studio_get_state")
+        XCTAssertEqual(state["fps"] as? Double, 12)
+        try await call(executor, "studio_undo")
+        let restored = try await call(executor, "studio_get_scene_document")
+        XCTAssertEqual(restored as NSDictionary, original as NSDictionary)
+        try await call(executor, "studio_redo")
+        state = try await call(executor, "studio_get_state")
+        XCTAssertEqual(state["end_frame"] as? Int, 5)
+    }
+
+    func testRenderedFrameComesBackAsAPicture() async throws {
+        let executor = HeadlessStudioExecutor()
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        try await call(executor, "studio_set_render_settings", ["width": .int(320), "height": .int(180)])
+        let result = await executor.execute(tool: "studio_render_frame", arguments: [
+            "output_path": .string(directory.appendingPathComponent("f.png").path)])
+        let content = StudioMCPServer.withImageContent(result).content
+        XCTAssertTrue(content.contains {
+            if case .image(let data, let mime, _, _) = $0 { return mime == "image/png" && !data.isEmpty }
+            return false
+        })
+    }
+
+    func testEpisodeExportsAsAMovie() async throws {
+        let executor = HeadlessStudioExecutor()
+        let movie = directory.appendingPathComponent("episode.mov")
+        _ = await fails(executor, "studio_export_movie", ["output_path": .string(movie.path)])
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        try await call(executor, "studio_set_render_settings", ["width": .int(160), "height": .int(90)])
+        try await call(executor, "studio_set_timeline", ["fps": .int(12), "start_frame": .int(0), "end_frame": .int(3)])
+        try await call(executor, "studio_create_project", [
+            "path": .string(directory.appendingPathComponent("p.toonproj").path)])
+        _ = await fails(executor, "studio_export_movie", [
+            "output_path": .string(directory.appendingPathComponent("p.toonproj").path), "overwrite": .bool(true)])
+        let started = try await call(executor, "studio_export_movie", ["output_path": .string(movie.path)])
+        XCTAssertEqual(started["total_frames"] as? Int, 4)
+        var status: [String: Any] = [:]
+        for _ in 0..<600 {
+            status = try await call(executor, "studio_render_status")
+            if status["state"] as? String != "running" { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(status["state"] as? String, "completed", "\(status)")
+        XCTAssertEqual(status["completed_frames"] as? Int, 4)
+        XCTAssertGreaterThan(try Data(contentsOf: movie).count, 0)
+        let leftovers = (try? FileManager.default.contentsOfDirectory(
+            atPath: directory.appendingPathComponent("out").path)) ?? []
+        XCTAssertFalse(leftovers.contains { $0.hasPrefix("movie-work") })
+        _ = await fails(executor, "studio_export_movie", ["output_path": .string(movie.path)])
+    }
+
     func testSceneEditingAndMovieTimeline() async throws {
         let executor = HeadlessStudioExecutor()
         try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])

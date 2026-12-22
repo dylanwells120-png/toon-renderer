@@ -48,6 +48,11 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     /// 2D cel document state, alongside (not replacing) the 3D scene state.
     private var twoDSession = TwoDStudioSession()
     private var twoDUndo = UndoHistory<TwoDAnimationDocument>()
+    private struct SceneSnapshot {
+        var document: SceneDocument
+        var baseScene: Scene
+    }
+    private var sceneUndo = UndoHistory<SceneSnapshot>()
 
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
         do {
@@ -128,6 +133,10 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 return try success(try renderFrame(arguments))
             case "studio_start_render":
                 return try success(try startRender(scope: requiredString("scope", arguments)))
+            case "studio_export_movie":
+                return try success(try exportMovie(arguments))
+            case "studio_undo", "studio_redo":
+                return try success(try stepSceneHistory(redo: tool == "studio_redo"))
             case "studio_render_status":
                 return try success(renderProgress.map(renderDictionary) ?? ["state": "idle"])
             case "studio_cancel_render":
@@ -171,6 +180,32 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 "can_undo": twoDUndo.canUndo, "can_redo": twoDUndo.canRedo]
     }
 
+    /// Call before an edit is stored, so the scene can go back to it.
+    private func recordSceneUndo() {
+        guard let document, let baseScene else { return }
+        sceneUndo.record(SceneSnapshot(document: document, baseScene: baseScene))
+    }
+
+    private func stepSceneHistory(redo: Bool) throws -> [String: Any] {
+        let current = SceneSnapshot(
+            document: try documentRequired(), baseScene: try baseSceneRequired())
+        guard let target = redo
+            ? sceneUndo.redo(current: current) : sceneUndo.undo(current: current) else {
+            throw StudioMCPError("Nothing to \(redo ? "redo" : "undo").")
+        }
+        document = target.document
+        baseScene = target.baseScene
+        currentFrame = min(max(currentFrame, target.document.startFrame), target.document.endFrame)
+        storeActiveDocumentInProject()
+        return ["done": redo ? "redo" : "undo",
+                "can_undo": sceneUndo.canUndo, "can_redo": sceneUndo.canRedo]
+    }
+
+    private func baseSceneRequired() throws -> Scene {
+        guard let baseScene else { throw StudioMCPError("The active scene geometry is unavailable.") }
+        return baseScene
+    }
+
     private func editScene(_ tool: String, _ arguments: [String: Any]) throws -> [String: Any] {
         switch tool {
         case "studio_guide":
@@ -201,6 +236,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 tool: tool, arguments: arguments, document: &document,
                 base: baseScene, frame: poseFrame)
             if !SceneEditTools.isReadOnly(tool: tool, arguments: arguments) {
+                recordSceneUndo()
                 self.document = document
                 storeActiveDocumentInProject()
             }
@@ -295,6 +331,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         project = nil
         activeShotID = nil
         currentFrame = document?.startFrame ?? 0
+        sceneUndo.clear()
     }
 
     private func openProject(at url: URL) throws {
@@ -309,6 +346,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         baseScene = base
         documentURL = url.standardizedFileURL
         currentFrame = firstShot.sceneDocument.startFrame
+        sceneUndo.clear()
     }
 
     private func createProject(at url: URL, name: String?, confirmDiscard: Bool, overwrite: Bool) throws {
@@ -329,6 +367,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         activeShotID = newProject.shots.first?.id
         document = newProject.shots.first?.sceneDocument
         documentURL = url.standardizedFileURL
+        sceneUndo.clear()
     }
 
     private func save(to destination: URL?) throws {
@@ -354,6 +393,8 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         } else {
             try documentRequired().save(to: target)
         }
+        // Older snapshots point at files relative to the old location.
+        if target != documentURL { sceneUndo.clear() }
         documentURL = target
     }
 
@@ -361,6 +402,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         let data = Data(json.utf8)
         let replacement = try SceneDocument.decode(data)
         let base = try replacement.loadBaseScene(relativeTo: documentURL)
+        recordSceneUndo()
         document = replacement
         baseScene = base
         currentFrame = min(max(currentFrame, replacement.startFrame), replacement.endFrame)
@@ -380,12 +422,14 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         baseScene = base
         activeShotID = id
         currentFrame = shot.sceneDocument.startFrame
+        sceneUndo.clear()
     }
 
     private func manageShot(_ arguments: [String: Value]) throws {
         guard var project, var document else {
             throw StudioMCPError("Open or create an episode project first.")
         }
+        let previousShotID = activeShotID
         let action = try requiredString("action", arguments)
         switch action {
         case "add":
@@ -432,6 +476,8 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         default:
             throw StudioMCPError("Unsupported shot action: \(action)")
         }
+        // History belongs to one shot.
+        if activeShotID != previousShotID { sceneUndo.clear() }
         self.project = project
         self.document = document
         storeActiveDocumentInProject()
@@ -439,13 +485,18 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
 
     private func setTimeline(_ arguments: [String: Value]) throws {
         guard var document else { throw StudioMCPError("Open a scene or project first. studio_open_scene also accepts a .glb model.") }
-        if let value = arguments["fps"]?.doubleValue { document.fps = value }
+        // JSON clients send a whole number as an integer.
+        if let fps = arguments["fps"], let value = fps.doubleValue ?? fps.intValue.map(Double.init) {
+            document.fps = value
+        }
         if let value = arguments["start_frame"]?.intValue { document.startFrame = value }
         if let value = arguments["end_frame"]?.intValue { document.endFrame = value }
         if let value = arguments["step_size"]?.intValue { document.stepSize = value }
         if let value = arguments["step_offset"]?.intValue { document.stepOffset = value }
         let encoded = try JSONEncoder().encode(document)
         document = try SceneDocument.decode(encoded)
+        // Moving the playhead alone is not an edit.
+        if document != self.document { recordSceneUndo() }
         self.document = document
         currentFrame = min(
             max(arguments["frame"]?.intValue ?? currentFrame, document.startFrame),
@@ -469,6 +520,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             glbPath: url.standardizedFileURL.path,
             placement: .zero
         )
+        recordSceneUndo()
         self.document = document
         self.baseScene = baseScene
         storeActiveDocumentInProject()
@@ -510,7 +562,9 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             to: outputURL,
             settings: evaluated.renderSettings(atFrame: timeline.steppedCurrentFrame)
         )
-        return ["frame": frame, "output_path": outputURL.path]
+        return FramePreview.fields(pngAt: outputURL).merging([
+            "frame": frame, "pose_frame": timeline.steppedCurrentFrame, "output_path": outputURL.path,
+        ]) { $1 }
     }
 
     private func startRender(scope: String) throws -> [String: Any] {
@@ -624,13 +678,64 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         return ["job_id": jobID.uuidString, "output_path": outputRoot.path, "total_frames": total]
     }
 
-    private func updateProgress(completedFrames: Int) {
-        renderProgress?.completedFrames = completedFrames
+    private func exportMovie(_ arguments: [String: Value]) throws -> [String: Any] {
+        guard renderTask == nil else { throw StudioMCPError("A render is already running.") }
+        storeActiveDocumentInProject()
+        guard let project, let documentURL else {
+            throw StudioMCPError("Open or create an episode project first.")
+        }
+        let outputURL = try requiredURL("output_path", arguments)
+        guard outputURL.pathExtension.lowercased() == "mov" else {
+            throw StudioMCPError("output_path must end in .mov.")
+        }
+        let overwrite = arguments["overwrite"]?.boolValue == true
+        guard overwrite || !FileManager.default.fileExists(atPath: outputURL.path) else {
+            throw StudioMCPError("The movie already exists. Set overwrite=true to replace it.")
+        }
+        let timeline = project.movieTimeline ?? MovieTimeline(project: project)
+        let total = try MovieJob.frameCount(project: project, timeline: timeline)
+        let workDirectory = outputDirectory()
+            .appendingPathComponent("movie-work-\(UUID().uuidString)", isDirectory: true)
+        let jobID = UUID()
+        let cancellation = RenderCancellation()
+        renderCancellation = cancellation
+        renderProgress = HeadlessRenderProgress(
+            jobID: jobID, state: "running", completedFrames: 0, totalFrames: total,
+            outputPath: outputURL.path, error: nil)
+        renderTask = Task.detached { [weak self] in
+            var failure: String?
+            do {
+                try await MovieJob.run(
+                    project: project, projectURL: documentURL, timeline: timeline,
+                    workDirectory: workDirectory, to: outputURL, overwrite: overwrite,
+                    isCancelled: { cancellation.isCancelled },
+                    progress: { [weak self] stage, completed, _ in
+                        guard case .rendering = stage else { return }
+                        Task { await self?.updateProgress(completedFrames: completed) }
+                    })
+            } catch {
+                if !cancellation.isCancelled { failure = error.localizedDescription }
+            }
+            try? FileManager.default.removeItem(at: workDirectory)
+            await self?.completeRender(
+                completedFrames: nil, cancelled: cancellation.isCancelled, error: failure)
+        }
+        return ["job_id": jobID.uuidString, "output_path": outputURL.path, "total_frames": total]
     }
 
-    private func completeRender(completedFrames: Int, cancelled: Bool, error: String?) {
+    private func updateProgress(completedFrames: Int) {
+        guard let current = renderProgress, current.state == "running" else { return }
+        renderProgress?.completedFrames = max(current.completedFrames, completedFrames)
+    }
+
+    /// nil `completedFrames`: every frame when the job succeeded.
+    private func completeRender(completedFrames: Int?, cancelled: Bool, error: String?) {
         if var progress = renderProgress {
-            progress.completedFrames = completedFrames
+            if let completedFrames {
+                progress.completedFrames = completedFrames
+            } else if error == nil, !cancelled {
+                progress.completedFrames = progress.totalFrames
+            }
             progress.state = error == nil ? (cancelled ? "cancelled" : "completed") : "failed"
             progress.error = error
             renderProgress = progress

@@ -1505,7 +1505,8 @@ public enum TwoDLookMedia {
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(width * height * Int(fps * 0.08), 1_000_000),
+                AVVideoAverageBitRateKey: max(
+                    MovieExporter.bitRate(width: width, height: height, frameRate: Double(fps)), 1_000_000),
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ],
         ]

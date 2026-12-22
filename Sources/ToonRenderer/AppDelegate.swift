@@ -400,7 +400,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         }
         switch tool {
         case "studio_get_state":
-            guard let document else { throw StudioControlError("No scene is currently open.") }
+            let twoDState: Any = twoDAnimationWindow.map {
+                TwoDStudioSession(
+                    document: $0.mcpDocument, documentURL: $0.mcpDocumentURL,
+                    isDirty: $0.hasUnsavedChanges
+                ).state()
+            } ?? ["mode_2d": true, "open": false] as [String: Any]
+            // AI clients call this first, so it answers with nothing open too.
+            guard let document else {
+                return [
+                    "mode": "live", "document_open": false, "project_open": false,
+                    "two_d": twoDState, "render": renderStatus(),
+                ] as [String: Any]
+            }
             let shots = episodeProject?.shots.enumerated().map { index, shot in
                 [
                     "id": shot.id.uuidString,
@@ -411,6 +423,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             } ?? []
             return [
                 "mode": "live",
+                "document_open": true,
+                "project_open": episodeProject != nil,
+                "two_d": twoDState,
                 "scene_name": document.name,
                 "scene_path": currentSceneURL?.path as Any? ?? NSNull(),
                 "project_name": episodeProject?.name as Any? ?? NSNull(),
@@ -428,13 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 "lights": document.lights.map { ["id": $0.id.uuidString, "name": $0.name] },
                 "cameras": document.cameras.map { ["id": $0.id.uuidString, "name": $0.name] },
                 "materials": document.materials.map(\.name),
-                "render": [
-                    "state": renderQueueState,
-                    "completed_frames": renderQueueCompletedFrames,
-                    "total_frames": renderQueueTotalFrames,
-                    "output_path": renderQueueOutputURL?.path as Any? ?? NSNull(),
-                    "error": renderQueueError as Any? ?? NSNull(),
-                ],
+                "render": renderStatus(),
             ] as [String: Any]
 
         case "studio_get_scene_document":
@@ -450,8 +459,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             }
             let replacement = try SceneDocument.decode(Data(json.utf8))
             let base = try replacement.loadBaseScene(relativeTo: currentSceneURL)
-            baseScene = base
+            pushUndo()
+            let history = undoHistory
             applyDocument(replacement, base: base, url: currentSceneURL)
+            undoHistory = history
             isDirty = true
             _ = storeActiveShotInProject()
             updateTitle()
@@ -586,14 +597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                   let shot = currentProject.shots.first(where: { $0.id == id }) else {
                 throw StudioControlError("The requested shot does not exist in the active project.")
             }
-            let base: Scene
-            if let projectURL = currentSceneURL {
-                base = try currentProject.loadBaseScene(forShot: id, relativeTo: projectURL)
-            } else if let currentBase = baseScene {
-                base = currentBase
-            } else {
-                throw StudioControlError("No scene is currently open.")
-            }
+            let base = try baseSceneForShot(id, in: currentProject)
             activeShotID = id
             applyDocument(shot.sceneDocument, base: base, url: currentSceneURL)
             isDirty = true
@@ -652,15 +656,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             ]
 
         case "studio_render_status":
+            return renderStatus()
+
+        case "studio_export_movie":
+            return try exportMovieFromMCP(arguments)
+
+        case "studio_undo", "studio_redo":
+            let redo = tool == "studio_redo"
+            guard document != nil else { throw StudioControlError("No scene is currently open.") }
+            guard stepUndoHistory(redo: redo) else {
+                throw StudioControlError("Nothing to \(redo ? "redo" : "undo").")
+            }
+            _ = storeActiveShotInProject()
             return [
-                "state": renderQueueState,
-                "completed_frames": renderQueueCompletedFrames,
-                "total_frames": renderQueueTotalFrames,
-                "output_path": renderQueueOutputURL?.path as Any? ?? NSNull(),
-                "error": renderQueueError as Any? ?? NSNull(),
+                "done": redo ? "redo" : "undo",
+                "can_undo": undoHistory.canUndo, "can_redo": undoHistory.canRedo,
             ]
 
         case "studio_cancel_render":
+            if movieExportCancellation != nil, !movieJobIsPreview {
+                cancelMovieExport()
+                return ["state": "cancelling"]
+            }
             guard renderQueueCancellation != nil else {
                 throw StudioControlError("There is no active render queue.")
             }
@@ -889,6 +906,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         return id
     }
 
+    private func baseSceneForShot(_ id: UUID, in project: EpisodeProject) throws -> Scene {
+        if let currentSceneURL {
+            return try project.loadBaseScene(forShot: id, relativeTo: currentSceneURL)
+        }
+        guard let baseScene else { throw StudioControlError("No scene is currently open.") }
+        return baseScene
+    }
+
+    private func renderStatus() -> [String: Any] {
+        [
+            "state": renderQueueState,
+            "completed_frames": renderQueueCompletedFrames,
+            "total_frames": renderQueueTotalFrames,
+            "output_path": renderQueueOutputURL?.path as Any? ?? NSNull(),
+            "error": renderQueueError as Any? ?? NSNull(),
+        ]
+    }
+
+    private func exportMovieFromMCP(_ arguments: [String: Any]) throws -> [String: Any] {
+        guard renderQueueCancellation == nil, movieExportCancellation == nil else {
+            throw StudioControlError("A render, preview or movie export is already running. Read studio_render_status, or stop it with studio_cancel_render.")
+        }
+        guard storeActiveShotInProject(), let project = episodeProject, currentSceneURL != nil else {
+            throw StudioControlError("Open or create an episode project first.")
+        }
+        let outputURL = try requiredMCPURL("output_path", arguments)
+        guard outputURL.pathExtension.lowercased() == "mov" else {
+            throw StudioControlError("output_path must end in .mov.")
+        }
+        let overwrite = (arguments["overwrite"] as? Bool) == true
+        guard overwrite || !FileManager.default.fileExists(atPath: outputURL.path) else {
+            throw StudioControlError("The movie already exists. Pass overwrite=true to replace it.")
+        }
+        let movieTimeline = project.movieTimeline ?? MovieTimeline(project: project)
+        let total = try MovieJob.frameCount(project: project, timeline: movieTimeline)
+        startMovieJob(
+            timeline: movieTimeline, to: outputURL, overwrite: overwrite,
+            isPreview: false, previewDirectory: nil, fromAITool: true)
+        guard movieExportCancellation != nil else {
+            throw StudioControlError("Could not start the movie export.")
+        }
+        renderQueueState = "running"
+        renderQueueCompletedFrames = 0
+        renderQueueTotalFrames = total
+        renderQueueOutputURL = outputURL
+        renderQueueError = nil
+        return ["state": "running", "output_path": outputURL.path, "total_frames": total]
+    }
+
     private func manageShotFromMCP(_ arguments: [String: Any]) throws {
         _ = storeActiveShotInProject()
         guard var project = episodeProject, let document else {
@@ -916,8 +982,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             guard let copy = project.duplicateShot(id) else {
                 throw StudioControlError("The shot could not be duplicated.")
             }
+            let base = try baseSceneForShot(copy.id, in: project)
             episodeProject = project
             activeShotID = copy.id
+            // The copied shot is often not the open one, so show the copy.
+            // Otherwise the next save writes the old shot over it.
+            applyDocument(copy.sceneDocument, base: base, url: currentSceneURL)
         case "delete":
             guard (arguments["confirm"] as? Bool) == true else {
                 throw StudioControlError("Deleting a shot requires confirm=true.")
@@ -928,14 +998,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 throw StudioControlError("The shot does not exist, or it is the project's last shot.")
             }
             let replacement = project.shots[index == 0 ? 1 : index - 1]
-            let base: Scene
-            if let projectURL = currentSceneURL {
-                base = try project.loadBaseScene(forShot: replacement.id, relativeTo: projectURL)
-            } else if let currentBase = baseScene {
-                base = currentBase
-            } else {
-                throw StudioControlError("No scene is currently open.")
-            }
+            let base = try baseSceneForShot(replacement.id, in: project)
             _ = project.removeShot(id)
             episodeProject = project
             activeShotID = replacement.id
@@ -956,6 +1019,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         if let value = arguments["step_offset"] as? Int { document.stepOffset = value }
         document = try SceneDocument.decode(JSONEncoder().encode(document))
         let frame = arguments["frame"] as? Int ?? timeline.currentFrame
+        // Moving the playhead alone is not an edit.
+        if ["fps", "start_frame", "end_frame", "step_size", "step_offset"]
+            .contains(where: { arguments[$0] != nil }) {
+            pushUndo()
+        }
         timeline = makeTimeline(for: document, currentFrame: frame)
         applyAnimationDocument(document)
         _ = storeActiveShotInProject()
@@ -1087,7 +1155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             to: outputURL,
             settings: evaluated.renderSettings(atFrame: frameTimeline.steppedCurrentFrame)
         )
-        return ["frame": frame, "pose_frame": frameTimeline.steppedCurrentFrame, "output_path": outputURL.path]
+        return FramePreview.fields(pngAt: outputURL).merging([
+            "frame": frame, "pose_frame": frameTimeline.steppedCurrentFrame, "output_path": outputURL.path,
+        ]) { $1 }
     }
 
     // MARK: - Menu
@@ -1956,13 +2026,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             editor.performUndo()
             return
         }
-        guard let doc = document, let base = baseScene else { return }
-        guard let previous = undoHistory.undo(current: EditorSnapshot(document: doc, baseScene: base)) else {
-            statusMessage("Nothing to undo")
-            return
-        }
-        restore(previous)
-        statusMessage("Undid the last edit")
+        guard document != nil, baseScene != nil else { return }
+        statusMessage(stepUndoHistory(redo: false) ? "Undid the last edit" : "Nothing to undo")
     }
 
     @objc private func redoAction() {
@@ -1970,17 +2035,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             editor.performRedo()
             return
         }
-        guard let doc = document, let base = baseScene else { return }
-        guard let next = undoHistory.redo(current: EditorSnapshot(document: doc, baseScene: base)) else {
-            statusMessage("Nothing to redo")
-            return
-        }
-        restore(next)
-        statusMessage("Redid the edit")
+        guard document != nil, baseScene != nil else { return }
+        statusMessage(stepUndoHistory(redo: true) ? "Redid the edit" : "Nothing to redo")
+    }
+
+    private func stepUndoHistory(redo: Bool) -> Bool {
+        guard let document, let baseScene else { return false }
+        let current = EditorSnapshot(document: document, baseScene: baseScene)
+        guard let target = redo
+            ? undoHistory.redo(current: current) : undoHistory.undo(current: current) else { return false }
+        restore(target)
+        return true
     }
 
     private func restore(_ snapshot: EditorSnapshot) {
         baseScene = snapshot.baseScene
+        // The edit may have changed the frame rate, range or steps.
+        timeline = makeTimeline(for: snapshot.document, currentFrame: timeline.currentFrame)
         let evaluated = snapshot.document.evaluated(atFrame: timeline.steppedCurrentFrame)
         document = evaluated
         editorPanel?.skeletons = snapshot.baseScene.skeletons
@@ -4013,7 +4084,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         to outputURL: URL,
         overwrite: Bool,
         isPreview: Bool,
-        previewDirectory: URL?
+        previewDirectory: URL?,
+        fromAITool: Bool = false
     ) {
         // If a preview is still cancelling, queue this request instead of
         // rejecting it. It starts as soon as the old job finishes.
@@ -4042,8 +4114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         }
         project.movieTimeline = timeline
         episodeProject = project
-        markDirty()
-        guard saveProject(forceDialog: false),
+        // An AI export renders what is open. Only the user decides to save it.
+        if !fromAITool { markDirty() }
+        guard fromAITool || saveProject(forceDialog: false),
               let savedProject = episodeProject,
               let savedProjectURL = currentSceneURL else {
             return
@@ -4105,61 +4178,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         Task.detached { [weak self] in
             var failure: String?
             do {
-                let rendered = try MovieFrameRenderer.render(
+                try await MovieJob.run(
                     project: savedProject,
                     projectURL: savedProjectURL,
                     timeline: timeline,
-                    outputDirectory: workDirectory,
+                    workDirectory: workDirectory,
+                    to: outputURL,
+                    overwrite: overwrite,
                     maximumDimension: isPreview ? MovieRenderLimits.previewMaximumDimension : nil,
                     animationEnabled: animationEnabled,
                     isCancelled: { token.isCancelled },
-                    progress: { completed, total, shotName in
+                    progress: { stage, completed, total in
                         guard completed.isMultiple(of: 12) || completed == total else { return }
-                        DispatchQueue.main.async {
-                            self?.updateMovieExportProgress(
-                                completed: completed,
-                                total: total * 2,
-                                detail: "\(isPreview ? "Previewing" : "Rendering") \(shotName) — \(completed) of \(total)"
-                            )
+                        let offset: Int
+                        let detail: String
+                        switch stage {
+                        case .rendering(let shot):
+                            offset = 0
+                            detail = "\(isPreview ? "Previewing" : "Rendering") \(shot) — \(completed) of \(total)"
+                        case .encoding:
+                            offset = total
+                            detail = "Encoding \(isPreview ? "preview" : "movie") — \(completed) of \(total)"
                         }
-                    }
-                )
-                let audio = try timeline.audioClips.map { clip -> MovieAudioSource in
-                    let url: URL
-                    if clip.path.hasPrefix("/") {
-                        url = URL(fileURLWithPath: clip.path).standardizedFileURL
-                    } else {
-                        url = savedProjectURL.deletingLastPathComponent()
-                            .appendingPathComponent(clip.path).standardizedFileURL
-                    }
-                    guard FileManager.default.fileExists(atPath: url.path) else {
-                        throw EpisodeProjectError.assetNotFound(url.path)
-                    }
-                    return MovieAudioSource(
-                        url: url,
-                        timelineStartFrame: clip.timelineStartFrame,
-                        sourceStartSeconds: clip.sourceStartSeconds,
-                        sourceEndSeconds: clip.sourceEndSeconds,
-                        volume: clip.volume
-                    )
-                }
-                try await MovieExporter.export(
-                    frames: rendered.urls,
-                    frameRate: timeline.frameRate,
-                    width: rendered.width,
-                    height: rendered.height,
-                    audio: audio,
-                    to: outputURL,
-                    overwrite: overwrite,
-                    isCancelled: { token.isCancelled },
-                    progress: { completed, total in
-                        guard completed.isMultiple(of: 12) || completed == total else { return }
                         DispatchQueue.main.async {
-                            self?.updateMovieExportProgress(
-                                completed: total + completed,
-                                total: total * 2,
-                                detail: "Encoding \(isPreview ? "preview" : "movie") — \(completed) of \(total)"
-                            )
+                            guard let self else { return }
+                            self.updateMovieExportProgress(
+                                completed: offset + completed, total: total * 2, detail: detail)
+                            if fromAITool, offset == 0 { self.renderQueueCompletedFrames = completed }
                         }
                     }
                 )
@@ -4192,7 +4237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                     failure: failure,
                     cancelled: wasCancelled || token.isCancelled,
                     isPreview: isPreview,
-                    previewDirectory: previewDirectory
+                    previewDirectory: previewDirectory,
+                    fromAITool: fromAITool
                 )
             }
         }
@@ -4258,8 +4304,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         failure: String?,
         cancelled: Bool,
         isPreview: Bool,
-        previewDirectory: URL?
+        previewDirectory: URL?,
+        fromAITool: Bool
     ) {
+        if fromAITool {
+            renderQueueState = failure != nil ? "failed" : (cancelled ? "cancelled" : "completed")
+            renderQueueError = failure
+        }
         movieExportWindow?.close()
         movieExportWindow = nil
         movieExportStatus = nil
@@ -4271,7 +4322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         if let failure {
             let action = isPreview ? "Movie preview" : "Movie export"
             statusMessage("\(action) failed: \(failure)", isError: true)
-            presentError("\(action) failed", failure)
+            // The AI reads the error itself; a dialog would block its next call.
+            if !fromAITool { presentError("\(action) failed", failure) }
         } else if cancelled {
             if pendingMovieJob == nil {
                 statusMessage(isPreview ? "Movie preview cancelled." : "Movie export cancelled.")

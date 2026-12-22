@@ -24,6 +24,24 @@ final class StudioMCPBridgeTests: XCTestCase {
         XCTAssertNil(response.error)
     }
 
+    /// A full scene is often far more than 8 MB once packaged to send.
+    func testLargeScenesFitInOneMessage() throws {
+        let directory = URL(fileURLWithPath: "/tmp/ToonStudioBridge-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let socketURL = directory.appendingPathComponent("studio.sock")
+        let server = StudioBridgeServer(socketURL: socketURL) { request in
+            StudioBridgeResponse(id: request.id, result: request.arguments)
+        }
+        try server.start()
+        defer { server.stop() }
+
+        let payload = Data(repeating: 0x61, count: 24 * 1024 * 1024)
+        let response = try StudioBridgeClient.send(
+            StudioBridgeRequest(tool: "studio_get_scene_document", arguments: payload), socketURL: socketURL)
+        XCTAssertNil(response.error)
+        XCTAssertEqual(response.result, payload)
+    }
+
     func testSecondBridgeCannotTakeOverSocketOwner() throws {
         let directory = URL(fileURLWithPath: "/tmp/ToonStudioBridge-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

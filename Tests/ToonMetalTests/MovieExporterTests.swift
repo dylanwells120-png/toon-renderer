@@ -7,6 +7,11 @@ import XCTest
 @testable import ToonMetal
 
 final class MovieExporterTests: XCTestCase {
+    func testLowFrameRatesStillGetABitRate() {
+        XCTAssertGreaterThan(MovieExporter.bitRate(width: 640, height: 360, frameRate: 1), 0)
+        XCTAssertEqual(MovieExporter.bitRate(width: 1920, height: 1080, frameRate: 12), 1_990_656)
+    }
+
     func testExportsRenderedFramesToPlayableQuickTimeMovie() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("toon-movie-test-\(UUID().uuidString)", isDirectory: true)
