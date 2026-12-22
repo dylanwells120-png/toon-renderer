@@ -287,6 +287,9 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
     public var clipPolygon: [[Float]]?
     /// Smooth the control points with a Catmull-Rom curve.
     public var smooth: Bool?
+    /// Put this shape's fill under the lines already drawn (coloring in
+    /// line art) instead of on top of them.
+    public var underLines: Bool?
 
     public init(
         type: String,
@@ -352,6 +355,7 @@ public struct TwoDShapeSpec: Codable, Equatable, Sendable {
         case strokeWidth = "stroke_width"
         case fillSpacing = "fill_spacing"
         case brush, pressures, smooth
+        case underLines = "under_lines"
         case fillGradient = "fill_gradient"
         case clipPolygon = "clip_polygon"
     }
@@ -1368,20 +1372,20 @@ public enum TwoDSceneBuilder {
                 document.layers[index].follow = lag
             }
             for celSpec in layerSpec.cels.sorted(by: { $0.frame < $1.frame }) {
-                var strokes: [TwoDStroke] = []
-                var fills: [TwoDFill] = []
+                var cel = TwoDCel(frame: celSpec.frame)
                 for shape in celSpec.shapes {
                     do {
                         let artwork = try shape.artwork(palette: palette)
-                        fills += artwork.fills
-                        strokes += artwork.strokes
+                        cel.appendArtwork(
+                            fills: artwork.fills, strokes: artwork.strokes,
+                            underLines: shape.underLines == true)
                     } catch let error as TwoDSceneBuilderError {
                         throw TwoDSceneBuilderError.invalid(
                             "layer \"\(layerSpec.name)\" frame \(celSpec.frame): \(error.errorDescription ?? "bad shape")"
                         )
                     }
                 }
-                let images = celSpec.images.map { image in
+                cel.images = celSpec.images.map { image in
                     TwoDRasterImage(
                         filePath: image.path,
                         position: TwoDPoint(image.x ?? 0, image.y ?? 0),
@@ -1392,7 +1396,6 @@ public enum TwoDSceneBuilder {
                         opacity: image.opacity ?? 1
                     )
                 }
-                let cel = TwoDCel(frame: celSpec.frame, strokes: strokes, images: images, fills: fills)
                 guard document.setCel(cel, forLayer: document.layers[index].id) else {
                     throw TwoDSceneBuilderError.invalid(
                         "layer \"\(layerSpec.name)\" cel at frame \(celSpec.frame) could not be placed (check frames and image paths)"
@@ -1510,12 +1513,9 @@ extension TwoDAnimationDocument {
               hold - 1 <= TwoDAnimationDocument.maximumFrame - frame else {
             throw TwoDSceneBuilderError.invalid("frame + hold runs past the maximum timeline")
         }
-        var strokes: [TwoDStroke] = []
-        var fills: [TwoDFill] = []
-        for shape in shapes {
-            let artwork = try shape.artwork(palette: palette ?? self.palette)
-            fills += artwork.fills
-            strokes += artwork.strokes
+        let artwork = try shapes.map {
+            (paint: try $0.artwork(palette: palette ?? self.palette),
+             underLines: $0.underLines == true)
         }
 
         var copy = self
@@ -1525,38 +1525,33 @@ extension TwoDAnimationDocument {
             throw TwoDSceneBuilderError.invalid("frame + hold runs past the maximum timeline")
         }
         let existing = copy.layers[layerIndex].cel(exactlyAtFrame: frame)
-        let cel: TwoDCel
+        var cel = existing ?? TwoDCel(frame: frame)
         switch mode {
-        case .append:
-            cel = TwoDCel(
-                id: existing?.id ?? UUID(),
-                frame: frame,
-                strokes: (existing?.strokes ?? []) + strokes,
-                images: existing?.images ?? [],
-                fills: (existing?.fills ?? []) + fills,
-                maskFills: existing?.maskFills ?? [],
-                patches: existing?.patches ?? [],
-                role: existing?.role
-            )
-        case .replaceStrokes:
-            cel = TwoDCel(
-                id: existing?.id ?? UUID(),
-                frame: frame,
-                strokes: strokes,
-                images: existing?.images ?? [],
-                fills: fills,
-                maskFills: existing?.maskFills ?? [],
-                patches: existing?.patches ?? [],
-                role: existing?.role
-            )
+        case .append, .replaceStrokes:
+            break
         case .replaceCel:
-            cel = TwoDCel(frame: frame, strokes: strokes, fills: fills, role: existing?.role)
+            cel = TwoDCel(frame: frame, role: existing?.role)
+        }
+        if mode == .replaceStrokes {
+            // Start again from the first step; bucket fills keep theirs.
+            var fresh = TwoDCel(frame: frame)
+            for shape in artwork {
+                fresh.appendArtwork(fills: shape.paint.fills, strokes: shape.paint.strokes,
+                                    underLines: shape.underLines)
+            }
+            cel.fills = fresh.fills
+            cel.strokes = fresh.strokes
+        } else {
+            for shape in artwork {
+                cel.appendArtwork(fills: shape.paint.fills, strokes: shape.paint.strokes,
+                                  underLines: shape.underLines)
+            }
         }
         guard copy.setCel(cel, forLayer: id) else {
             throw TwoDSceneBuilderError.invalid("could not place cel at frame \(frame)")
         }
         try copy.validate()
         self = copy
-        return strokes.count + fills.count
+        return artwork.reduce(0) { $0 + $1.paint.fills.count + $1.paint.strokes.count }
     }
 }

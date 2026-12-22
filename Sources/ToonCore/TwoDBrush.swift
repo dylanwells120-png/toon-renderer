@@ -704,16 +704,17 @@ extension TwoDCel {
     /// Eyedropper: topmost stroke color near the point, else the
     /// topmost fill containing it, else nil (caller uses background).
     public func colorAt(_ point: TwoDPoint, tolerance: Float = 6) -> Vec4? {
+        let fill = fills.last { TwoDGeometry.pointInPolygon(point, $0.points) }
         for stroke in strokes.reversed() where !stroke.isEraser {
             let reach = max(stroke.width / 2, tolerance)
             if TwoDGeometry.distanceToPath(point, stroke.points) <= reach {
+                // A shape drawn later hides this line.
+                if let fill, (fill.paintGroup ?? 0) > (stroke.paintGroup ?? 0) {
+                    return fill.color
+                }
                 return stroke.color
             }
         }
-        for fill in fills.reversed()
-        where TwoDGeometry.pointInPolygon(point, fill.points) {
-            return fill.color
-        }
-        return nil
+        return fill?.color
     }
 }

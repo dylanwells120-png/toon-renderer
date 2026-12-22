@@ -1422,7 +1422,8 @@ public struct TwoDStudioSession: Sendable {
             throw TwoDSceneBuilderError.invalid(
                 "flood fill found no region at that point")
         }
-        guard document.addMaskFill(maskFill, onLayer: layerID, atFrame: frame)
+        guard document.addMaskFill(
+            maskFill, onLayer: layerID, atFrame: frame, seed: point)
         else {
             throw TwoDSceneBuilderError.invalid("could not add the fill to the cel")
         }

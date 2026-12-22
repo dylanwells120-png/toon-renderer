@@ -473,138 +473,140 @@ public enum TwoDLookMedia {
             // the cel shadow painted INSIDE the shape: the part of the
             // shape not covered by a copy shifted toward the light
             // (-shadeOffset). Everything respects clipPoints.
-            for fill in cel.fills {
-                if let gradient = fill.gradient {
-                    drawGradient(
-                        points: fill.points, gradient: gradient, opacity: opacity,
-                        clip: fill.clipPoints, look: look, map: map, context: context)
-                } else {
-                    drawPolygon(
-                        fill.points, color: look.graded(fill.color),
-                        opacity: opacity, clip: fill.clipPoints,
-                        map: map, context: context)
-                }
-                if let shade = fill.shadeColor {
-                    let lit = fill.points.map {
-                        TwoDPoint($0.x - fill.shadeOffset.x,
-                                  $0.y - fill.shadeOffset.y)
+            for paint in cel.paintGroups {
+                for fill in paint.fills {
+                    if let gradient = fill.gradient {
+                        drawGradient(
+                            points: fill.points, gradient: gradient, opacity: opacity,
+                            clip: fill.clipPoints, look: look, map: map, context: context)
+                    } else {
+                        drawPolygon(
+                            fill.points, color: look.graded(fill.color),
+                            opacity: opacity, clip: fill.clipPoints,
+                            map: map, context: context)
                     }
+                    if let shade = fill.shadeColor {
+                        let lit = fill.points.map {
+                            TwoDPoint($0.x - fill.shadeOffset.x,
+                                      $0.y - fill.shadeOffset.y)
+                        }
+                        context.saveGState()
+                        // One path holding both rings (addPolygonPath begins a
+                        // new path), so even-odd leaves shape minus lit copy.
+                        context.beginPath()
+                        for ring in [fill.points, lit] {
+                            guard let first = ring.first else { continue }
+                            context.move(to: map(first))
+                            for point in ring.dropFirst() { context.addLine(to: map(point)) }
+                            context.closePath()
+                        }
+                        context.clip(using: .evenOdd)
+                        drawPolygon(
+                            fill.points, color: look.graded(shade), opacity: opacity,
+                            clip: fill.clipPoints, map: map, context: context)
+                        context.restoreGState()
+                    }
+                }
+
+                // Flood-fill mask regions (bucket): shade colour over the whole
+                // region, then the main colour shifted toward the light and
+                // clipped to the region, leaving a shadow rim inside it.
+                for maskFill in paint.maskFills {
+                    guard let shade = maskFill.shadeColor else {
+                        drawMaskFill(maskFill, offset: .zero,
+                                     color: look.graded(maskFill.color), opacity: opacity,
+                                     map: map, context: context)
+                        continue
+                    }
+                    drawMaskFill(maskFill, offset: .zero,
+                                 color: look.graded(shade), opacity: opacity,
+                                 map: map, context: context)
                     context.saveGState()
-                    // One path holding both rings (addPolygonPath begins a
-                    // new path), so even-odd leaves shape minus lit copy.
                     context.beginPath()
-                    for ring in [fill.points, lit] {
-                        guard let first = ring.first else { continue }
-                        context.move(to: map(first))
-                        for point in ring.dropFirst() { context.addLine(to: map(point)) }
+                    for rect in maskFill.rects(offset: .zero) {
+                        context.move(to: map(TwoDPoint(rect.x, rect.y)))
+                        context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y)))
+                        context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y + rect.height)))
+                        context.addLine(to: map(TwoDPoint(rect.x, rect.y + rect.height)))
                         context.closePath()
                     }
-                    context.clip(using: .evenOdd)
-                    drawPolygon(
-                        fill.points, color: look.graded(shade), opacity: opacity,
-                        clip: fill.clipPoints, map: map, context: context)
-                    context.restoreGState()
-                }
-            }
-
-            // Flood-fill mask regions (bucket): shade colour over the whole
-            // region, then the main colour shifted toward the light and
-            // clipped to the region, leaving a shadow rim inside it.
-            for maskFill in cel.maskFills {
-                guard let shade = maskFill.shadeColor else {
-                    drawMaskFill(maskFill, offset: .zero,
+                    context.clip()
+                    drawMaskFill(maskFill,
+                                 offset: TwoDPoint(-maskFill.shadeOffset.x, -maskFill.shadeOffset.y),
                                  color: look.graded(maskFill.color), opacity: opacity,
                                  map: map, context: context)
-                    continue
-                }
-                drawMaskFill(maskFill, offset: .zero,
-                             color: look.graded(shade), opacity: opacity,
-                             map: map, context: context)
-                context.saveGState()
-                context.beginPath()
-                for rect in maskFill.rects(offset: .zero) {
-                    context.move(to: map(TwoDPoint(rect.x, rect.y)))
-                    context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y)))
-                    context.addLine(to: map(TwoDPoint(rect.x + rect.width, rect.y + rect.height)))
-                    context.addLine(to: map(TwoDPoint(rect.x, rect.y + rect.height)))
-                    context.closePath()
-                }
-                context.clip()
-                drawMaskFill(maskFill,
-                             offset: TwoDPoint(-maskFill.shadeOffset.x, -maskFill.shadeOffset.y),
-                             color: look.graded(maskFill.color), opacity: opacity,
-                             map: map, context: context)
-                context.restoreGState()
-            }
-
-            // Smudge patches over fills, under ink.
-            for patch in cel.patches {
-                drawPatch(patch, opacity: opacity, map: map, context: context)
-            }
-
-            // Ink strokes on top. Brush strokes stamp the same dabs
-            // the canvas draws (shared core math in TwoDBrush.swift).
-            // Plain strokes with per-point pressures become tapered
-            // ribbon polygons. Stroke clipPoints clips every stroke type.
-            for stroke in cel.strokes where !stroke.points.isEmpty {
-                let color = look.graded(stroke.color)
-                context.saveGState()
-                if let clip = stroke.clipPoints {
-                    addPolygonPath(clip, map: map, context: context)
-                    context.clip()
-                }
-                if stroke.brush != nil {
-                    if stroke.isEraser {
-                        context.setBlendMode(.destinationOut)
-                    }
-                    for dab in stroke.brushDabs() {
-                        let center = map(dab.center)
-                        let radius = max(CGFloat(dab.radius) * unit, 0.4)
-                        let alpha = CGFloat(dab.alpha * color.w) * opacity
-                        let rings: [(CGFloat, CGFloat)] = dab.hardness > 0.85
-                            ? [(1, 1)]
-                            : [(1, (1 - CGFloat(dab.hardness)) * 0.45),
-                               (0.7, 0.75), (0.42, 1)]
-                        for (ringScale, ringAlpha) in rings {
-                            let r = radius * ringScale
-                            context.setFillColor(
-                                red: CGFloat(color.x), green: CGFloat(color.y),
-                                blue: CGFloat(color.z),
-                                alpha: alpha * ringAlpha)
-                            context.fillEllipse(in: CGRect(
-                                x: center.x - r, y: center.y - r,
-                                width: r * 2, height: r * 2))
-                        }
-                    }
                     context.restoreGState()
-                    continue
                 }
-                if let ribbon = stroke.variableWidthPolygon() {
-                    context.setFillColor(
+
+                // Smudge patches over fills, under ink.
+                for patch in paint.patches {
+                    drawPatch(patch, opacity: opacity, map: map, context: context)
+                }
+
+                // Ink strokes on top. Brush strokes stamp the same dabs
+                // the canvas draws (shared core math in TwoDBrush.swift).
+                // Plain strokes with per-point pressures become tapered
+                // ribbon polygons. Stroke clipPoints clips every stroke type.
+                for stroke in paint.strokes where !stroke.points.isEmpty {
+                    let color = look.graded(stroke.color)
+                    context.saveGState()
+                    if let clip = stroke.clipPoints {
+                        addPolygonPath(clip, map: map, context: context)
+                        context.clip()
+                    }
+                    if stroke.brush != nil {
+                        if stroke.isEraser {
+                            context.setBlendMode(.destinationOut)
+                        }
+                        for dab in stroke.brushDabs() {
+                            let center = map(dab.center)
+                            let radius = max(CGFloat(dab.radius) * unit, 0.4)
+                            let alpha = CGFloat(dab.alpha * color.w) * opacity
+                            let rings: [(CGFloat, CGFloat)] = dab.hardness > 0.85
+                                ? [(1, 1)]
+                                : [(1, (1 - CGFloat(dab.hardness)) * 0.45),
+                                   (0.7, 0.75), (0.42, 1)]
+                            for (ringScale, ringAlpha) in rings {
+                                let r = radius * ringScale
+                                context.setFillColor(
+                                    red: CGFloat(color.x), green: CGFloat(color.y),
+                                    blue: CGFloat(color.z),
+                                    alpha: alpha * ringAlpha)
+                                context.fillEllipse(in: CGRect(
+                                    x: center.x - r, y: center.y - r,
+                                    width: r * 2, height: r * 2))
+                            }
+                        }
+                        context.restoreGState()
+                        continue
+                    }
+                    if let ribbon = stroke.variableWidthPolygon() {
+                        context.setFillColor(
+                            red: CGFloat(color.x), green: CGFloat(color.y),
+                            blue: CGFloat(color.z),
+                            alpha: CGFloat(color.w) * opacity)
+                        addPolygonPath(ribbon, map: map, context: context)
+                        context.fillPath()
+                        context.restoreGState()
+                        continue
+                    }
+                    context.setStrokeColor(
                         red: CGFloat(color.x), green: CGFloat(color.y),
                         blue: CGFloat(color.z),
                         alpha: CGFloat(color.w) * opacity)
-                    addPolygonPath(ribbon, map: map, context: context)
-                    context.fillPath()
-                    context.restoreGState()
-                    continue
-                }
-                context.setStrokeColor(
-                    red: CGFloat(color.x), green: CGFloat(color.y),
-                    blue: CGFloat(color.z),
-                    alpha: CGFloat(color.w) * opacity)
-                context.setLineWidth(max(CGFloat(stroke.width) * unit, 0.5))
-                context.beginPath()
-                context.move(to: map(stroke.points[0]))
-                if stroke.points.count == 1 {
-                    context.addLine(to: map(stroke.points[0]))
-                } else {
-                    for point in stroke.points.dropFirst() {
-                        context.addLine(to: map(point))
+                    context.setLineWidth(max(CGFloat(stroke.width) * unit, 0.5))
+                    context.beginPath()
+                    context.move(to: map(stroke.points[0]))
+                    if stroke.points.count == 1 {
+                        context.addLine(to: map(stroke.points[0]))
+                    } else {
+                        for point in stroke.points.dropFirst() {
+                            context.addLine(to: map(point))
+                        }
                     }
+                    context.strokePath()
+                    context.restoreGState()
                 }
-                context.strokePath()
-                context.restoreGState()
             }
             context.endTransparencyLayer()
         }
