@@ -154,6 +154,25 @@ export. MCP: `studio_2d_shaders_get`, `studio_2d_shader_add`,
 Metal: `Sources/ToonMetal/TwoDShaders.swift`, window:
 `Sources/ToonRenderer/ShadersWindow.swift`.
 
+### Shader editor (0.43.0)
+
+The Shaders window also has six shaders built from the Kestrel engine's code:
+**Kestrel Sky**, **Water**, **Underwater**, **Snow**, **Film Grade** and
+**Texture** (any of the 78 library textures on your art). Add one, or pick
+**New Shader…**, then press **Edit Shader…** to change how it works.
+
+The editor shows the Metal code beside a live preview, the sliders and a guide
+to what a shader can use. Code that works goes straight into the scene. A
+mistake is marked with its line number and the last working version stays in
+the scene. **Start From** loads an example, and **Open…** and **Save As…** move
+shaders between scenes. The code is saved inside the scene file, and AI tools
+can write it with `source` in `studio_2d_shader_add` and
+`studio_2d_shader_update`.
+
+Core: `Sources/ToonCore/TwoDCustomShader.swift`, Metal:
+`Sources/ToonMetal/CustomShaders.swift`, window:
+`Sources/ToonRenderer/ShaderEditorWindow.swift`.
+
 ### Collapsible 2D audio panel + Stop (0.33.0)
 
 The 2D Audio panel below the exposure sheet can be hidden and shown again

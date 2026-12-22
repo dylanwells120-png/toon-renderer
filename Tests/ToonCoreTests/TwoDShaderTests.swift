@@ -299,7 +299,7 @@ final class TwoDShaderTests: XCTestCase {
         let get = try XCTUnwrap(session.execute(
             tool: "studio_2d_shaders_get", arguments: [:]) as? [String: Any])
         XCTAssertEqual((get["available_kinds"] as? [[String: Any]])?.count,
-                       TwoDShaderKind.allCases.count)
+                       TwoDStudioSession.shaderKindNames.count)
 
         // Clear and errors.
         let cleared = try XCTUnwrap(session.execute(

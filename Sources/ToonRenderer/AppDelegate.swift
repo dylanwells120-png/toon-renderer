@@ -174,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         StudioTheme.applyToApp()
+        TwoDShaderPipeline.installChecker()
         StudioWorkspace.ensureFolders()
         // Opening a scene file or passing --glb goes straight to the 3D
         // window. A normal launch opens the 2D studio; the hidden 3D window

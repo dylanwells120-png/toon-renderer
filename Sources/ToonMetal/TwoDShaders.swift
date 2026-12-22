@@ -90,17 +90,19 @@ public enum TwoDShaderPipeline {
     public static func applyShaderStack(
         _ stack: [TwoDShaderEntry],
         to image: CGImage,
-        frame: Int = 0
+        frame: Int = 0,
+        fps: Double = 24
     ) -> CGImage {
         let enabled = stack.filter(\.isEnabled)
         guard !enabled.isEmpty else { return image }
-        return apply(enabled, to: image, frame: frame) ?? image
+        return apply(enabled, to: image, frame: frame, fps: fps) ?? image
     }
 
     static func apply(
         _ entries: [TwoDShaderEntry],
         to image: CGImage,
-        frame: Int
+        frame: Int,
+        fps: Double = 24
     ) -> CGImage? {
         let width = image.width
         let height = image.height
@@ -142,7 +144,18 @@ public enum TwoDShaderPipeline {
 
         var source = textureA
         var destination = textureB
+        var problem: String?
         for entry in entries where entry.isEnabled {
+            var pipeline = resources.pipeline
+            if entry.kind == .custom {
+                switch CustomShaders.compile(entry.source, device: resources.device) {
+                case .success(let custom): pipeline = custom
+                case .failure(let error):
+                    // A broken shader leaves the art as it was.
+                    problem = "\(entry.displayName) is not applied. \(error.message)"
+                    continue
+                }
+            }
             let parameters = entry.parameters
             var uniforms = Uniforms(
                 kind: entry.kind.metalIndex,
@@ -158,13 +171,18 @@ public enum TwoDShaderPipeline {
             guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
                 return nil
             }
-            encoder.setComputePipelineState(resources.pipeline)
+            encoder.setComputePipelineState(pipeline)
             encoder.setTexture(source, index: 0)
             encoder.setTexture(destination, index: 1)
             encoder.setBytes(
                 &uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            let threadWidth = resources.pipeline.threadExecutionWidth
-            let threadHeight = max(resources.pipeline.maxTotalThreadsPerThreadgroup / threadWidth, 1)
+            if entry.kind == .custom {
+                CustomShaders.bind(
+                    entry, time: Float(Double(max(frame, 0)) / max(fps, 1)),
+                    device: resources.device, to: encoder)
+            }
+            let threadWidth = pipeline.threadExecutionWidth
+            let threadHeight = max(pipeline.maxTotalThreadsPerThreadgroup / threadWidth, 1)
             let threadsPerGroup = MTLSize(
                 width: threadWidth, height: threadHeight, depth: 1)
             let groups = MTLSize(
@@ -185,6 +203,7 @@ public enum TwoDShaderPipeline {
             recordError("Shader render failed: \(commandBuffer.error?.localizedDescription ?? "unknown Metal error")")
             return nil
         }
+        lock.lock(); storedLastError = problem; lock.unlock()
 
         var output = [UInt8](repeating: 0, count: rowBytes * height)
         output.withUnsafeMutableBytes { raw in
@@ -204,6 +223,27 @@ public enum TwoDShaderPipeline {
                 rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false,
             intent: .defaultIntent)
+    }
+
+    /// Lets the 2D tools refuse shader code that does not compile.
+    public static func installChecker() {
+        TwoDStudioSession.shaderChecker = { source in
+            problem(in: source).map { problem in
+                (problem.line.map { "line \($0): " } ?? "") + problem.message
+            }
+        }
+    }
+
+    /// What is wrong with custom shader code, or nil when it compiles.
+    public static func problem(in source: String) -> TwoDShaderProblem? {
+        if let message = TwoDShaderEntry.sourceProblem(source) {
+            return TwoDShaderProblem(line: nil, message: message)
+        }
+        guard let device = resources()?.device else {
+            return TwoDShaderProblem(line: nil, message: "Metal is not available on this Mac.")
+        }
+        if case .failure(let error) = CustomShaders.compile(source, device: device) { return error }
+        return nil
     }
 
     /// Metal Shading Language source for the 2D shader stack.

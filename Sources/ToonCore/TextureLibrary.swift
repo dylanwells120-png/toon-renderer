@@ -14,6 +14,15 @@ public struct LibraryTexture: Codable, Equatable, Sendable, Identifiable {
     public var tintColor: Vec3 {
         tint.count == 3 ? Vec3(tint[0], tint[1], tint[2]) : Vec3(1, 1, 1)
     }
+
+    /// `tintColor` for 2D art, which is drawn in display (sRGB) colors.
+    public var displayTint: Vec4 {
+        func encode(_ c: Float) -> Float {
+            min(max(c <= 0.0031308 ? c * 12.92 : 1.055 * Float(pow(Double(c), 1 / 2.4)) - 0.055, 0), 1)
+        }
+        let c = tintColor
+        return Vec4(encode(c.x), encode(c.y), encode(c.z), 1)
+    }
 }
 
 /// The surface and fabric textures that come with the app.

@@ -50,6 +50,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var targetIsLayer = false
     private var selectedShaderID: UUID?
     private var isUpdatingControls = false
+    private static let newShaderTitle = "New Shader…"
+    private let texturePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Shown for custom shaders only.
+    private var customViews: [NSView] = []
+    private let editor = ShaderEditorWindow()
     private var gestureBase: TwoDAnimationDocument?
     private var gestureTimer: Timer?
     private let imageCache = TwoDImageCache()
@@ -160,7 +165,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         // Stack editor
         StudioTheme.stylePopup(kindPopup)
         kindPopup.removeAllItems()
-        kindPopup.addItems(withTitles: TwoDShaderKind.allCases.map(\.displayName))
+        kindPopup.addItems(withTitles: TwoDShaderKind.builtIn.map(\.displayName))
+        kindPopup.menu?.addItem(.separator())
+        kindPopup.addItems(withTitles: TwoDShaderTemplate.kestrel.map(\.name))
+        kindPopup.menu?.addItem(.separator())
+        kindPopup.addItem(withTitle: Self.newShaderTitle)
         kindPopup.selectItem(at: 0)
         kindPopup.toolTip = "Shader to add to the current stack"
 
@@ -259,6 +268,18 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 StudioTheme.fieldLabel(title), slider, value,
             ]))
         }
+        TextureMenu.fill(texturePopup, leading: [("None", "")])
+        StudioTheme.stylePopup(texturePopup)
+        texturePopup.target = self
+        texturePopup.action = #selector(textureChanged)
+        texturePopup.setAccessibilityLabel("Texture")
+        let textureRow = StudioTheme.row([StudioTheme.fieldLabel("Texture"), texturePopup])
+        let editButton = ThemedButton(title: "Edit Shader…", target: self, action: #selector(editShader))
+        StudioTheme.style(editButton, as: .secondary)
+        editButton.toolTip = "Open this shader's code in the shader editor"
+        detailStack.addArrangedSubview(textureRow)
+        detailStack.addArrangedSubview(editButton)
+        customViews = [textureRow, editButton]
         colorWell.color = .black
         colorWell.target = self
         colorWell.action = #selector(colorChanged)
@@ -285,7 +306,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        let content = NSView()
+        let content = TopDownView()
         content.wantsLayer = true
         content.layer?.backgroundColor = StudioTheme.background.cgColor
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -299,6 +320,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
         window.contentView = scroll
+    }
+
+    /// Opens scrolled to the top instead of the bottom.
+    private final class TopDownView: NSView {
+        override var isFlipped: Bool { true }
     }
 
     // MARK: Refresh
@@ -343,6 +369,11 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         emptyLabel.isHidden = !stack.isEmpty
 
+        let custom = stack.first { $0.id == selectedShaderID && $0.kind == .custom }
+        for view in customViews { view.isHidden = custom == nil }
+        if let custom { TextureMenu.select(custom.texture ?? "", in: texturePopup) }
+        editor.refresh()
+
         let empty = stack.isEmpty
         enableCheckbox.isEnabled = !empty
         colorWell.isEnabled = !empty
@@ -357,8 +388,8 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
         if let id = selectedShaderID,
            let entry = stack.first(where: { $0.id == id }) {
-            detailTitle.stringValue = "\(selectedIndex.map { $0 + 1 } ?? 1). \(entry.kind.displayName)"
-            detailSummary.stringValue = entry.kind.summary
+            detailTitle.stringValue = "\(selectedIndex.map { $0 + 1 } ?? 1). \(entry.displayName)"
+            detailSummary.stringValue = entry.summary
             enableCheckbox.state = entry.isEnabled ? .on : .off
             for entrySlider in sliders {
                 let slider = entrySlider.slider
@@ -466,7 +497,7 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             checkbox.toolTip = entry.isEnabled ? "Disable this shader" : "Enable this shader"
             return checkbox
         }
-        let label = NSTextField(labelWithString: "\(row + 1). \(entry.kind.displayName)")
+        let label = NSTextField(labelWithString: "\(row + 1). \(entry.displayName)")
         label.font = StudioTheme.bodyFont
         label.textColor = entry.isEnabled ? StudioTheme.textPrimary : StudioTheme.textTertiary
         label.lineBreakMode = .byTruncatingTail
@@ -494,12 +525,16 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     @objc private func addShader() {
         guard let context = context() else { return }
-        let kinds = TwoDShaderKind.allCases
-        let index = min(max(kindPopup.indexOfSelectedItem, 0), kinds.count - 1)
-        let kind = kinds[index]
+        let title = kindPopup.titleOfSelectedItem ?? ""
+        let isNew = title == Self.newShaderTitle
+        let template = isNew ? TwoDShaderTemplate.starter
+            : TwoDShaderTemplate.kestrel.first { $0.name == title }
+        guard let entry = template?.makeEntry()
+            ?? TwoDShaderKind.builtIn.first(where: { $0.displayName == title }).map({ TwoDShaderEntry(kind: $0) })
+        else { return }
         var document = context.document
         let layerID = targetLayerID(context)
-        guard let id = document.addShader(kind, forLayer: layerID) else {
+        guard let id = document.addShader(entry, forLayer: layerID) else {
             statusLabel.stringValue =
                 "Could not add shader — the stack is full (\(TwoDAnimationDocument.maximumShaderCount) max) or the layer is gone."
             statusLabel.isHidden = false
@@ -508,6 +543,32 @@ final class ShadersWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         selectedShaderID = id
         commit(document, context: context, coalesce: false)
         refresh()
+        if isNew { editShader() }
+    }
+
+    @objc private func textureChanged() {
+        guard let context = context(), let id = selectedShaderID,
+              let choice = TextureMenu.selection(in: texturePopup) else { return }
+        var document = context.document
+        guard document.updateShader(id: id, forLayer: targetLayerID(context), {
+            $0.setTexture(choice)
+        }) else { return }
+        commit(document, context: context, coalesce: false)
+        refresh()
+    }
+
+    @objc private func editShader() {
+        guard let context = context(), let id = selectedShaderID else { return }
+        let layerID = targetLayerID(context)
+        editor.contextProvider = { [weak self] in self?.context() }
+        editor.applyChange = { [weak self] coalesce, change in
+            guard let self, let context = self.context() else { return }
+            var document = context.document
+            guard document.updateShader(id: id, forLayer: layerID, change) else { return }
+            self.commit(document, context: context, coalesce: coalesce)
+            self.refresh()
+        }
+        editor.show(shaderID: id, layerID: layerID)
     }
 
     @objc private func applyPreset() {
