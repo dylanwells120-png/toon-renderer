@@ -923,8 +923,9 @@ ToonRenderer --out <file.png> [options]  Render one frame to PNG and exit
 --fps <n>             timeline frame rate (default: 24)
 --start-frame <n>     first frame of the timeline (default: 0)
 --end-frame <n>       last frame of the timeline (default: 23)
---style <clay|toon>   clay = Sakerton claymation look (default)
+--style <name>        clay = Sakerton claymation look (default)
                       toon = cel shading + ink outlines
+                      realistic = sun, sky and reflections
 --step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
                       1 = on ones for hero close-ups (default: 2)
 --step-offset <n>     shift the hold pattern by n frames (default: 0)
@@ -1044,9 +1045,24 @@ swift run ToonRenderer --glb samples/toon_sample_blender.glb --style toon
 The **Lighting** tab exposes clay environment sky/ground colors, ambient fill,
 and shadow strength/softness. In the **Scene** tab, select a light to set its
 enabled state, color, intensity, position (point) or direction (directional),
-and active key role. Up to four point lights affect either render style; the
-active directional light drives toon shading and the clay key. Environment fill
-and soft shadows apply to Clay mode only.
+and active key role. Up to four point lights affect every render style; the
+active directional light drives toon shading, the clay key and the realistic
+sun. Soft shadows apply to the clay and realistic styles.
+
+## Textures, snow, water and the realistic look
+
+The style tab picks the look and edits the materials:
+
+- **Realistic** lights the scene with the Kestrel engine's shaders: metal and
+  rough surfaces, a sky with moving clouds, and a filmic finish. The active
+  directional light is the sun, so turning it changes the time of day.
+- **Texture** puts one of 78 ground, rock, building, nature and fabric
+  textures on a material in any style. They need no UV map. Imported models
+  keep their own pictures until you pick something else.
+- **Effect** adds snow on the parts that face up, or turns a surface into
+  moving water.
+
+The textures live in `library/textures`; `LICENCE.md` there names every source.
 
 ## Episode projects
 

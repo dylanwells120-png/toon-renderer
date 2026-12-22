@@ -174,6 +174,8 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
         switch tool {
         case "studio_guide":
             return try SceneEditTools.guide(topic: arguments["topic"] as? String)
+        case "studio_list_textures":
+            return SceneEditTools.listTextures(arguments)
         case "studio_list_library":
             return SceneEditTools.library(
                 folders: PropLibrary.defaultFolders(sceneURL: documentURL),
@@ -505,7 +507,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
             width: evaluated.width,
             height: evaluated.height,
             to: outputURL,
-            settings: evaluated.renderSettings
+            settings: evaluated.renderSettings(atFrame: timeline.steppedCurrentFrame)
         )
         return ["frame": frame, "output_path": outputURL.path]
     }
@@ -569,7 +571,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                     let firstScene = firstDocument.makeScene(base: base)
                     let exporter = try FrameSequenceExporter(
                         scene: firstScene,
-                        settings: firstDocument.renderSettings
+                        settings: firstDocument.renderSettings(atFrame: timeline.steppedCurrentFrame)
                     )
                     let animator = StopMotionAnimator(enabled: shot.document.animationEnabled)
                     let shotDirectory = outputRoot.appendingPathComponent(
@@ -596,7 +598,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                                 width: evaluated.width,
                                 height: evaluated.height,
                                 to: outputURL,
-                                settings: evaluated.renderSettings,
+                                settings: evaluated.renderSettings(atFrame: poseFrame),
                                 updateMeshes: !evaluated.sceneCharacters.isEmpty
                                     || evaluated.objects.contains {
                                         !($0.rigging?.poseKeyframes ?? []).isEmpty

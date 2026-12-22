@@ -90,7 +90,7 @@ public enum MovieFrameRenderer {
             let firstScene = firstEvaluated.makeScene(base: baseScene)
             let exporter = try FrameSequenceExporter(
                 scene: firstScene,
-                settings: firstEvaluated.renderSettings
+                settings: firstEvaluated.renderSettings(atFrame: sceneTimeline.steppedCurrentFrame)
             )
             let animator = StopMotionAnimator(
                 enabled: animationEnabled && document.animationEnabled
@@ -126,7 +126,7 @@ public enum MovieFrameRenderer {
                         width: outputWidth ?? evaluated.width,
                         height: outputHeight ?? evaluated.height,
                         to: outputURL,
-                        settings: evaluated.renderSettings,
+                        settings: evaluated.renderSettings(atFrame: poseFrame),
                         updateMeshes: !evaluated.sceneCharacters.isEmpty
                             || evaluated.objects.contains {
                                 !($0.rigging?.poseKeyframes ?? []).isEmpty

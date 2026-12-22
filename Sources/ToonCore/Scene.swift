@@ -33,20 +33,75 @@ public struct AABB: Equatable, Sendable {
     }
 }
 
+/// Something that lies over a material, from the Kestrel engine's shaders.
+public enum SurfaceEffect: String, CaseIterable, Codable, Sendable {
+    /// Snow settles on the parts that face up.
+    case snow
+    /// Moving waves with foam and reflections.
+    case water
+}
+
+/// What a material looked like before a library texture recolored it.
+public struct MaterialFinish: Equatable, Sendable, Codable {
+    public var baseColor: Vec4
+    public var roughness: Float
+    public var metallic: Float?
+}
+
 /// A surface material. Colors are linear RGB, as glTF stores them.
 public struct Material: Equatable, Sendable, Codable {
+    /// `texture` value that hides the model's own pictures.
+    public static let noTexture = "none"
+
     public var name: String
     public var baseColor: Vec4
     /// glTF `roughnessFactor`. The clay default is 0.62 (MAT_Sakerton_Clay).
     public var roughness: Float
     /// glTF `emissiveFactor` (linear RGB). Used for lamp glow and eyes.
     public var emissive: Vec3
+    /// 0 = not metal, 1 = metal. nil means 0. Used by the realistic look.
+    public var metallic: Float?
+    /// nil shows the model's own pictures, `noTexture` shows none, and any
+    /// other value is the id of a library texture.
+    public var texture: String?
+    /// Size of the library texture or of the waves; nil means 1.
+    public var textureScale: Float?
+    public var effect: SurfaceEffect?
+    /// How much of `effect` to show, 0...1; nil means 0.6.
+    public var effectAmount: Float?
+    /// Kept while a library texture is shown, to return to afterwards.
+    public var ownFinish: MaterialFinish?
 
     public init(name: String, baseColor: Vec4, roughness: Float = 0.62, emissive: Vec3 = .zero) {
         self.name = name
         self.baseColor = baseColor
         self.roughness = roughness
         self.emissive = emissive
+    }
+
+    /// Goes back to the model's own pictures, or to none, in the colors the
+    /// material had before a library texture.
+    public mutating func removeLibraryTexture(showingModelPictures: Bool) {
+        texture = showingModelPictures ? nil : Self.noTexture
+        guard let own = ownFinish else { return }
+        baseColor = own.baseColor
+        roughness = own.roughness
+        metallic = own.metallic
+        ownFinish = nil
+    }
+
+    /// Shows a library texture in its usual colors. Does nothing when it is
+    /// already shown, so a color chosen for it stays.
+    public mutating func apply(_ libraryTexture: LibraryTexture) {
+        guard texture != libraryTexture.id else { return }
+        if ownFinish == nil {
+            ownFinish = MaterialFinish(baseColor: baseColor, roughness: roughness, metallic: metallic)
+        }
+        texture = libraryTexture.id
+        let tint = libraryTexture.tintColor
+        baseColor = Vec4(tint.x, tint.y, tint.z, baseColor.w)
+        roughness = 1
+        metallic = nil
     }
 }
 
@@ -100,6 +155,10 @@ public struct MeshPrimitive: Equatable, Sendable {
     public var uvs: [SIMD2<Float>]
     /// Pictures the model wraps around this part.
     public var maps: SurfaceMaps?
+    /// Positions and normals before posing, so library textures stay put on
+    /// a character that moves. nil means the mesh is not posed.
+    public var restPositions: [Vec3]?
+    public var restNormals: [Vec3]?
 
     public init(
         name: String,

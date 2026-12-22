@@ -81,7 +81,7 @@ extension StudioMCPServer {
         ),
         tool(
             "studio_edit_material",
-            "Change a material's color, roughness or glow. Pass material (name) or index.",
+            "Change a material's color, roughness, metal, glow, texture or surface effect. Pass material (name) or index. texture takes an id from studio_list_textures (cobblestone, denim_blue, marble, ...) and sets the texture's usual color; pass color too for another one. effect=snow gathers snow on parts that face up; effect=water turns the surface into moving waves. Metal, reflections and snow glints show best with the realistic style.",
             properties: [
                 "material": property("string", "Material name."),
                 "index": property("integer", "Material index from studio_list_scene."),
@@ -89,14 +89,24 @@ extension StudioMCPServer {
                 "color": colorProperty("Base color."),
                 "roughness": property("number", "0 (shiny) to 1 (matte)."),
                 "emissive": colorProperty("Glow color; black for none."),
+                "metallic": property("number", "0 (not metal) to 1 (metal). Shown by the realistic style."),
+                "texture": property("string", "Library texture id or name, \"model\" for the model's own pictures, or \"none\"."),
+                "texture_scale": property("number", "Size of the texture or waves (default 1)."),
+                "effect": enumeration(["none", "snow", "water"]),
+                "effect_amount": property("number", "Snow cover or foam, 0...1 (default 0.6)."),
             ],
             destructive: true
         ),
         tool(
+            "studio_list_textures",
+            "List the library textures (ground, rock, buildings, nature, fabrics) for studio_edit_material, with id, name, category and the size of one repeat.",
+            properties: ["category": property("string", "Only categories containing this text, e.g. fabric.")]
+        ),
+        tool(
             "studio_set_render_settings",
-            "Set render style, size, depth of field and the clay/toon look. studio_list_scene shows the clay and toon field names.",
+            "Set render style, size, depth of field and the clay/toon look or sky. realistic lights the scene with a real sun and sky (the key light is the sun). studio_list_scene shows the clay, toon and sky field names.",
             properties: [
-                "style": enumeration(["clay", "toon"]),
+                "style": enumeration(["clay", "toon", "realistic"]),
                 "width": property("integer", "Render width in pixels."),
                 "height": property("integer", "Render height in pixels."),
                 "dof_enabled": property("boolean", "Depth of field."),
@@ -104,6 +114,7 @@ extension StudioMCPServer {
                 "animation_enabled": property("boolean", "Built-in idle motion."),
                 "clay": objectProperty("Clay fields to change; the others keep their values."),
                 "toon": objectProperty("Toon fields to change; the others keep their values."),
+                "sky": objectProperty("Sky of the realistic style: is_visible, cloud_coverage 0...1, cloud_speed 0...0.5, haze 1...10."),
             ],
             destructive: true
         ),

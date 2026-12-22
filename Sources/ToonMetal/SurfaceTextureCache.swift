@@ -20,14 +20,20 @@ final class SurfaceTextureCache {
     private struct Entry {
         let image: EncodedImage
         let texture: MTLTexture?
+        var lastFrame: Int
+        var bytes: Int { texture?.allocatedSize ?? 0 }
     }
 
+    /// Pictures no longer on screen are dropped past this many bytes.
+    private let budget: Int
+    private var frame = 0
     private static let maximumSize = 4096
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private var entries: [Key: Entry] = [:]
 
-    init(device: MTLDevice) throws {
+    init(device: MTLDevice, budget: Int = 400_000_000) throws {
+        self.budget = budget
         self.device = device
         guard let queue = device.makeCommandQueue(),
               let white = Self.makeTexture(
@@ -41,10 +47,29 @@ final class SurfaceTextureCache {
     /// hold plain numbers.
     func texture(for image: EncodedImage, isColor: Bool) -> MTLTexture? {
         let key = Key(image: ObjectIdentifier(image), isColor: isColor)
-        if let entry = entries[key] { return entry.texture }
+        if let entry = entries[key] {
+            entries[key]?.lastFrame = frame
+            return entry.texture
+        }
         let texture = load(image, isColor: isColor)
-        entries[key] = Entry(image: image, texture: texture)
+        entries[key] = Entry(image: image, texture: texture, lastFrame: frame)
         return texture
+    }
+
+    var bytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
+
+    /// Call before drawing a frame. Drops the pictures unused for longest
+    /// until the rest fit, but never one that the last frame used.
+    func beginFrame() {
+        var total = bytes
+        if total > budget {
+            for (key, entry) in entries.sorted(by: { $0.value.lastFrame < $1.value.lastFrame })
+            where total > budget && entry.lastFrame < frame {
+                entries[key] = nil
+                total -= entry.bytes
+            }
+        }
+        frame += 1
     }
 
     private func load(_ image: EncodedImage, isColor: Bool) -> MTLTexture? {

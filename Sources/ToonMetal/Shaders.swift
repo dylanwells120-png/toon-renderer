@@ -14,14 +14,18 @@ import Foundation
 /// Struct layouts here must match `GPUVertex`, `FrameUniforms` and
 /// `ObjectUniforms` in MetalRenderer.swift.
 enum ToonShaders {
-    static let source = #"""
+    static let source = """
     #include <metal_stdlib>
     using namespace metal;
+
+    """ + KestrelShaders.source + #"""
 
     struct Vertex {
         float3 position;
         float3 normal;
         float2 uv;
+        float3 rest;
+        float3 restNormal;
     };
 
     struct FrameUniforms {
@@ -58,6 +62,8 @@ enum ToonShaders {
         float4 emissive;            // rgb = linear emissive color
         float4 maps;                // 1 when the picture is there: x = base color, y = normal, z = roughness/metal, w = emissive
         float4 mapParams;           // x = normal strength, y = alpha cutoff, z/w unused
+        float4 mapping;             // x = 1 for a library texture, y = repeats per unit, z = effect (1 snow, 2 water), w = effect amount
+        float4 stretch;             // xyz = size of the model's axes in the world, w = effect size
     };
 
     // ------------------------------------------------------------------
@@ -72,23 +78,30 @@ enum ToonShaders {
         sampler wrap [[sampler(1)]];
     };
 
-    float3 surface_base_color(float3 color, float2 uv, constant ObjectUniforms &object, SurfaceTextures maps)
-    {
-        if (object.maps.x < 0.5) { return color; }
-        float4 texel = maps.baseColor.sample(maps.wrap, uv);
-        if (texel.a * object.baseColor.a < object.mapParams.y) { discard_fragment(); }
-        return color * texel.rgb;
-    }
+    // What a fragment knows about its place on the model.
+    struct SurfacePoint {
+        float3 world;
+        float3 normal;              // unit, world space
+        float2 uv;
+        float3 rest;                // model space, before posing
+        float3 restNormal;
+    };
 
-    // Tilts N by the normal picture. The tangent frame comes from how the
+    struct Surface {
+        float3 base;
+        float3 normal;
+        float roughness;
+        float metallic;
+        float occlusion;
+        float3 emissive;
+        float snow;                 // 0...1 cover
+        float water;                // 1 = water surface
+    };
+
+    // Tilts N by a normal picture. The tangent frame comes from how the
     // position and uv change across the screen, so models need no tangents.
-    float3 surface_normal(float3 N, float3 worldPosition, float2 uv, constant ObjectUniforms &object, SurfaceTextures maps)
+    float3 surface_tilt(float3 N, float3 dp1, float3 dp2, float2 duv1, float2 duv2, float3 texel)
     {
-        float3 dp1 = dfdx(worldPosition), dp2 = dfdy(worldPosition);
-        float2 duv1 = dfdx(uv), duv2 = dfdy(uv);
-        if (object.maps.y < 0.5) { return N; }
-        float3 texel = maps.normal.sample(maps.wrap, uv).xyz * 2.0 - 1.0;
-        texel.xy *= object.mapParams.x;
         float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
         float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
         float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
@@ -96,8 +109,109 @@ enum ToonShaders {
         if (longest < 1e-20) { return N; }
         float scale = 1.0 / sqrt(longest);
         // v runs down the picture and green points up it.
-        float3 tilted = T * scale * texel.x - B * scale * texel.y + N * max(texel.z, 0.05);
-        return normalize(tilted);
+        return normalize(T * scale * texel.x - B * scale * texel.y + N * max(texel.z, 0.05));
+    }
+
+    // Reads the material at a point: the model's pictures by uv, or a library
+    // texture projected from three sides, then snow or water on top.
+    Surface surface_sample(SurfacePoint p, constant ObjectUniforms &object, SurfaceTextures maps,
+                           constant FrameConstants &kestrel, constant WaterWaveGPU *waves)
+    {
+        Surface s;
+        s.base = object.baseColor.rgb;
+        s.normal = p.normal;
+        s.roughness = object.materialParams.x;
+        s.metallic = object.materialParams.y;
+        s.occlusion = 1.0;
+        s.emissive = object.emissive.rgb;
+        s.snow = 0.0;
+        s.water = 0.0;
+
+        if (object.mapping.x > 0.5) {
+            float3 q = p.rest * object.stretch.xyz * object.mapping.y;
+            float3 w = pow(abs(normalize(p.restNormal)), float3(4.0));
+            w /= max(w.x + w.y + w.z, 1e-5);
+            float2 ux = float2(q.z, -q.y), uy = q.xz, uz = float2(q.x, -q.y);
+            if (object.maps.x > 0.5) {
+                s.base *= maps.baseColor.sample(maps.wrap, ux).rgb * w.x
+                    + maps.baseColor.sample(maps.wrap, uy).rgb * w.y
+                    + maps.baseColor.sample(maps.wrap, uz).rgb * w.z;
+            }
+            if (object.maps.y > 0.5) {
+                float2 tx = maps.normal.sample(maps.wrap, ux).xy * 2.0 - 1.0;
+                float2 ty = maps.normal.sample(maps.wrap, uy).xy * 2.0 - 1.0;
+                float2 tz = maps.normal.sample(maps.wrap, uz).xy * 2.0 - 1.0;
+                float3 tilt = float3(0.0, tx.y, tx.x) * w.x + float3(ty.x, 0.0, -ty.y) * w.y
+                    + float3(tz.x, tz.y, 0.0) * w.z;
+                float3 turned = (object.model * float4(tilt / max(object.stretch.xyz, 1e-6), 0.0)).xyz;
+                s.normal = normalize(s.normal + turned * object.mapParams.x);
+            }
+            if (object.maps.z > 0.5) {
+                float2 arm = maps.metallicRoughness.sample(maps.wrap, ux).rg * w.x
+                    + maps.metallicRoughness.sample(maps.wrap, uy).rg * w.y
+                    + maps.metallicRoughness.sample(maps.wrap, uz).rg * w.z;
+                s.occlusion = arm.x;
+                s.roughness *= arm.y;
+            }
+        } else {
+            float3 dp1 = dfdx(p.world), dp2 = dfdy(p.world);
+            float2 duv1 = dfdx(p.uv), duv2 = dfdy(p.uv);
+            if (object.maps.x > 0.5) {
+                float4 texel = maps.baseColor.sample(maps.wrap, p.uv);
+                if (texel.a * object.baseColor.a < object.mapParams.y) { discard_fragment(); }
+                s.base *= texel.rgb;
+            }
+            if (object.maps.y > 0.5) {
+                float3 texel = maps.normal.sample(maps.wrap, p.uv).xyz * 2.0 - 1.0;
+                texel.xy *= object.mapParams.x;
+                s.normal = surface_tilt(p.normal, dp1, dp2, duv1, duv2, texel);
+            }
+            if (object.maps.z > 0.5) {
+                float2 texel = maps.metallicRoughness.sample(maps.wrap, p.uv).gb;
+                s.roughness *= texel.x;
+                s.metallic *= texel.y;
+            }
+            if (object.maps.w > 0.5) { s.emissive *= maps.emissive.sample(maps.wrap, p.uv).rgb; }
+        }
+
+        float amount = object.mapping.w;
+        float size = object.stretch.w;
+        if (object.mapping.z > 1.5) {
+            // Kestrel water: two sizes of its travelling waves, and foam where
+            // the crests pinch together.
+            float2 xz = p.world.xz / size;
+            float pixel = length(fwidth(xz));
+            WaveResult big = evaluateWaves(waves, xz, max(pixel * 4.0, 1e-3));
+            float2 turned = float2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) * 3.7;
+            WaveResult fine = evaluateWaves(waves, turned, max(pixel * 14.8, 1e-3));
+            float flatness = saturate(p.normal.y);
+            float3 waved = normalize(big.normal + float3(fine.normal.x, 0.0, fine.normal.z) * 0.5);
+            s.normal = normalize(mix(p.normal, waved, flatness));
+            float squeeze = big.crest + fine.crest * 0.35;
+            float breaking = mix(0.95, 0.2, amount);
+            float foam = smoothstep(breaking - 0.1, breaking + 0.35, squeeze);
+            float net = max(foamNet(xz * 9.0, kestrel.params.w), foamNet(xz * 21.0 + 7.7, kestrel.params.w * 1.3) * 0.75);
+            foam = saturate(foam * mix(net, 0.4, smoothstep(0.01, 0.05, pixel))) * flatness;
+            s.base = mix(s.base, float3(0.86, 0.89, 0.91), foam);
+            s.roughness = mix(0.09, 0.8, foam);
+            s.metallic = 0.0;
+            s.occlusion = 1.0;
+            s.water = 1.0 - foam;
+        } else if (object.mapping.z > 0.5) {
+            // Kestrel snow: gathers where the surface faces up, with an
+            // uneven border. More snow also holds on steeper parts.
+            float slope = mix(8.0, 82.0, amount) * 0.01745329252;
+            float mask = smoothstep(cos(slope + 0.105), cos(max(slope - 0.105, 0.0)), p.normal.y);
+            float border = skyFbm(p.rest * object.stretch.xyz * 4.0 / size + float3(11.0, 3.0, 7.0));
+            s.snow = saturate((0.75 + 0.5 * border) * mask * 1.25) * smoothstep(0.0, 0.1, amount);
+            s.base = mix(s.base, pow(float3(0.86, 0.89, 0.93), float3(2.2)), s.snow);
+            s.normal = normalize(mix(s.normal, p.normal, s.snow * 0.8));
+            s.roughness = mix(s.roughness, 0.70, s.snow);
+            s.metallic *= 1.0 - s.snow;
+            s.emissive *= 1.0 - s.snow;
+            s.occlusion = mix(s.occlusion, 1.0, s.snow);
+        }
+        return s;
     }
 
     // ------------------------------------------------------------------
@@ -214,6 +328,8 @@ enum ToonShaders {
         float4 lightPosition;
         float viewDepth;
         float2 uv;
+        float3 rest;
+        float3 restNormal;
     };
 
     vertex ClayVarying clay_vertex(uint vertexID [[vertex_id]],
@@ -234,12 +350,16 @@ enum ToonShaders {
         out.lightPosition = frame.lightViewProjection * world;
         out.viewDepth = clip.w;
         out.uv = v.uv;
+        out.rest = v.rest;
+        out.restNormal = v.restNormal;
         return out;
     }
 
     fragment float4 clay_fragment(ClayVarying v [[stage_in]],
                                   constant FrameUniforms &frame [[buffer(1)]],
                                   constant ObjectUniforms &object [[buffer(2)]],
+                                  constant FrameConstants &kestrel [[buffer(3)]],
+                                  constant WaterWaveGPU *waves [[buffer(4)]],
                                   SurfaceTextures maps,
                                   depth2d<float> shadowMap [[texture(0)]],
                                   sampler shadowSampler [[sampler(0)]])
@@ -250,14 +370,14 @@ enum ToonShaders {
             N = -N;
         }
 
-        float roughness = v.materialParams.x;
-        if (object.maps.z > 0.5) { roughness *= maps.metallicRoughness.sample(maps.wrap, v.uv).g; }
-        float rough = clamp(frame.clayA.x * roughness, 0.05, 1.0);
-        N = surface_normal(N, v.worldPosition, v.uv, object, maps);
+        Surface surface = surface_sample(
+            SurfacePoint{v.worldPosition, N, v.uv, v.rest, v.restNormal}, object, maps, kestrel, waves);
+        float rough = clamp(frame.clayA.x * surface.roughness, 0.05, 1.0);
+        N = surface.normal;
         N = clay_bumped_normal(N, v.worldPosition, frame.clayA.w, frame.shadowParams.y, frame.clayA.z);
 
         float3 L = normalize(frame.lightDirection.xyz);
-        float3 base = surface_base_color(v.baseColor.rgb, v.uv, object, maps);
+        float3 base = surface.base * surface.occlusion;
 
         float ndl = dot(N, L);
         float shadow = 1.0;
@@ -284,9 +404,7 @@ enum ToonShaders {
 
         float3 color = base * (key * diffuse + ambient + scatterColor) + key * spec;
         color += base * point_light_sum(N, v.worldPosition, frame);
-        float3 glow = v.emissive.rgb;
-        if (object.maps.w > 0.5) { glow *= maps.emissive.sample(maps.wrap, v.uv).rgb; }
-        color += glow;
+        color += surface.emissive;
 
         // Warm film grade.
         color *= frame.clayB.w;
@@ -319,6 +437,8 @@ enum ToonShaders {
         float3 worldNormal;
         float4 baseColor;
         float2 uv;
+        float3 rest;
+        float3 restNormal;
     };
 
     vertex ToonVarying toon_vertex(uint vertexID [[vertex_id]],
@@ -334,15 +454,18 @@ enum ToonShaders {
         out.worldNormal = (object.normalMatrix * float4(v.normal, 0.0)).xyz;
         out.baseColor = object.baseColor;
         out.uv = v.uv;
+        out.rest = v.rest;
+        out.restNormal = v.restNormal;
         return out;
     }
 
     fragment float4 toon_fragment(ToonVarying varying [[stage_in]],
                                   constant FrameUniforms &frame [[buffer(1)]],
                                   constant ObjectUniforms &object [[buffer(2)]],
+                                  constant FrameConstants &kestrel [[buffer(3)]],
+                                  constant WaterWaveGPU *waves [[buffer(4)]],
                                   SurfaceTextures maps)
     {
-        float3 base = surface_base_color(varying.baseColor.rgb, varying.uv, object, maps);
         float3 N = normalize(varying.worldNormal);
         float3 L = normalize(frame.lightDirection.xyz);
         float3 V = normalize(frame.cameraPosition.xyz - varying.worldPosition);
@@ -351,6 +474,13 @@ enum ToonShaders {
         if (dot(N, V) < 0.0) {
             N = -N;
         }
+
+        // Flat bands of light stay clean: only water moves the normal.
+        Surface surface = surface_sample(
+            SurfacePoint{varying.worldPosition, N, varying.uv, varying.rest, varying.restNormal},
+            object, maps, kestrel, waves);
+        float3 base = surface.base;
+        if (surface.water > 0.0) { N = surface.normal; }
 
         float ndl = dot(N, L);
         float band = 0.42;                 // shadow band
@@ -372,6 +502,147 @@ enum ToonShaders {
         // so encode to sRGB here for both the window and the PNG export.
         color = pow(saturate(color), float3(1.0 / 2.2));
         return float4(color, 0.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Realistic pass: Kestrel's lighting under Kestrel's sky
+    // ------------------------------------------------------------------
+
+    struct SkyVarying {
+        float4 position [[position]];
+        float2 uv;
+    };
+
+    vertex SkyVarying sky_vertex(uint vertexID [[vertex_id]])
+    {
+        float2 pos = float2(vertexID == 1 ? 3.0 : -1.0, vertexID == 2 ? 3.0 : -1.0);
+        SkyVarying out;
+        out.position = float4(pos, 1.0, 1.0);
+        out.uv = float2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+        return out;
+    }
+
+    // The clear sky in every direction, for lighting and reflections.
+    fragment float4 sky_lut_fragment(SkyVarying v [[stage_in]], constant FrameConstants &kestrel [[buffer(3)]])
+    {
+        return float4(max(atmosphereScatter(skyLutDirection(v.uv), kestrel), float3(0.0)), 1.0);
+    }
+
+    float3 realistic_finish(float3 color, float2 pixel, constant FrameUniforms &frame)
+    {
+        float3 srgb = linearToSrgb(kestrelTonemap(color, frame.clayB.w * 2.0));
+        float2 q = pixel * frame.viewport.zw * 2.0 - 1.0;
+        srgb *= 1.0 - frame.clayC.y * dot(q, q) * 0.25;
+        // Hides banding in smooth skies.
+        float n = postInterleavedGradientNoise(floor(pixel)) + postInterleavedGradientNoise(floor(pixel) + float2(17.0, 31.0));
+        return clamp(srgb + (n - 1.0) / 255.0, 0.0, 1.0);
+    }
+
+    float focus_blur(float viewDepth, constant FrameUniforms &frame)
+    {
+        if (frame.clayC.w < 0.5) { return 0.0; }
+        float z = max(viewDepth, 0.05);
+        float aperture = 0.55 * (2.8 / max(frame.focus.y, 0.7));
+        return saturate(abs(z - max(frame.focus.x, 0.05)) / z * aperture);
+    }
+
+    fragment float4 sky_fragment(SkyVarying v [[stage_in]],
+                                 constant FrameUniforms &frame [[buffer(1)]],
+                                 constant FrameConstants &kestrel [[buffer(3)]],
+                                 constant float4x4 &inverseViewProjection [[buffer(5)]])
+    {
+        float2 ndc = float2(v.uv.x * 2.0 - 1.0, 1.0 - v.uv.y * 2.0);
+        float4 a = inverseViewProjection * float4(ndc, 0.1, 1.0);
+        float4 b = inverseViewProjection * float4(ndc, 0.9, 1.0);
+        float3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
+        float distance = 0.0;
+        float2 plane = skyCloudPlanePos(dir, kestrel.cameraPosition.xyz, distance);
+        float footprint = max(max(length(dfdx(plane)), length(dfdy(plane))), 1e-4);
+        return float4(realistic_finish(kestrelSky(dir, footprint, kestrel), v.position.xy, frame), focus_blur(1e4, frame));
+    }
+
+    float3 sky_light(texture2d<float> lut, sampler skySampler, float3 dir, float lod)
+    {
+        return lut.sample(skySampler, skyLutUV(dir), level(lod)).rgb;
+    }
+
+    fragment float4 realistic_fragment(ClayVarying v [[stage_in]],
+                                       constant FrameUniforms &frame [[buffer(1)]],
+                                       constant ObjectUniforms &object [[buffer(2)]],
+                                       constant FrameConstants &kestrel [[buffer(3)]],
+                                       constant WaterWaveGPU *waves [[buffer(4)]],
+                                       SurfaceTextures maps,
+                                       depth2d<float> shadowMap [[texture(0)]],
+                                       texture2d<float> skyLut [[texture(5)]],
+                                       sampler shadowSampler [[sampler(0)]],
+                                       sampler skySampler [[sampler(2)]])
+    {
+        float3 N = normalize(v.worldNormal);
+        float3 V = normalize(frame.cameraPosition.xyz - v.worldPosition);
+        if (dot(N, V) < 0.0) { N = -N; }
+        float3 shape = N;
+        Surface s = surface_sample(
+            SurfacePoint{v.worldPosition, N, v.uv, v.rest, v.restNormal}, object, maps, kestrel, waves);
+        N = s.normal;
+        float roughness = clamp(s.roughness, 0.045, 1.0);
+        float3 F0 = mix(float3(mix(0.04, 0.02, s.water)), s.base, s.metallic);
+        float NdotV = max(dot(N, V), 1e-4);
+
+        // Light from the whole sky.
+        float3 T = normalize(cross(abs(N.y) > 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0), N));
+        float3 B = cross(N, T);
+        float3 irradiance = sky_light(skyLut, skySampler, N, 4.0) * 0.36
+            + (sky_light(skyLut, skySampler, normalize(N + T), 4.0) + sky_light(skyLut, skySampler, normalize(N - T), 4.0)
+            + sky_light(skyLut, skySampler, normalize(N + B), 4.0) + sky_light(skyLut, skySampler, normalize(N - B), 4.0)) * 0.16;
+        float3 R = reflect(-V, N);
+        if (s.water > 0.0) { R.y = max(R.y, 0.02); R = normalize(R); }
+        float3 mirrored = sky_light(skyLut, skySampler, R, roughness * 5.0);
+        // Fit of the usual lookup table (Karis 2014).
+        float4 r = roughness * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+        float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+        float2 brdf = float2(-1.04, 1.04) * a004 + r.zw;
+        float ambient = frame.clayB.y / 0.42;
+        float3 color = (irradiance * s.base * (1.0 - s.metallic) + mirrored * (F0 * brdf.x + brdf.y)) * s.occlusion * ambient;
+
+        // The sun, with soft shadows.
+        float3 L = normalize(frame.lightDirection.xyz);
+        float shadow = mix(1.0, clay_shadow(v.lightPosition, shape, L, shadowMap, shadowSampler, frame.shadowParams.x, frame.clayB.z), frame.shade.w);
+        shadow *= smoothstep(-0.05, 0.1, dot(shape, L));
+        float3 sun = kestrel.skySunColorIlluminance.rgb * kestrel.skySunColorIlluminance.w;
+        color += evaluateBrdf(N, V, L, s.base, s.metallic, roughness) * sun * shadow;
+
+        if (s.water > 0.0) {
+            // Kestrel's sunlight through the thin tops of waves.
+            float towardSun = pow(saturate(dot(L, -V) * 0.5 + 0.5), 4.0);
+            color += s.base * sun * (towardSun * (saturate(1.0 - N.y * 0.9) + 0.12) * 0.24) * shadow * s.water;
+        }
+        if (s.snow > 0.0) {
+            // Kestrel's light inside snow, and its glints.
+            float raw = dot(N, L);
+            float band = saturate(dot(-L, V) * 0.5 + 0.5) * (1.0 - saturate(raw));
+            color += float3(0.35, 0.55, 1.0) * (0.06 * band * s.snow) * sun * shadow;
+            color += s.base * sun / M_PI_F * saturate((raw + 0.35) / 1.35 - max(raw, 0.0)) * 0.5 * s.snow * shadow;
+            float3 cell = floor(v.worldPosition * 90.0 / object.stretch.w);
+            float hash = skyHash31(cell);
+            float3 random = float3(skyHash31(cell + float3(1.3, 2.7, 5.1)), skyHash31(cell + float3(7.7, 1.1, 9.3)), skyHash31(cell + float3(13.0, 7.0, 3.0))) * 2.0 - 1.0;
+            float3 micro = normalize(N + random * 0.125);
+            float glint = distributionGGX(max(dot(micro, normalize(V + L)), 0.0), 0.12) * max(dot(micro, L), 0.0);
+            float twinkle = 0.6 + 0.4 * sin(kestrel.params.w * 6.0 + hash * 40.0);
+            color += glint * 0.00064 * s.snow * twinkle * sun * shadow;
+        }
+
+        // Point lights.
+        float3 positions[4] = { frame.pointPos0.xyz, frame.pointPos1.xyz, frame.pointPos2.xyz, frame.pointPos3.xyz };
+        float3 colors[4] = { frame.pointColor0.rgb, frame.pointColor1.rgb, frame.pointColor2.rgb, frame.pointColor3.rgb };
+        for (int i = 0; i < 4; i++) {
+            float3 toLight = positions[i] - v.worldPosition;
+            float dist = length(toLight);
+            if (dist < 1e-4) { continue; }
+            color += evaluateBrdf(N, V, toLight / dist, s.base, s.metallic, roughness)
+                * colors[i] * (M_PI_F * 2.0 / (1.0 + 0.35 * dist + 0.15 * dist * dist));
+        }
+        color += s.emissive * 2.0;
+        return float4(realistic_finish(color, v.position.xy, frame), focus_blur(v.viewDepth, frame));
     }
 
     // Pass 1 of the toon look: inverted-hull outline. Draws back faces only,

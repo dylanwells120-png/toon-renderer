@@ -68,7 +68,7 @@ public enum Skinning {
             }
         }
 
-        return MeshPrimitive(
+        var result = MeshPrimitive(
             name: primitive.name,
             positions: positions,
             normals: normals,
@@ -78,5 +78,8 @@ public enum Skinning {
             uvs: primitive.uvs,
             maps: primitive.maps
         )
+        result.restPositions = primitive.positions
+        result.restNormals = primitive.normals
+        return result
     }
 }

@@ -66,7 +66,7 @@ func renderSavedScene(sceneURL: URL, outputPath: String) throws {
         width: doc.width,
         height: doc.height,
         to: outputURL,
-        settings: doc.renderSettings
+        settings: doc.renderSettings(atFrame: poseFrame)
     )
     print(
         "Rendered frame \(options.frame) (pose \(poseFrame), \(doc.style.rawValue) style, on \(doc.stepSize)s) "
@@ -126,7 +126,8 @@ case .renderFrame:
         )
         let animator = StopMotionAnimator(enabled: options.animationEnabled)
         let animatedScene = animator.animatedScene(scene, time: timeline.steppedCurrentTime)
-        let settings = makeSettings(options)
+        var settings = makeSettings(options)
+        settings.time = Float(timeline.steppedCurrentTime)
         let outputURL = URL(fileURLWithPath: options.outputPath)
         try FrameExporter.writePNG(
             scene: animatedScene,

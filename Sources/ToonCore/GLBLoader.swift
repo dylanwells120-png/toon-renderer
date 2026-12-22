@@ -308,14 +308,19 @@ public enum GLBLoader {
             if let factor = material.emissiveFactor, factor.count == 3 {
                 emissive = Vec3(factor[0], factor[1], factor[2])
             }
-            materials.append(
-                Material(
-                    name: name,
-                    baseColor: color,
-                    roughness: min(max(roughness, 0.02), 1.0),
-                    emissive: emissive
-                )
+            var loaded = Material(
+                name: name,
+                baseColor: color,
+                roughness: min(max(roughness, 0.02), 1.0),
+                emissive: emissive
             )
+            // glTF says metal unless told otherwise, but only where the
+            // material describes a surface at all.
+            if let surface = material.pbrMetallicRoughness {
+                let metallic = min(max(surface.metallicFactor ?? 1, 0), 1)
+                if metallic > 0 { loaded.metallic = metallic }
+            }
+            materials.append(loaded)
         }
 
         // MARK: Textures

@@ -228,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             metalRenderer = try MetalRenderer(
                 device: device,
                 scene: renderScene,
-                settings: evaluatedDocument.renderSettings
+                settings: evaluatedDocument.renderSettings(atFrame: initialTimeline.steppedCurrentFrame)
             )
         } catch {
             presentFatalError("Could not start the renderer", error.localizedDescription)
@@ -688,6 +688,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         switch tool {
         case "studio_guide":
             return try SceneEditTools.guide(topic: arguments["topic"] as? String)
+        case "studio_list_textures":
+            return SceneEditTools.listTextures(arguments)
         case "studio_list_library":
             return SceneEditTools.library(
                 folders: propLibraryFolders(), query: arguments["query"] as? String)
@@ -1082,7 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             width: evaluated.width,
             height: evaluated.height,
             to: outputURL,
-            settings: evaluated.renderSettings
+            settings: evaluated.renderSettings(atFrame: frameTimeline.steppedCurrentFrame)
         )
         return ["frame": frame, "pose_frame": frameTimeline.steppedCurrentFrame, "output_path": outputURL.path]
     }
@@ -1904,7 +1906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             }
         }
         renderer.scene = renderScene
-        renderer.settings = doc.renderSettings
+        renderer.settings = doc.renderSettings(atFrame: timeline.steppedCurrentFrame)
         renderView?.clearColor = renderer.clearColor
         return renderScene
     }
@@ -2862,7 +2864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             installRenderScene(updated)
             editorPanel?.document = updated
         } else if let renderer = renderer {
-            renderer.settings = doc.renderSettings
+            renderer.settings = doc.renderSettings(atFrame: timeline.steppedCurrentFrame)
         }
         updateLabels()
         updateTimelineView()
@@ -4430,7 +4432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                     let firstScene = firstDocument.makeScene(base: base)
                     let exporter = try FrameSequenceExporter(
                         scene: firstScene,
-                        settings: firstDocument.renderSettings
+                        settings: firstDocument.renderSettings(atFrame: timeline.steppedCurrentFrame)
                     )
                     let shotDirectory = outputRoot.appendingPathComponent(
                         String(format: "shot_%02ld", shotIndex + 1),
@@ -4463,7 +4465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                                 width: evaluated.width,
                                 height: evaluated.height,
                                 to: outputURL,
-                                settings: evaluated.renderSettings,
+                                settings: evaluated.renderSettings(atFrame: poseFrame),
                                 updateMeshes: !evaluated.sceneCharacters.isEmpty
                             )
                         }
