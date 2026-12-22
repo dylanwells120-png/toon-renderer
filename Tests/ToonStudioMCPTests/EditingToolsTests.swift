@@ -147,6 +147,23 @@ final class EditingToolsTests: XCTestCase {
         })
     }
 
+    func testNewScenesStartInTheFilmLookAndCanLeaveIt() async throws {
+        let executor = HeadlessStudioExecutor()
+        try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])
+        func style() async throws -> String {
+            let result = await executor.execute(tool: "studio_list_scene", arguments: [:])
+            return String(describing: result.content)
+        }
+        var listed = try await style()
+        XCTAssertTrue(listed.contains("film"), listed)
+        try await call(executor, "studio_set_render_settings", ["style": .string("clay")])
+        listed = try await style()
+        XCTAssertFalse(listed.contains("film"), listed)
+        try await call(executor, "studio_set_render_settings", ["style": .string("film")])
+        listed = try await style()
+        XCTAssertTrue(listed.contains("film"), listed)
+    }
+
     func test3DShadersRefuseBrokenCodeAndRender() async throws {
         let executor = HeadlessStudioExecutor()
         try await call(executor, "studio_open_scene", ["path": .string(copiedModel().path)])

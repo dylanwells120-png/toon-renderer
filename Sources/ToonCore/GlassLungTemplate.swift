@@ -500,12 +500,15 @@ public enum GlassLungTemplate {
             tryIt: ["Reveal the studio folder", "Open Help + About", "Check for updates"]
         ),
         Lesson(
-            id: 19, title: "The 3D side: clay, toon and stop-motion",
-            goal: "Use Toon Studio's 3D production for clay/toon shots.",
+            id: 19, title: "The 3D side: film, clay, toon and stop-motion",
+            goal: "Use Toon Studio's 3D production for film, clay and toon shots.",
             detail: "New Project also starts 3D Production: load "
                 + "Blender .glb scenes (meshes, materials, camera, "
                 + "skinning), orbit/zoom with Reset Free View and "
-                + "framing, and choose Clay style (fingerprint bump, "
+                + "framing, and choose Film style (animated-feature look: "
+                + "large soft lights, light under the skin, rounded "
+                + "models, glow and lens blur; new scenes start in it), "
+                + "Clay style (fingerprint bump, "
                 + "subsurface, soft shadows, depth of field by "
                 + "f-stop/focus) or Toon style (cel bands, rim light, "
                 + "ink outlines). The timeline plays on twos by default "
@@ -516,12 +519,12 @@ public enum GlassLungTemplate {
                 + "opens the 2D studio.",
             actions: [
                 "New Project → 3D Production; orbit, zoom, Reset Free View.",
-                "Switch Clay/Toon style; adjust f-stop/focus and watch depth of field.",
+                "Switch Film/Clay/Toon style; adjust f-stop/focus and watch depth of field.",
                 "Play the timeline on twos, then on ones; try a step offset.",
             ],
-            feature: "3D Production, GLB/Blender import, Clay + Toon styles, orbit camera, DOF, stop-motion stepping/animator",
+            feature: "3D Production, GLB/Blender import, Film + Clay + Toon styles, orbit camera, DOF, stop-motion stepping/animator",
             module: "3D production",
-            tryIt: ["Orbit and reset the 3D view", "Compare Clay vs Toon", "Play on twos vs ones"]
+            tryIt: ["Orbit and reset the 3D view", "Compare Film, Clay and Toon", "Play on twos vs ones"]
         ),
         Lesson(
             id: 20, title: "3D animation, projects and rendering",

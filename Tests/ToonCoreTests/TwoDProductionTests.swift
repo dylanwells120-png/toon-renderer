@@ -466,7 +466,7 @@ final class TwoDProductionTests: XCTestCase {
             "Camera, parallax and look, deeper",
             "Export, performance and portability",
             "Workspace, updates and help",
-            "The 3D side: clay, toon and stop-motion",
+            "The 3D side: film, clay, toon and stop-motion",
             "3D animation, projects and rendering",
             "Audio mixing, recording and cues",
             "Audio effects, automation and mastering",

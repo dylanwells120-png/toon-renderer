@@ -89,7 +89,7 @@ extension StudioMCPServer {
                 "color": colorProperty("Base color."),
                 "roughness": property("number", "0 (shiny) to 1 (matte)."),
                 "emissive": colorProperty("Glow color; black for none."),
-                "metallic": property("number", "0 (not metal) to 1 (metal). Shown by the realistic style."),
+                "metallic": property("number", "0 (not metal) to 1 (metal). Shown by the realistic and film styles."),
                 "texture": property("string", "Library texture id or name, \"model\" for the model's own pictures, or \"none\"."),
                 "texture_scale": property("number", "Size of the texture or waves (default 1)."),
                 "effect": enumeration(["none", "snow", "water"]),
@@ -104,9 +104,9 @@ extension StudioMCPServer {
         ),
         tool(
             "studio_set_render_settings",
-            "Set render style, size, depth of field, the clay/toon look or sky, and the shaders over the 3D picture. realistic lights the scene with a real sun and sky (the key light is the sun). studio_list_scene shows the clay, toon and sky field names.",
+            "Set render style, size, depth of field, the clay/toon look or sky, and the shaders over the 3D picture. realistic lights the scene with a real sun and sky (the key light is the sun). film looks like a computer-animated feature: big soft lights, light under the skin, rounded models, lens blur and glow; the clay fields for key, sky, ground, ambient, subsurface, shadows, exposure, tint, vignette and focus blur tune it. studio_list_scene shows the clay, toon and sky field names.",
             properties: [
-                "style": enumeration(["clay", "toon", "realistic"]),
+                "style": enumeration(["clay", "toon", "realistic", "film"]),
                 "width": property("integer", "Render width in pixels."),
                 "height": property("integer", "Render height in pixels."),
                 "dof_enabled": property("boolean", "Depth of field."),

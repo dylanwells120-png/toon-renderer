@@ -294,7 +294,7 @@ layers/paint → camera/parallax → look → sound/lip sync → export →
 assemble episode → every drawing tool hands-on → cutout/switch/mirror
 rigging → all five FX layers → camera/look deeper →
 export/performance/portability → workspace/updates/help → the 3D side:
-clay/toon/stop-motion and 3D animation/projects/rendering → audio
+film/clay/toon/stop-motion and 3D animation/projects/rendering → audio
 mixing/recording/cues; plain-language
 what/why, exact clicks, Try-it checklists, Open example/practice per
 lesson, tick-off checkboxes with progress saved). AI Copilot and MCP are
@@ -969,6 +969,8 @@ ToonRenderer --out <file.png> [options]  Render one frame to PNG and exit
 --style <name>        clay = Sakerton claymation look (default)
                       toon = cel shading + ink outlines
                       realistic = sun, sky and reflections
+                      film = animated-feature look: soft lights,
+                      rounded models, glow and lens blur
 --step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
                       1 = on ones for hero close-ups (default: 2)
 --step-offset <n>     shift the hold pattern by n frames (default: 0)
@@ -1090,7 +1092,40 @@ and shadow strength/softness. In the **Scene** tab, select a light to set its
 enabled state, color, intensity, position (point) or direction (directional),
 and active key role. Up to four point lights affect every render style; the
 active directional light drives toon shading, the clay key and the realistic
-sun. Soft shadows apply to the clay and realistic styles.
+sun. Soft shadows apply to the clay, realistic and film styles.
+
+## The film look (0.46.0)
+
+Pick **Film (animated feature)** in the Clay Look tab, `--style film`, or
+`"style": "film"` in `studio_set_render_settings`. New 3D productions and
+`.glb` files opened or imported as a new scene or shot in the app or by the AI
+tools start in it; saved scenes keep the style they were saved with, and the
+command line still starts in clay.
+
+- **Lights:** a large warm key, a cool fill, a rim from behind and light from
+  the whole room, all with soft shadows. Shadows are sharp where things touch
+  and softer farther away. The key follows the active directional light.
+- **Surfaces:** red light spreads under skin and wax (Subsurface), rough
+  surfaces catch light at their edges, and shiny ones reflect the softboxes.
+- **Models:** low-polygon parts that are shaded smooth are drawn round. Flat
+  faces, hard edges and faceted models keep their shape. The file is not
+  changed.
+- **Camera:** smooth edges, lens blur that keeps the subject clean, glow around
+  very bright things, and a film color curve.
+- **Quality:** PNG and movie frames average 16 passes (about 0.6 seconds for a
+  1920x1080 frame on an M2). The viewport uses one pass while you work and
+  redraws sharper when it rests.
+
+It uses these Lighting and Clay Look fields: sky, ground and ambient, Shadow
+Strength and Softness (a higher softness makes the key larger), Subsurface,
+Specular, Exposure, Warm Tint, Vignette and DOF Radius. Fingerprints and tool
+marks belong to clay only.
+
+What it cannot do: it does not trace every bounce of light as a film studio's
+renderer does over hours per frame, so there are no true mirror reflections of
+other objects, glass, or colored light bouncing from one object to another.
+Hair and cloth fibers are not simulated. And a render shows the model it is
+given: appealing characters still need good modeling, textures and rigs.
 
 ## Textures, snow, water and the realistic look
 
@@ -1172,11 +1207,13 @@ Sources/
     ProjectDocument.swift        episode shots + persisted movie cut/audio timeline
     Timeline.swift               frame-accurate timeline + stop-motion stepping
     StopMotion.swift             procedural stop-motion idle motion for Sakerton nodes
-    Style.swift                  RenderStyle (clay/toon), ClayStyle, ToonStyle, RenderSettings
+    SurfaceSmoothing.swift       rounds low-polygon models for the film look
+    Style.swift                  RenderStyle (clay/toon/realistic/film), ClayStyle, ToonStyle, RenderSettings
     OrbitCamera.swift            orbit camera, focus distance, f-stop
     CLIOptions.swift             command-line parsing
   ToonMetal/                     macOS only
     Shaders.swift                Metal shader source (clay, toon, outline, shadow, post/DoF)
+    FilmShaders.swift, FilmLook.swift  the film look: shader source, lights and targets
     MetalRenderer.swift          pipelines, shadow map, off-screen targets, draw encoding
     FrameExporter.swift          off-screen render + PNG writer
     MovieExporter.swift           AVFoundation H.264 and audio-mix exporter
