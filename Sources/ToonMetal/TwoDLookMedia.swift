@@ -756,30 +756,18 @@ public enum TwoDLookMedia {
             intent: .defaultIntent)
     }
 
-    /// Converts a top-down buffer (row 0 = bottom of the picture, the
-    /// layout `rgbaBuffer(from:)`, alpha masking, compositing and the
-    /// halation blur all use) into an upright CGImage. The plain
-    /// `cgImage(from:)` keeps the raw row order for smudge patches and
-    /// sculpt buffers, which are stored flipped; compositing in buffer
-    /// space (masked layers, onion skin, Glow FX) must flip rows back
-    /// or the whole frame renders upside down.
+    /// Converts a bottom-first buffer (the layout `rgbaBuffer(from:)`,
+    /// alpha masking, compositing and the halation blur use) into an
+    /// upright CGImage. The plain `cgImage(from:)` expects row 0 at the
+    /// top, as `topDownBuffer(from:)` returns it.
     public static func cgImageUpright(from buffer: TwoDRGBABuffer) -> CGImage? {
         guard buffer.isValid else { return nil }
-        let width = buffer.width, height = buffer.height
-        let rowBytes = width * 4
-        var flipped = [UInt8](repeating: 0, count: buffer.pixels.count)
-        for row in 0..<height {
-            let source = (height - 1 - row) * rowBytes
-            let target = row * rowBytes
-            flipped[target..<(target + rowBytes)] =
-                buffer.pixels[source..<(source + rowBytes)]
-        }
-        return cgImage(from: TwoDRGBABuffer(
-            width: width, height: height, pixels: flipped))
+        return cgImage(from: flippedRows(buffer))
     }
 
     /// Renders one layer's exposed cel alone on transparency, in
-    /// cel-local stage coordinates — the bucket/smudge working image.
+    /// cel-local stage coordinates (row 0 at the top) — the bucket/smudge
+    /// working image.
     public static func renderCelBuffer(
         document: TwoDAnimationDocument, layerID: UUID, frame: Int,
         scale: Float = 1, documentDirectory: URL?
@@ -804,9 +792,28 @@ public enum TwoDLookMedia {
             document: solo, frame: frame, width: width, height: height,
             documentDirectory: documentDirectory, imageCache: &cache)
         else { return nil }
-        return rgbaBuffer(from: image)
+        return topDownBuffer(from: image)
     }
 
+    /// Pixels with row 0 at the TOP of the picture, matching y-down stage
+    /// coordinates. Flood fill, smudge, sculpt and raster patches need
+    /// this order; `cgImage(from:)` turns it back into an upright image.
+    public static func topDownBuffer(from image: CGImage) -> TwoDRGBABuffer? {
+        rgbaBuffer(from: image).map(flippedRows)
+    }
+
+    private static func flippedRows(_ buffer: TwoDRGBABuffer) -> TwoDRGBABuffer {
+        let rowBytes = buffer.width * 4
+        var flipped = [UInt8]()
+        flipped.reserveCapacity(buffer.pixels.count)
+        for row in (0..<buffer.height).reversed() {
+            flipped.append(contentsOf: buffer.pixels[(row * rowBytes)..<((row + 1) * rowBytes)])
+        }
+        return TwoDRGBABuffer(width: buffer.width, height: buffer.height, pixels: flipped)
+    }
+
+    /// Pixels with row 0 at the BOTTOM of the picture; see `topDownBuffer`
+    /// for anything addressed by stage coordinates.
     public static func rgbaBuffer(from image: CGImage) -> TwoDRGBABuffer? {
         let width = image.width, height = image.height
         guard width > 0, height > 0,
@@ -1603,7 +1610,7 @@ public enum TwoDLookToolRunner {
             prepareFloodFill(arguments: arguments, session: &session)
             return try session.execute(tool: tool, arguments: arguments)
         default:
-            return nil
+            return try runEditing(tool: tool, arguments: arguments, session: &session)
         }
     }
 
@@ -2241,7 +2248,7 @@ public enum TwoDLookToolRunner {
         forwarded["source_fps"] = extraction.plan.sourceFPS
         forwarded["base_name"] = baseName
         if forwarded["layer"] == nil, forwarded["layer_id"] == nil {
-            forwarded["layer"] = document.layers.last?.name
+            forwarded["layer_id"] = document.defaultImportLayer?.id.uuidString
         }
         var result = try session.execute(
             tool: "studio_2d_import_video", arguments: forwarded) as? [String: Any] ?? [:]
@@ -2276,7 +2283,7 @@ public enum TwoDLookToolRunner {
         var forwarded = arguments
         forwarded["extracted_paths"] = panelURLs.map(\.path)
         if forwarded["layer"] == nil, forwarded["layer_id"] == nil {
-            forwarded["layer"] = document.layers.last?.name
+            forwarded["layer_id"] = document.defaultImportLayer?.id.uuidString
         }
         var result = try session.execute(
             tool: "studio_2d_import_sheet", arguments: forwarded) as? [String: Any] ?? [:]
@@ -2358,26 +2365,26 @@ public enum TwoDLookToolRunner {
         return fallback.deletingLastPathComponent()
     }
 
-    private static func absoluteURL(_ path: String) throws -> URL {
+    static func absoluteURL(_ path: String) throws -> URL {
         guard path.hasPrefix("/") else {
             throw TwoDSceneBuilderError.invalid("file paths must be absolute: \(path)")
         }
         return URL(fileURLWithPath: path).standardizedFileURL
     }
 
-    private static func string(_ arguments: [String: Any], _ key: String) -> String? {
+    static func string(_ arguments: [String: Any], _ key: String) -> String? {
         (arguments[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private static func int(_ arguments: [String: Any], _ key: String) -> Int? {
+    static func int(_ arguments: [String: Any], _ key: String) -> Int? {
         (arguments[key] as? NSNumber)?.intValue
     }
 
-    private static func double(_ arguments: [String: Any], _ key: String) -> Double? {
+    static func double(_ arguments: [String: Any], _ key: String) -> Double? {
         (arguments[key] as? NSNumber)?.doubleValue
     }
 
-    private static func bool(_ arguments: [String: Any], _ key: String) -> Bool? {
+    static func bool(_ arguments: [String: Any], _ key: String) -> Bool? {
         arguments[key] as? Bool
     }
 }

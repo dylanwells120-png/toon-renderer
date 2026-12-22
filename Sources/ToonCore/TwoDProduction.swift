@@ -84,6 +84,15 @@ extension TwoDAnimationDocument {
         return true
     }
 
+    /// The layer imports use when none is named: "Cels" when the scene has
+    /// one, otherwise the topmost layer that can hold imported pictures.
+    public var defaultImportLayer: TwoDLayer? {
+        let usable = layers.filter {
+            $0.kind != .switchGroup && $0.kind != .fx && $0.follow == nil
+        }
+        return usable.first { $0.name == "Cels" } ?? usable.last
+    }
+
     /// Imports a sequence of image files as consecutive drawings, each held
     /// for `holdFrames` timeline frames (2 = on twos at 24 fps). The document
     /// end frame grows when the sequence runs past it. All-or-nothing: on

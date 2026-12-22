@@ -154,7 +154,9 @@ final class TwoDVisualFeedbackTests: XCTestCase {
     func testHordeSettingsSaveStripsKey() {
         var settings = AIHordeSettings()
         settings.apiKey = "secret-key-value"
-        let defaults = UserDefaults(suiteName: "toon-test-\(UUID().uuidString)")!
+        let suite = "toon-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         settings.save(to: defaults)
         let loaded = AIHordeSettings.load(from: defaults)
         XCTAssertEqual(loaded.apiKey, "")

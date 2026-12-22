@@ -324,6 +324,10 @@ enum StudioTheme {
         checkbox.controlSize = .regular
         checkbox.font = bodyFont
         checkbox.contentTintColor = accent
+        // The system title color can come out black on the dark panels.
+        checkbox.attributedTitle = NSAttributedString(
+            string: checkbox.title,
+            attributes: [.font: bodyFont, .foregroundColor: textPrimary])
     }
 
     static func styleTable(_ table: NSTableView, in scroll: NSScrollView) {

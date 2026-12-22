@@ -790,9 +790,7 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             $0.id == context.selectedLayerID && $0.kind != .switchGroup
         } ?? context.document.layers.first {
             $0.name == layerName && $0.kind != .switchGroup
-        } ?? context.document.layers.last {
-            $0.kind != .switchGroup
-        }
+        } ?? context.document.defaultImportLayer
         guard let targetLayer else {
             setStatus("No drawing layer to import onto. Add a drawing layer first.")
             return
@@ -1614,7 +1612,11 @@ final class CopilotPanelWindow: NSObject, NSWindowDelegate {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true)
         } catch { return nil }
-        return folder.appendingPathComponent(name)
+        // Never reuse a name: cels keep pointing at earlier output files.
+        let url = folder.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return url }
+        return folder.appendingPathComponent(
+            "\(url.deletingPathExtension().lastPathComponent)_\(UUID().uuidString.prefix(8)).\(url.pathExtension)")
     }
 
     /// Decodes an image file into an RGBA buffer, optionally resampled

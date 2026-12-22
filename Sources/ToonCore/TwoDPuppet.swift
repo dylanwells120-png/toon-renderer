@@ -908,6 +908,15 @@ extension TwoDAnimationDocument {
         guard let file = try? JSONDecoder().decode(
             TwoDPuppetLibraryFile.self, from: data),
             file.puppet.isValid else { return false }
+        // Keys outside the scene range make the document invalid, so grow
+        // the range to fit the imported motion instead of dropping keys.
+        let keyFrames = file.puppet.poseKeyframes.map(\.frame)
+            + file.layers.flatMap { layer in
+                layer.transformKeyframes.map(\.frame)
+                    + layer.switchKeyframes.map(\.frame) + layer.cels.map(\.frame)
+            }
+        startFrame = min(startFrame, keyFrames.min() ?? startFrame)
+        endFrame = max(endFrame, keyFrames.max() ?? endFrame)
         // Remap every id so importing twice never collides.
         var layerMap: [UUID: UUID] = [:]
         for layer in file.layers { layerMap[layer.id] = UUID() }

@@ -748,6 +748,27 @@ public struct TwoDAnimationDocument: Codable, Equatable, Sendable {
         // first remaining child.
         for layerIndex in layers.indices {
             layers[layerIndex].switchKeyframes.removeAll { $0.childLayerID == id }
+            if layers[layerIndex].maskSourceLayerID == id {
+                layers[layerIndex].maskSourceLayerID = nil
+                layers[layerIndex].maskInvert = false
+            }
+        }
+        // Puppets keep their bones but stop driving the removed layer.
+        for index in puppets.indices {
+            for boneIndex in puppets[index].bones.indices
+            where puppets[index].bones[boneIndex].layerID == id {
+                puppets[index].bones[boneIndex].layerID = nil
+            }
+            if puppets[index].faceRig.mouthSwitchLayerID == id {
+                puppets[index].faceRig.mouthSwitchLayerID = nil
+            }
+            if puppets[index].faceRig.blinkSwitchLayerID == id {
+                puppets[index].faceRig.blinkSwitchLayerID = nil
+            }
+            puppets[index].faceRig.mouthChildByViseme =
+                puppets[index].faceRig.mouthChildByViseme.filter { $0.value != id }
+            puppets[index].faceRig.blinkChildByState =
+                puppets[index].faceRig.blinkChildByState.filter { $0.value != id }
         }
         return true
     }
