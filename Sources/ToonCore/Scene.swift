@@ -34,19 +34,49 @@ public struct AABB: Equatable, Sendable {
 }
 
 /// A surface material. Colors are linear RGB, as glTF stores them.
+/// Something that lies over a material, from the Kestrel engine's shaders.
+public enum SurfaceEffect: String, CaseIterable, Codable, Sendable {
+    /// Snow settles on the parts that face up.
+    case snow
+    /// Moving waves with foam and reflections.
+    case water
+}
+
 public struct Material: Equatable, Sendable, Codable {
+    /// `texture` value that hides the model's own pictures.
+    public static let noTexture = "none"
+
     public var name: String
     public var baseColor: Vec4
     /// glTF `roughnessFactor`. The clay default is 0.62 (MAT_Sakerton_Clay).
     public var roughness: Float
     /// glTF `emissiveFactor` (linear RGB). Used for lamp glow and eyes.
     public var emissive: Vec3
+    /// 0 = not metal, 1 = metal. nil means 0. Used by the realistic look.
+    public var metallic: Float?
+    /// nil shows the model's own pictures, `noTexture` shows none, and any
+    /// other value is the id of a library texture.
+    public var texture: String?
+    /// Size of the library texture or of the waves; nil means 1.
+    public var textureScale: Float?
+    public var effect: SurfaceEffect?
+    /// How much of `effect` to show, 0...1; nil means 0.6.
+    public var effectAmount: Float?
 
     public init(name: String, baseColor: Vec4, roughness: Float = 0.62, emissive: Vec3 = .zero) {
         self.name = name
         self.baseColor = baseColor
         self.roughness = roughness
         self.emissive = emissive
+    }
+
+    /// Shows a library texture in its usual colors.
+    public mutating func apply(_ libraryTexture: LibraryTexture) {
+        texture = libraryTexture.id
+        let tint = libraryTexture.tintColor
+        baseColor = Vec4(tint.x, tint.y, tint.z, baseColor.w)
+        roughness = 1
+        metallic = nil
     }
 }
 
@@ -100,6 +130,10 @@ public struct MeshPrimitive: Equatable, Sendable {
     public var uvs: [SIMD2<Float>]
     /// Pictures the model wraps around this part.
     public var maps: SurfaceMaps?
+    /// Positions and normals before posing, so library textures stay put on
+    /// a character that moves. nil means the mesh is not posed.
+    public var restPositions: [Vec3]?
+    public var restNormals: [Vec3]?
 
     public init(
         name: String,

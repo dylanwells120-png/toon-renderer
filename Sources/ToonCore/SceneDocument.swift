@@ -239,6 +239,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public var characters: [RigCharacter]? = nil
     /// Extra `.glb` files (props, characters) added on top of the main scene.
     public var assets: [SceneAsset]? = nil
+    /// Sky of the realistic look. nil means the default sky.
+    public var sky: SkyStyle? = nil
 
     public init(
         version: Int = SceneDocument.currentVersion,
@@ -399,8 +401,15 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         return lights.first(where: { $0.kind == .directional && $0.enabled })
     }
 
+    /// Settings at a frame, so clouds and waves move through the shot.
+    public func renderSettings(atFrame frame: Int) -> RenderSettings {
+        var result = renderSettings
+        result.time = Float(Double(frame) / max(fps, 1))
+        return result
+    }
+
     public var renderSettings: RenderSettings {
-        var result = RenderSettings(mode: style, clay: clay, toon: toon)
+        var result = RenderSettings(mode: style, clay: clay, toon: toon, sky: sky ?? SkyStyle())
         if let light = activeKeyLight {
             let direction = light.direction.normalized()
             if direction.lengthSquared > 1e-8 {

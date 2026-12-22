@@ -66,7 +66,7 @@ func renderSavedScene(sceneURL: URL, outputPath: String) throws {
         width: doc.width,
         height: doc.height,
         to: outputURL,
-        settings: doc.renderSettings
+        settings: doc.renderSettings(atFrame: poseFrame)
     )
     print(
         "Rendered frame \(options.frame) (pose \(poseFrame), \(doc.style.rawValue) style, on \(doc.stepSize)s) "

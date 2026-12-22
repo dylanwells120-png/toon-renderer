@@ -1,0 +1,860 @@
+[
+ {
+  "id": "grass_lush",
+  "name": "Grass Lush",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "grass_dry",
+  "name": "Grass Dry",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "grass_patchy",
+  "name": "Grass Patchy",
+  "category": "Ground",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "dirt",
+  "name": "Dirt",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "dirt_road",
+  "name": "Dirt Road / Tracks",
+  "category": "Ground",
+  "tileSize": 4.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "mud_wet",
+  "name": "Mud Wet",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "mud_dry",
+  "name": "Mud Dry",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "mud_cracked",
+  "name": "Mud Cracked",
+  "category": "Ground",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "sand_beach",
+  "name": "Sand Beach",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "sand_desert",
+  "name": "Sand Desert Aerial",
+  "category": "Ground",
+  "tileSize": 8.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "gravel",
+  "name": "Gravel",
+  "category": "Ground",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "pebbles",
+  "name": "Pebbles",
+  "category": "Ground",
+  "tileSize": 1.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "rock_cliff",
+  "name": "Rock Cliff",
+  "category": "Rock",
+  "tileSize": 6.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "rock_ground",
+  "name": "Rock Ground",
+  "category": "Rock",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "granite",
+  "name": "Granite",
+  "category": "Rock",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "sandstone",
+  "name": "Sandstone Cracked",
+  "category": "Rock",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "slate",
+  "name": "Slate",
+  "category": "Rock",
+  "tileSize": 2.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "stone_path",
+  "name": "Stone Path",
+  "category": "Built",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cobblestone",
+  "name": "Cobblestone",
+  "category": "Built",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "concrete",
+  "name": "Concrete",
+  "category": "Built",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "asphalt",
+  "name": "Asphalt",
+  "category": "Built",
+  "tileSize": 4.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "brick_pavement",
+  "name": "Brick Pavement",
+  "category": "Built",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "forest_floor",
+  "name": "Forest Floor",
+  "category": "Nature",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "forest_leaves",
+  "name": "Forest Leaves",
+  "category": "Nature",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "moss_rock",
+  "name": "Mossy Rock",
+  "category": "Rock",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "snow",
+  "name": "Snow",
+  "category": "Nature",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "clay",
+  "name": "Clay Floor",
+  "category": "Ground",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "red_soil",
+  "name": "Red Laterite Soil",
+  "category": "Ground",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "riverbed",
+  "name": "Dry Riverbed Rock",
+  "category": "Rock",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "pine_bark",
+  "name": "Pine Bark",
+  "category": "Nature",
+  "tileSize": 1.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "outdoor_tiles",
+  "name": "Outdoor Rock Tiles",
+  "category": "Built",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "marble",
+  "name": "Marble",
+  "category": "Rock",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "farm_soil",
+  "name": "Farm Soil",
+  "category": "Ground",
+  "tileSize": 4.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "wood_chip_path",
+  "name": "Wood Chip Path",
+  "category": "Nature",
+  "tileSize": 2.5,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "ice",
+  "name": "Ice Ground",
+  "category": "Nature",
+  "tileSize": 4.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "volcanic_lava_rock",
+  "name": "Volcanic Lava Rock",
+  "category": "Rock",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "tundra",
+  "name": "Tundra Ground",
+  "category": "Ground",
+  "tileSize": 4.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "savanna",
+  "name": "Savanna Dry Grass",
+  "category": "Ground",
+  "tileSize": 5.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "jungle_floor",
+  "name": "Jungle Floor",
+  "category": "Nature",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "red_clay",
+  "name": "Red Clay Soil",
+  "category": "Ground",
+  "tileSize": 3.0,
+  "tint": [
+   1,
+   1,
+   1
+  ]
+ },
+ {
+  "id": "cotton_jersey",
+  "name": "Cotton Jersey",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.26,
+  "tint": [
+   0.678,
+   0.511,
+   0.424
+  ]
+ },
+ {
+  "id": "cotton_poplin",
+  "name": "Cotton Poplin",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.29,
+  "tint": [
+   0.591,
+   0.831,
+   0.161
+  ]
+ },
+ {
+  "id": "canvas",
+  "name": "Canvas",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.27,
+  "tint": [
+   0.55,
+   0.357,
+   0.188
+  ]
+ },
+ {
+  "id": "linen",
+  "name": "Linen",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.27,
+  "tint": [
+   0.362,
+   0.516,
+   0.775
+  ]
+ },
+ {
+  "id": "corduroy",
+  "name": "Corduroy",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.27,
+  "tint": [
+   0.337,
+   0.372,
+   0.279
+  ]
+ },
+ {
+  "id": "waffle_cotton",
+  "name": "Waffle Cotton",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.28,
+  "tint": [
+   0.946,
+   0.416,
+   0.003
+  ]
+ },
+ {
+  "id": "terry_cloth",
+  "name": "Terry Cloth",
+  "category": "Fabric: Cotton",
+  "tileSize": 0.37,
+  "tint": [
+   0.003,
+   0.085,
+   0.388
+  ]
+ },
+ {
+  "id": "denim_blue",
+  "name": "Blue Denim",
+  "category": "Fabric: Denim",
+  "tileSize": 0.27,
+  "tint": [
+   0.07,
+   0.153,
+   0.283
+  ]
+ },
+ {
+  "id": "denim_black",
+  "name": "Black Denim",
+  "category": "Fabric: Denim",
+  "tileSize": 0.27,
+  "tint": [
+   0.033,
+   0.033,
+   0.033
+  ]
+ },
+ {
+  "id": "wool_suiting",
+  "name": "Wool Suiting",
+  "category": "Fabric: Wool",
+  "tileSize": 0.27,
+  "tint": [
+   0.247,
+   0.242,
+   0.233
+  ]
+ },
+ {
+  "id": "herringbone",
+  "name": "Herringbone Wool",
+  "category": "Fabric: Wool",
+  "tileSize": 0.27,
+  "tint": [
+   0.258,
+   0.242,
+   0.221
+  ]
+ },
+ {
+  "id": "wool_boucle",
+  "name": "Boucle Wool",
+  "category": "Fabric: Wool",
+  "tileSize": 0.31,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "tweed",
+  "name": "Tweed",
+  "category": "Fabric: Wool",
+  "tileSize": 0.3,
+  "tint": [
+   0.39,
+   0.193,
+   0.094
+  ]
+ },
+ {
+  "id": "felt",
+  "name": "Wool Felt",
+  "category": "Fabric: Wool",
+  "tileSize": 0.3,
+  "tint": [
+   0.079,
+   0.07,
+   0.068
+  ]
+ },
+ {
+  "id": "ribbed_knit",
+  "name": "Melange Jersey",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.29,
+  "tint": [
+   0.275,
+   0.387,
+   0.714
+  ]
+ },
+ {
+  "id": "knit_sweater",
+  "name": "Chunky Knit",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.35,
+  "tint": [
+   0.981,
+   0.801,
+   0.59
+  ]
+ },
+ {
+  "id": "knit_fleece",
+  "name": "Knitted Fleece",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.27,
+  "tint": [
+   0.124,
+   0.098,
+   0.07
+  ]
+ },
+ {
+  "id": "jogging_fleece",
+  "name": "Melange Fleece",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.27,
+  "tint": [
+   0.585,
+   0.562,
+   0.514
+  ]
+ },
+ {
+  "id": "fleece",
+  "name": "Polar Fleece",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.27,
+  "tint": [
+   0.8,
+   0.528,
+   0.297
+  ]
+ },
+ {
+  "id": "faux_fur",
+  "name": "Faux Fur",
+  "category": "Fabric: Knits and fleece",
+  "tileSize": 0.34,
+  "tint": [
+   1.0,
+   0.819,
+   0.632
+  ]
+ },
+ {
+  "id": "polyester_stretch",
+  "name": "Stretch Polyester",
+  "category": "Fabric: Sport and synthetic",
+  "tileSize": 0.26,
+  "tint": [
+   1.0,
+   0.518,
+   0.028
+  ]
+ },
+ {
+  "id": "polyester_terlenka",
+  "name": "Polyester",
+  "category": "Fabric: Sport and synthetic",
+  "tileSize": 0.27,
+  "tint": [
+   0.703,
+   0.54,
+   0.397
+  ]
+ },
+ {
+  "id": "nylon_ripstop",
+  "name": "Ripstop Nylon",
+  "category": "Fabric: Sport and synthetic",
+  "tileSize": 0.3,
+  "tint": [
+   0.121,
+   0.119,
+   0.018
+  ]
+ },
+ {
+  "id": "mesh_athletic",
+  "name": "Sport Mesh",
+  "category": "Fabric: Sport and synthetic",
+  "tileSize": 0.2,
+  "tint": [
+   0.015,
+   0.016,
+   0.017
+  ]
+ },
+ {
+  "id": "satin_silk",
+  "name": "Satin",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.26,
+  "tint": [
+   0.883,
+   0.522,
+   0.228
+  ]
+ },
+ {
+  "id": "velvet",
+  "name": "Velvet",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.28,
+  "tint": [
+   0.531,
+   0.034,
+   0.081
+  ]
+ },
+ {
+  "id": "jacquard",
+  "name": "Jacquard",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.28,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "sequin_glitter",
+  "name": "Sequins",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.25,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "chiffon_sheer",
+  "name": "Chiffon",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.26,
+  "tint": [
+   0.305,
+   0.916,
+   0.748
+  ]
+ },
+ {
+  "id": "lace",
+  "name": "Lace",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.3,
+  "tint": [
+   0.986,
+   0.916,
+   0.803
+  ]
+ },
+ {
+  "id": "tulle_net",
+  "name": "Tulle",
+  "category": "Fabric: Dressy",
+  "tileSize": 0.25,
+  "tint": [
+   0.881,
+   0.884,
+   0.936
+  ]
+ },
+ {
+  "id": "leather_smooth",
+  "name": "Leather",
+  "category": "Fabric: Leather",
+  "tileSize": 0.4,
+  "tint": [
+   0.105,
+   0.035,
+   0.007
+  ]
+ },
+ {
+  "id": "suede",
+  "name": "Suede",
+  "category": "Fabric: Leather",
+  "tileSize": 0.29,
+  "tint": [
+   0.009,
+   0.144,
+   0.19
+  ]
+ },
+ {
+  "id": "gingham_check",
+  "name": "Gingham",
+  "category": "Fabric: Patterns",
+  "tileSize": 0.28,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "stripes_breton",
+  "name": "Breton Stripes",
+  "category": "Fabric: Patterns",
+  "tileSize": 0.4,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "flannel_plaid",
+  "name": "Flannel Plaid",
+  "category": "Fabric: Patterns",
+  "tileSize": 0.45,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "houndstooth",
+  "name": "Houndstooth",
+  "category": "Fabric: Patterns",
+  "tileSize": 0.3,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ {
+  "id": "camo",
+  "name": "Camouflage",
+  "category": "Fabric: Patterns",
+  "tileSize": 0.5,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ }
+]

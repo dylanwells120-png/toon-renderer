@@ -113,6 +113,9 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
     private let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let materialPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let materialColorWell = NSColorWell()
+    private let texturePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let effectPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let skyCheckbox = NSButton(checkboxWithTitle: "Show sky", target: nil, action: nil)
     private let skyColorWell = NSColorWell()
     private let groundColorWell = NSColorWell()
 
@@ -441,14 +444,14 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         stack.addArrangedSubview(makeSingleRow("Shadow Softness", key: "clay.shadowSoftness"))
 
         let pointLightHint = NSTextField(
-            wrappingLabelWithString: "Select a light in the Scene tab to edit its color, intensity and position or direction. Enable/disable it there too. Up to four point lights affect both styles; the active directional light drives Toon shading and the Clay key."
+            wrappingLabelWithString: "Select a light in the Scene tab to edit its color, intensity and position or direction. Enable/disable it there too. Up to four point lights affect every style; the active directional light drives Toon shading, the Clay key and the Realistic sun."
         )
         pointLightHint.font = NSFont.systemFont(ofSize: 11)
         pointLightHint.textColor = .secondaryLabelColor
         stack.addArrangedSubview(pointLightHint)
 
         let modeHint = NSTextField(
-            wrappingLabelWithString: "Environment fill and soft shadows are used by Clay mode. Toon mode uses the active directional light without shadows."
+            wrappingLabelWithString: "Soft shadows and the ambient amount are used by the Clay and Realistic styles; the sky and ground colors by Clay only. Toon uses the active directional light without shadows."
         )
         modeHint.font = NSFont.systemFont(ofSize: 11)
         modeHint.textColor = .secondaryLabelColor
@@ -462,7 +465,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         stack.addArrangedSubview(sectionLabel("Style"))
         stylePopup.controlSize = .small
         stylePopup.font = NSFont.systemFont(ofSize: 11)
-        stylePopup.addItems(withTitles: ["Clay (claymation)", "Toon (cel + outlines)"])
+        stylePopup.addItems(withTitles: ["Clay (claymation)", "Toon (cel + outlines)", "Realistic (sun and sky)"])
         stylePopup.target = self
         stylePopup.action = #selector(styleChanged(_:))
         stylePopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
@@ -493,6 +496,36 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         stack.addArrangedSubview(colorRow)
 
         stack.addArrangedSubview(makeSingleRow("Roughness", key: "mat.roughness"))
+        stack.addArrangedSubview(makeSingleRow("Metal", key: "mat.metallic"))
+
+        TextureMenu.fill(texturePopup, leading: [("Model's own", ""), ("None", Material.noTexture)])
+        effectPopup.addItems(withTitles: ["None", "Snow", "Water"])
+        for (title, popup, action) in [
+            ("Texture", texturePopup, #selector(textureChanged(_:))),
+            ("Effect", effectPopup, #selector(effectChanged(_:))),
+        ] {
+            popup.controlSize = .small
+            popup.font = NSFont.systemFont(ofSize: 11)
+            popup.target = self
+            popup.action = action
+            popup.setAccessibilityLabel(title)
+            stack.addArrangedSubview(fieldLabel(title))
+            popup.widthAnchor.constraint(equalToConstant: 220).isActive = true
+            stack.addArrangedSubview(popup)
+            stack.addArrangedSubview(title == "Texture"
+                ? makeSingleRow("Texture Size", key: "mat.scale")
+                : makeSingleRow("Effect Amount", key: "mat.effectAmount"))
+        }
+
+        stack.addArrangedSubview(sectionLabel("Realistic Sky"))
+        skyCheckbox.controlSize = .small
+        skyCheckbox.font = NSFont.systemFont(ofSize: 11)
+        skyCheckbox.target = self
+        skyCheckbox.action = #selector(skyChanged(_:))
+        stack.addArrangedSubview(skyCheckbox)
+        stack.addArrangedSubview(makeSingleRow("Clouds", key: "sky.clouds"))
+        stack.addArrangedSubview(makeSingleRow("Cloud Speed", key: "sky.speed"))
+        stack.addArrangedSubview(makeSingleRow("Haze", key: "sky.haze"))
 
         stack.addArrangedSubview(sectionLabel("Clay Look"))
         let clayRows: [(String, String)] = [
@@ -997,7 +1030,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func updateClayControls() {
         guard let doc = document else { return }
-        stylePopup.selectItem(at: doc.style == .clay ? 0 : 1)
+        stylePopup.selectItem(at: Self.styles.firstIndex(of: doc.style) ?? 0)
 
         materialPopup.removeAllItems()
         if doc.materials.isEmpty {
@@ -1010,10 +1043,14 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
             selectedMaterialIndex = min(max(selectedMaterialIndex, 0), doc.materials.count - 1)
             materialPopup.selectItem(at: selectedMaterialIndex)
-            let material = doc.materials[selectedMaterialIndex]
-            materialColorWell.color = nsColor(fromLinear: material.baseColor.xyz)
-            fields["mat.roughness"]?.stringValue = format(material.roughness)
+            showMaterial(doc.materials[selectedMaterialIndex])
         }
+
+        let sky = doc.sky ?? SkyStyle()
+        skyCheckbox.state = sky.isVisible ? .on : .off
+        fields["sky.clouds"]?.stringValue = format(sky.cloudCoverage)
+        fields["sky.speed"]?.stringValue = format(sky.cloudSpeed)
+        fields["sky.haze"]?.stringValue = format(sky.haze)
 
         let clay = doc.clay
         fields["clay.subsurface"]?.stringValue = format(clay.subsurfaceWeight)
@@ -1030,6 +1067,50 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         fields["clay.warmTint"]?.stringValue = format(clay.warmTint)
         fields["clay.vignette"]?.stringValue = format(clay.vignette)
         fields["clay.dof"]?.stringValue = format(clay.dofMaxRadius)
+    }
+
+    private static let styles: [RenderStyle] = [.clay, .toon, .realistic]
+
+    private func showMaterial(_ material: Material) {
+        materialColorWell.color = nsColor(fromLinear: material.baseColor.xyz)
+        fields["mat.roughness"]?.stringValue = format(material.roughness)
+        fields["mat.metallic"]?.stringValue = format(material.metallic ?? 0)
+        fields["mat.scale"]?.stringValue = format(material.textureScale ?? 1)
+        fields["mat.effectAmount"]?.stringValue = format(material.effectAmount ?? 0.6)
+        TextureMenu.select(material.texture ?? "", in: texturePopup)
+        effectPopup.selectItem(at: material.effect == .snow ? 1 : material.effect == .water ? 2 : 0)
+    }
+
+    /// Changes the selected material as one undo step.
+    private func editMaterial(_ change: (inout Material) -> Void) {
+        guard !isUpdatingUI, var doc = document,
+              doc.materials.indices.contains(selectedMaterialIndex) else { return }
+        change(&doc.materials[selectedMaterialIndex])
+        guard doc != document else { return }
+        commit(doc, cameraAffected: false)
+    }
+
+    @objc private func textureChanged(_ sender: Any?) {
+        guard let id = TextureMenu.selection(in: texturePopup) else { return }
+        editMaterial { material in
+            if let texture = TextureLibrary.shared.texture(named: id) {
+                material.apply(texture)
+            } else {
+                material.texture = id.isEmpty ? nil : id
+            }
+        }
+    }
+
+    @objc private func effectChanged(_ sender: Any?) {
+        editMaterial { $0.effect = [nil, .snow, .water][max(effectPopup.indexOfSelectedItem, 0)] }
+    }
+
+    @objc private func skyChanged(_ sender: Any?) {
+        guard !isUpdatingUI, var doc = document else { return }
+        var sky = doc.sky ?? SkyStyle()
+        sky.isVisible = skyCheckbox.state == .on
+        doc.sky = sky
+        commit(doc, cameraAffected: false)
     }
 
     // MARK: - Number helpers
@@ -1365,10 +1446,26 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             var material = old
             material.baseColor = Vec4(linearVec(from: materialColorWell.color), old.baseColor.w)
             material.roughness = min(max(readFloat("mat.roughness", old: old.roughness), 0), 1)
+            let metallic = min(max(readFloat("mat.metallic", old: old.metallic ?? 0), 0), 1)
+            if metallic != old.metallic ?? 0 { material.metallic = metallic }
+            let scale = min(max(readFloat("mat.scale", old: old.textureScale ?? 1), 0.01), 100)
+            if scale != old.textureScale ?? 1 { material.textureScale = scale }
+            let amount = min(max(readFloat("mat.effectAmount", old: old.effectAmount ?? 0.6), 0), 1)
+            if amount != old.effectAmount ?? 0.6 { material.effectAmount = amount }
             if material != old {
                 doc.materials[index] = material
                 changed = true
             }
+        }
+
+        let oldSky = doc.sky ?? SkyStyle()
+        var sky = oldSky
+        sky.cloudCoverage = min(max(readFloat("sky.clouds", old: sky.cloudCoverage), 0), 1)
+        sky.cloudSpeed = min(max(readFloat("sky.speed", old: sky.cloudSpeed), 0), 0.5)
+        sky.haze = min(max(readFloat("sky.haze", old: sky.haze), 1), 10)
+        if sky != oldSky {
+            doc.sky = sky
+            changed = true
         }
 
         let oldClay = doc.clay
@@ -1440,7 +1537,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             guard doc.lights[index].color != color else { return }
             doc.lights[index].color = color
             commit(doc, cameraAffected: false)
-        } else if selectedRow != nil, sender === materialColorWell {
+        } else if sender === materialColorWell {
             guard !doc.materials.isEmpty else { return }
             let index = min(max(selectedMaterialIndex, 0), doc.materials.count - 1)
             let color = linearVec(from: sender.color)
@@ -1453,7 +1550,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     @objc private func styleChanged(_ sender: Any?) {
         guard !isUpdatingUI, var doc = document else { return }
-        let style: RenderStyle = stylePopup.indexOfSelectedItem == 1 ? .toon : .clay
+        let style = Self.styles[max(stylePopup.indexOfSelectedItem, 0)]
         guard doc.style != style else { return }
         doc.style = style
         commit(doc, cameraAffected: false)
@@ -1463,9 +1560,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard !isUpdatingUI, let doc = document, !doc.materials.isEmpty else { return }
         selectedMaterialIndex = min(max(materialPopup.indexOfSelectedItem, 0), doc.materials.count - 1)
         isUpdatingUI = true
-        let material = doc.materials[selectedMaterialIndex]
-        materialColorWell.color = nsColor(fromLinear: material.baseColor.xyz)
-        fields["mat.roughness"]?.stringValue = format(material.roughness)
+        showMaterial(doc.materials[selectedMaterialIndex])
         isUpdatingUI = false
     }
 

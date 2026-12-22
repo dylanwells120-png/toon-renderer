@@ -27,11 +27,13 @@ public enum MetalRendererError: Error, LocalizedError {
 }
 
 /// Per-vertex data uploaded to the GPU. Layout matches `struct Vertex` in MSL:
-/// two float3 values and a float2, 48 bytes stride, 16-byte alignment.
+/// two float3 values, a float2 and two more float3 values, 80 bytes stride, 16-byte alignment.
 struct GPUVertex {
     var position: SIMD3<Float>
     var normal: SIMD3<Float>
     var uv: SIMD2<Float>
+    var rest: SIMD3<Float>
+    var restNormal: SIMD3<Float>
 }
 
 /// Per-frame uniforms. Layout matches `struct FrameUniforms` in MSL.
@@ -70,6 +72,8 @@ struct ObjectUniforms {
     var emissive: SIMD4<Float>
     var maps: SIMD4<Float> = .zero
     var mapParams: SIMD4<Float> = .zero
+    var mapping: SIMD4<Float> = .zero
+    var stretch: SIMD4<Float> = SIMD4(1, 1, 1, 1)
 }
 
 private struct GPUPrimitive {
@@ -101,7 +105,7 @@ public final class MetalRenderer {
     /// Background color. Values are written as-is (sRGB), like the PNG bytes.
     /// Clay: warm dark studio backdrop. Toon: the original blue sky.
     public var clearColor: MTLClearColor {
-        if settings.mode == .clay {
+        if settings.mode != .toon {
             return MTLClearColor(red: 0.055, green: 0.045, blue: 0.04, alpha: 0)
         }
         return MTLClearColor(red: 0.58, green: 0.77, blue: 0.93, alpha: 0)
@@ -112,6 +116,11 @@ public final class MetalRenderer {
     private let toonPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
     private let postPipeline: MTLRenderPipelineState
+    private let realisticPipeline: MTLRenderPipelineState
+    private let skyPipeline: MTLRenderPipelineState
+    private let skyLutPipeline: MTLRenderPipelineState
+    private let skyLut: MTLTexture
+    private let skySampler: MTLSamplerState
     private let sceneDepthState: MTLDepthStencilState
     private let shadowDepthState: MTLDepthStencilState
     private let shadowSampler: MTLSamplerState
@@ -198,6 +207,24 @@ public final class MetalRenderer {
             colorFormat: colorPixelFormat,
             depthFormat: .depth32Float
         )
+        self.realisticPipeline = try makePipeline(
+            vertexName: "clay_vertex",
+            fragmentName: "realistic_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .depth32Float
+        )
+        self.skyPipeline = try makePipeline(
+            vertexName: "sky_vertex",
+            fragmentName: "sky_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .depth32Float
+        )
+        self.skyLutPipeline = try makePipeline(
+            vertexName: "sky_vertex",
+            fragmentName: "sky_lut_fragment",
+            colorFormat: .rgba16Float,
+            depthFormat: .invalid
+        )
         self.postPipeline = try makePipeline(
             vertexName: "post_vertex",
             fragmentName: "post_fragment",
@@ -253,6 +280,24 @@ public final class MetalRenderer {
             throw MetalRendererError.pipelineCreationFailed("could not create the texture sampler")
         }
         self.wrapSampler = wrapSampler
+
+        let skyDescriptor = MTLSamplerDescriptor()
+        skyDescriptor.label = "Sky sampler"
+        skyDescriptor.minFilter = .linear
+        skyDescriptor.magFilter = .linear
+        skyDescriptor.mipFilter = .linear
+        skyDescriptor.sAddressMode = .repeat
+        skyDescriptor.tAddressMode = .clampToEdge
+        let lutDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: 256, height: 128, mipmapped: true)
+        lutDescriptor.usage = [.renderTarget, .shaderRead]
+        lutDescriptor.storageMode = .private
+        guard let skySampler = device.makeSamplerState(descriptor: skyDescriptor),
+              let skyLut = device.makeTexture(descriptor: lutDescriptor) else {
+            throw MetalRendererError.textureCreationFailed("sky")
+        }
+        self.skySampler = skySampler
+        self.skyLut = skyLut
         self.textures = try SurfaceTextureCache(device: device)
 
         let shadowDescriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -292,7 +337,9 @@ public final class MetalRenderer {
                         GPUVertex(
                             position: SIMD3<Float>(p.x, p.y, p.z),
                             normal: SIMD3<Float>(n.x, n.y, n.z),
-                            uv: i < primitive.uvs.count ? primitive.uvs[i] : .zero
+                            uv: i < primitive.uvs.count ? primitive.uvs[i] : .zero,
+                            rest: simd(primitive.restPositions, i) ?? SIMD3(p.x, p.y, p.z),
+                            restNormal: simd(primitive.restNormals, i) ?? SIMD3(n.x, n.y, n.z)
                         )
                     )
                 }
@@ -324,6 +371,11 @@ public final class MetalRenderer {
             builtMeshes.append(primitives)
         }
         return builtMeshes
+    }
+
+    private static func simd(_ values: [Vec3]?, _ index: Int) -> SIMD3<Float>? {
+        guard let values, index < values.count else { return nil }
+        return SIMD3(values[index].x, values[index].y, values[index].z)
     }
 
     // MARK: - Targets
@@ -384,7 +436,7 @@ public final class MetalRenderer {
         let light = settings.lightDirection.normalized()
         let clay = settings.clay
         let toon = settings.toon
-        let isClay = settings.mode == .clay
+        let isToon = settings.mode == .toon
         let w = Float(max(width, 1))
         let h = Float(max(height, 1))
         let points = Array(settings.pointLights.prefix(4))
@@ -402,7 +454,7 @@ public final class MetalRenderer {
             viewProjection: camera.viewProjectionMatrix(aspect: w / h),
             lightViewProjection: makeShadowMatrix(),
             cameraPosition: SIMD4<Float>(eye.x, eye.y, eye.z, 1),
-            lightDirection: SIMD4<Float>(light.x, light.y, light.z, isClay ? 0 : 1),
+            lightDirection: SIMD4<Float>(light.x, light.y, light.z, isToon ? 1 : 0),
             shade: SIMD4<Float>(toon.outlineWidth, toon.rimStrength, toon.rimPower, clay.shadowStrength),
             clayA: SIMD4<Float>(clay.roughnessScale, clay.subsurfaceWeight, clay.bumpStrength, clay.fingerprintScale),
             clayB: SIMD4<Float>(clay.keyIntensity, clay.ambientIntensity, clay.shadowSoftness, clay.exposure),
@@ -427,9 +479,23 @@ public final class MetalRenderer {
 
     /// Fills in the picture settings of `object` and binds the pictures.
     private func bindSurface(
-        of primitive: GPUPrimitive, object: inout ObjectUniforms, encoder: MTLRenderCommandEncoder
+        of primitive: GPUPrimitive, material: Material,
+        object: inout ObjectUniforms, encoder: MTLRenderCommandEncoder
     ) {
-        let maps = primitive.maps
+        let library = material.texture.flatMap { TextureLibrary.shared.surfaceMaps($0) }
+        let maps = library ?? (material.texture == nil ? primitive.maps : nil)
+        let scale = max(material.textureScale ?? 1, 0.001)
+        if library != nil, let texture = material.texture.flatMap({ TextureLibrary.shared.texture(named: $0) }) {
+            object.mapping.x = 1
+            object.mapping.y = 1 / (max(texture.tileSize, 0.001) * scale)
+        }
+        object.mapping.z = material.effect == .snow ? 1 : material.effect == .water ? 2 : 0
+        object.mapping.w = min(max(material.effectAmount ?? 0.6, 0), 1)
+        let m = object.model
+        object.stretch = SIMD4<Float>(
+            m.transformDirection(Vec3(1, 0, 0)).length, m.transformDirection(Vec3(0, 1, 0)).length,
+            m.transformDirection(Vec3(0, 0, 1)).length, material.effect == nil ? 1 : scale)
+        object.materialParams.y = material.metallic ?? 0
         let bound = [
             maps?.baseColor.flatMap { textures.texture(for: $0, isColor: true) },
             maps?.normal.flatMap { textures.texture(for: $0, isColor: false) },
@@ -465,11 +531,33 @@ public final class MetalRenderer {
         guard let sceneColor = sceneColor, let sceneDepth = sceneDepth else { return }
 
         var frame = makeFrameUniforms(camera: camera, width: width, height: height)
-        let isClay = settings.mode == .clay
+        let isToon = settings.mode == .toon
+        let isRealistic = settings.mode == .realistic
+        var kestrel = KestrelFrame(settings: settings, eye: camera.position())
+        var waves = KestrelWave.set(steepness: 0.65, time: settings.time)
         let fallbackMaterial = Material(name: "Default", baseColor: Vec4(1, 1, 1, 1))
 
-        // Pass 1: shadow map from the key light (clay style only).
-        if isClay {
+        // The sky's light in every direction, blurred by the smaller levels.
+        if isRealistic {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = skyLut
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
+                encoder.label = "ToonRenderer sky light"
+                encoder.setRenderPipelineState(skyLutPipeline)
+                encoder.setFragmentBytes(&kestrel, length: MemoryLayout<KestrelFrame>.stride, index: 3)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                encoder.endEncoding()
+            }
+            if let blit = commandBuffer.makeBlitCommandEncoder() {
+                blit.generateMipmaps(for: skyLut)
+                blit.endEncoding()
+            }
+        }
+
+        // Pass 1: shadow map from the key light (not in the toon style).
+        if !isToon {
             let shadowPass = MTLRenderPassDescriptor()
             shadowPass.depthAttachment.texture = shadowMap
             shadowPass.depthAttachment.loadAction = .clear
@@ -545,8 +633,21 @@ public final class MetalRenderer {
             // glTF and Blender use counter-clockwise front faces in right-handed space.
             encoder.setFrontFacing(.counterClockwise)
 
-            if isClay {
-                encoder.setRenderPipelineState(clayPipeline)
+            encoder.setFragmentBytes(&kestrel, length: MemoryLayout<KestrelFrame>.stride, index: 3)
+            encoder.setFragmentBytes(&waves, length: MemoryLayout<KestrelWave>.stride * waves.count, index: 4)
+            if isRealistic, settings.sky.isVisible,
+               var inverse = frame.viewProjection.inverted() {
+                encoder.setRenderPipelineState(skyPipeline)
+                encoder.setCullMode(.none)
+                encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&inverse, length: MemoryLayout<Mat4>.stride, index: 5)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+
+            if !isToon {
+                encoder.setRenderPipelineState(isRealistic ? realisticPipeline : clayPipeline)
+                encoder.setFragmentTexture(skyLut, index: 5)
+                encoder.setFragmentSamplerState(skySampler, index: 2)
                 encoder.setCullMode(.back)
                 encoder.setFragmentTexture(shadowMap, index: 0)
                 encoder.setFragmentSamplerState(shadowSampler, index: 0)
@@ -570,7 +671,7 @@ public final class MetalRenderer {
                             materialParams: SIMD4<Float>(material.roughness, 0, 0, 0),
                             emissive: SIMD4<Float>(emissive.x, emissive.y, emissive.z, 0)
                         )
-                        bindSurface(of: gpuPrimitive, object: &object, encoder: encoder)
+                        bindSurface(of: gpuPrimitive, material: material, object: &object, encoder: encoder)
                         encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
                         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
                         encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
@@ -592,7 +693,11 @@ public final class MetalRenderer {
                     guard instance.meshIndex >= 0, instance.meshIndex < gpuMeshes.count else { continue }
                     let normalMatrix = instance.worldMatrix.normalMatrix()
                     // The hull would fill the holes of a cut-out picture with ink.
-                    for gpuPrimitive in gpuMeshes[instance.meshIndex] where !gpuPrimitive.hasCutouts {
+                    for gpuPrimitive in gpuMeshes[instance.meshIndex] {
+                        let index = gpuPrimitive.materialIndex
+                        let ownPictures = !scene.materials.indices.contains(index)
+                            || scene.materials[index].texture == nil
+                        if gpuPrimitive.hasCutouts, ownPictures { continue }
                         var object = ObjectUniforms(
                             model: instance.worldMatrix,
                             normalMatrix: normalMatrix,
@@ -635,7 +740,7 @@ public final class MetalRenderer {
                             materialParams: SIMD4<Float>(0, 0, 0, 0),
                             emissive: SIMD4<Float>(0, 0, 0, 0)
                         )
-                        bindSurface(of: gpuPrimitive, object: &object, encoder: encoder)
+                        bindSurface(of: gpuPrimitive, material: material, object: &object, encoder: encoder)
                         encoder.setVertexBuffer(gpuPrimitive.vertexBuffer, offset: 0, index: 0)
                         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
                         encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)

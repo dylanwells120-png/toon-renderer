@@ -22,7 +22,7 @@ public enum SceneEditTools {
 
     /// Every tool in this file, for hosts that dispatch by name.
     public static let toolNames: Set<String> = sceneToolNames.union([
-        "studio_movie_timeline", "studio_list_library", "studio_guide",
+        "studio_movie_timeline", "studio_list_library", "studio_list_textures", "studio_guide",
     ])
 
     /// Tools that only read. They must not mark the scene changed.
@@ -157,6 +157,11 @@ public enum SceneEditTools {
             "index": index, "name": material.name,
             "color": [number(color.x), number(color.y), number(color.z), number(color.w)],
             "roughness": number(material.roughness), "emissive": array(material.emissive),
+            "metallic": number(material.metallic ?? 0),
+            "texture": material.texture ?? "model",
+            "texture_scale": number(material.textureScale ?? 1),
+            "effect": material.effect?.rawValue ?? "none",
+            "effect_amount": number(material.effectAmount ?? 0.6),
         ]
     }
 
@@ -167,6 +172,7 @@ public enum SceneEditTools {
             "dof_enabled": document.dofEnabled, "fstop": number(document.fstop),
             "animation_enabled": document.animationEnabled,
             "clay": styleDictionary(document.clay), "toon": styleDictionary(document.toon),
+            "sky": styleDictionary(document.sky ?? SkyStyle()),
         ]
     }
 
@@ -410,6 +416,14 @@ public enum SceneEditTools {
 
     // MARK: Materials and render settings
 
+    /// `studio_list_textures`; needs no open scene.
+    public static func listTextures(_ arguments: [String: Any]) -> [String: Any] {
+        let filter = string(arguments, "category")?.lowercased() ?? ""
+        return ["textures": TextureLibrary.shared.textures
+            .filter { filter.isEmpty || $0.category.lowercased().contains(filter) }
+            .map { ["id": $0.id, "name": $0.name, "category": $0.category, "tile_size": number($0.tileSize)] as [String: Any] }]
+    }
+
     private static func editMaterial(
         _ arguments: [String: Any], _ document: inout SceneDocument
     ) throws -> [String: Any] {
@@ -434,6 +448,21 @@ public enum SceneEditTools {
         var material = document.materials[index]
         var changed = false
         if let name = string(arguments, "name") { material.name = name; changed = true }
+        // The texture comes first: it sets a color and roughness that the
+        // other arguments may override.
+        if let raw = string(arguments, "texture") {
+            switch raw.lowercased() {
+            case "model": material.texture = nil
+            case Material.noTexture: material.texture = Material.noTexture
+            default:
+                guard let texture = TextureLibrary.shared.texture(named: raw) else {
+                    throw SceneEditError(
+                        "No library texture named \"\(raw)\". studio_list_textures lists them; \"model\" shows the model's own pictures and \"none\" shows none.")
+                }
+                material.apply(texture)
+            }
+            changed = true
+        }
         if let color = try color(arguments, "color") {
             let alpha = (arguments["color"] as? [Any])?.count == 4 ? color.w : material.baseColor.w
             material.baseColor = Vec4(color.x, color.y, color.z, alpha)
@@ -445,7 +474,24 @@ public enum SceneEditTools {
         if let emissive = try color(arguments, "emissive") {
             material.emissive = Vec3(emissive.x, emissive.y, emissive.z); changed = true
         }
-        try requireChange(changed, "name, color, roughness or emissive")
+        if let metallic = try float(arguments, "metallic", in: 0...1) {
+            material.metallic = metallic; changed = true
+        }
+        if let scale = try float(arguments, "texture_scale", in: 0.01...100) {
+            material.textureScale = scale; changed = true
+        }
+        if let raw = string(arguments, "effect") {
+            guard raw.lowercased() == "none" || SurfaceEffect(rawValue: raw.lowercased()) != nil else {
+                throw SceneEditError("effect must be none, snow or water.")
+            }
+            material.effect = SurfaceEffect(rawValue: raw.lowercased()); changed = true
+        }
+        if let amount = try float(arguments, "effect_amount", in: 0...1) {
+            material.effectAmount = amount; changed = true
+        }
+        try requireChange(
+            changed,
+            "name, color, roughness, metallic, emissive, texture, texture_scale, effect or effect_amount")
         document.materials[index] = material
         return materialDictionary(material, index: index)
     }
@@ -456,7 +502,7 @@ public enum SceneEditTools {
         var changed = false
         if let raw = string(arguments, "style") {
             guard let style = RenderStyle(rawValue: raw.lowercased()) else {
-                throw SceneEditError("style must be clay or toon.")
+                throw SceneEditError("style must be clay, toon or realistic.")
             }
             document.style = style; changed = true
         }
@@ -475,8 +521,11 @@ public enum SceneEditTools {
         if let toon = arguments["toon"] {
             document.toon = try merging(toon, into: document.toon, field: "toon"); changed = true
         }
+        if let sky = arguments["sky"] {
+            document.sky = try merging(sky, into: document.sky ?? SkyStyle(), field: "sky"); changed = true
+        }
         try requireChange(
-            changed, "style, width, height, dof_enabled, fstop, animation_enabled, clay or toon")
+            changed, "style, width, height, dof_enabled, fstop, animation_enabled, clay, toon or sky")
         return settingsDictionary(document)
     }
 
@@ -524,6 +573,11 @@ public enum SceneEditTools {
                     vector = parsed.normalized()
                 }
                 raw[key] = ["x": Double(vector.x), "y": Double(vector.y), "z": Double(vector.z)]
+            } else if style is SkyStyle, key == "isVisible" {
+                guard let flag = bool(changes, name) else {
+                    throw SceneEditError("\(name) must be true or false.")
+                }
+                raw[key] = flag
             } else {
                 guard let number = try float(changes, name, in: 0...100_000) else {
                     throw SceneEditError("\(name) must be a number.")

@@ -6,9 +6,33 @@ import Foundation
 ///   soft subsurface feel, warm film lighting, soft shadows and depth of field.
 /// - `.toon` is the original cel-shaded look with flat light bands, a hard rim
 ///   light and inverted-hull ink outlines. It is kept so nothing is lost.
+/// - `.realistic` lights the scene with the Kestrel engine's shaders: metal
+///   and rough surfaces, a real sky with moving clouds, and a filmic finish.
 public enum RenderStyle: String, CaseIterable, Sendable, Codable {
     case clay
     case toon
+    case realistic
+}
+
+/// The sky of the realistic look.
+public struct SkyStyle: Equatable, Sendable, Codable {
+    /// Draws the sky behind the scene. It lights the scene either way.
+    public var isVisible: Bool
+    /// 0 = clear, 1 = overcast.
+    public var cloudCoverage: Float
+    /// Drift speed, 0...0.5.
+    public var cloudSpeed: Float
+    /// 1 = crisp mountain air, 10 = hazy.
+    public var haze: Float
+
+    public init(
+        isVisible: Bool = true, cloudCoverage: Float = 0.45, cloudSpeed: Float = 0.02, haze: Float = 2.2
+    ) {
+        self.isVisible = isVisible
+        self.cloudCoverage = cloudCoverage
+        self.cloudSpeed = cloudSpeed
+        self.haze = haze
+    }
 }
 
 /// Art direction knobs for the toon look.
@@ -141,21 +165,28 @@ public struct RenderSettings: Equatable, Sendable, Codable {
     public var toon: ToonStyle
     /// Up to four enabled point lights. The renderer uses the first four.
     public var pointLights: [PointLightSetting]
+    public var sky: SkyStyle
+    /// Seconds into the shot, for clouds and waves.
+    public var time: Float
 
     public init(
         mode: RenderStyle = .clay,
         clay: ClayStyle = ClayStyle(),
         toon: ToonStyle = ToonStyle(),
-        pointLights: [PointLightSetting] = []
+        pointLights: [PointLightSetting] = [],
+        sky: SkyStyle = SkyStyle(),
+        time: Float = 0
     ) {
         self.mode = mode
         self.clay = clay
         self.toon = toon
         self.pointLights = pointLights
+        self.sky = sky
+        self.time = time
     }
 
     /// Unit vector that points from the scene toward the key light.
     public var lightDirection: Vec3 {
-        mode == .clay ? clay.lightDirection : toon.lightDirection
+        mode == .toon ? toon.lightDirection : clay.lightDirection
     }
 }
