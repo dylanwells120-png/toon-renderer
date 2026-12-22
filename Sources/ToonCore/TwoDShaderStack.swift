@@ -24,6 +24,11 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
     case filmGrain = "film_grain"
     /// Screentone dots in the dark areas, rotated by direction.
     case halftone
+    /// Metal code stored in the entry, written in the shader editor.
+    case custom
+
+    /// The fixed effects, without `custom`.
+    public static let builtIn = allCases.filter { $0 != .custom }
 
     public var displayName: String {
         switch self {
@@ -34,6 +39,7 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
         case .speedLines: "Speed Lines"
         case .filmGrain: "Film Grain"
         case .halftone: "Halftone Screentone"
+        case .custom: "Custom Shader"
         }
     }
 
@@ -53,6 +59,8 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
             "Deterministic moving grain. Density sets grain cell size, threshold sets the brightness tilt, color tints the grain, strength sets its opacity."
         case .halftone:
             "Rotated screentone dots in dark areas. Density sets dot frequency, threshold sets the darkness cutoff, direction rotates the screen, color is the ink."
+        case .custom:
+            "Your own shader code. What the sliders do is up to the code."
         }
     }
 
@@ -91,6 +99,7 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
         case .speedLines: 4
         case .filmGrain: 5
         case .halftone: 6
+        case .custom: 7
         }
     }
 
@@ -125,6 +134,8 @@ public enum TwoDShaderKind: String, Codable, CaseIterable, Sendable {
             return TwoDShaderParameters(
                 strength: 0.85, threshold: 0.32, color: ink,
                 direction: 45, density: 0.5)
+        case .custom:
+            return TwoDShaderTemplate.starter.parameters
         }
     }
 }
@@ -219,13 +230,23 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
     public var kind: TwoDShaderKind
     public var isEnabled: Bool
     public var parameters: TwoDShaderParameters
+    /// Name, Metal code and library texture of a custom shader.
+    public var name: String
+    public var source: String
+    public var texture: String?
 
     public init(
         id: UUID = UUID(),
         kind: TwoDShaderKind,
         isEnabled: Bool = true,
-        parameters: TwoDShaderParameters? = nil
+        parameters: TwoDShaderParameters? = nil,
+        name: String = "",
+        source: String? = nil,
+        texture: String? = nil
     ) {
+        self.name = name
+        self.source = source ?? (kind == .custom ? TwoDShaderTemplate.starter.source : "")
+        self.texture = texture
         self.id = id
         self.kind = kind
         self.isEnabled = isEnabled
@@ -233,7 +254,7 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, isEnabled, enabled, parameters
+        case id, kind, isEnabled, enabled, parameters, name, source, texture
     }
 
     public init(from decoder: Decoder) throws {
@@ -242,6 +263,9 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
         kind = try container.decode(TwoDShaderKind.self, forKey: .kind)
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled)
             ?? container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        source = try container.decodeIfPresent(String.self, forKey: .source) ?? ""
+        texture = try container.decodeIfPresent(String.self, forKey: .texture)
         if let patch = try container.decodeIfPresent(
             ParametersPatch.self, forKey: .parameters) {
             var merged = kind.defaultParameters
@@ -270,9 +294,15 @@ public struct TwoDShaderEntry: Codable, Equatable, Sendable, Identifiable {
         try container.encode(kind, forKey: .kind)
         try container.encode(isEnabled, forKey: .isEnabled)
         try container.encode(parameters, forKey: .parameters)
+        if !name.isEmpty { try container.encode(name, forKey: .name) }
+        if !source.isEmpty { try container.encode(source, forKey: .source) }
+        try container.encodeIfPresent(texture, forKey: .texture)
     }
 
-    public var isValid: Bool { parameters.isValid }
+    public var isValid: Bool {
+        parameters.isValid && name.count <= 200
+            && (kind != .custom || Self.sourceProblem(source) == nil)
+    }
 }
 
 /// One-tap shader stack presets for the Shaders window. Applying a
@@ -379,6 +409,13 @@ public extension TwoDAnimationDocument {
         stack.append(entry)
         guard setShaderStack(stack, forLayer: layerID) else { return nil }
         return entry.id
+    }
+
+    /// Appends a ready-made entry, such as one from a template.
+    @discardableResult
+    mutating func addShader(_ entry: TwoDShaderEntry, forLayer layerID: UUID? = nil) -> UUID? {
+        if let layerID, !layers.contains(where: { $0.id == layerID }) { return nil }
+        return setShaderStack(shaderStack(forLayer: layerID) + [entry], forLayer: layerID) ? entry.id : nil
     }
 
     /// Edits one shader entry in place. The transform runs on a copy and

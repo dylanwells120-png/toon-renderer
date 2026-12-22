@@ -2071,11 +2071,24 @@ public struct TwoDStudioSession: Sendable {
 
     // MARK: 2D shader stack
 
+    /// Compiles custom shader code and returns what is wrong with it. The
+    /// Mac app and server set this; other platforms cannot compile Metal.
+    public nonisolated(unsafe) static var shaderChecker: (@Sendable (String) -> String?)?
+
     static func shaderEntryDictionary(_ entry: TwoDShaderEntry) -> [String: Any] {
+        var result = shaderSettingsDictionary(entry)
+        if entry.kind == .custom {
+            result["source"] = entry.source
+            result["texture"] = entry.texture ?? "none"
+        }
+        return result
+    }
+
+    private static func shaderSettingsDictionary(_ entry: TwoDShaderEntry) -> [String: Any] {
         [
             "id": entry.id.uuidString,
             "kind": entry.kind.rawValue,
-            "name": entry.kind.displayName,
+            "name": entry.displayName,
             "enabled": entry.isEnabled,
             "strength": Double(entry.parameters.strength),
             "threshold": Double(entry.parameters.threshold),
@@ -2200,13 +2213,51 @@ public struct TwoDStudioSession: Sendable {
         let document = try documentRequired()
         let target = try shaderTargetLayer(arguments, document: document)
         var result = shaderResult(document, layerID: target)
-        result["available_kinds"] = TwoDShaderKind.allCases.map { kind in
+        result["available_kinds"] = TwoDShaderKind.builtIn.map { kind in
             ["kind": kind.rawValue, "name": kind.displayName,
              "summary": kind.summary,
              "defaults": Self.shaderEntryDictionary(
                 TwoDShaderEntry(kind: kind))] as [String: Any]
+        } + TwoDShaderTemplate.all.map { template in
+            ["kind": template.id, "name": template.name, "summary": template.summary,
+             "defaults": Self.shaderEntryDictionary(template.makeEntry())] as [String: Any]
         }
+        result["custom_shader_reference"] = TwoDShaderTemplate.reference
         return result
+    }
+
+    static let shaderKindNames = TwoDShaderKind.builtIn.map(\.rawValue) + TwoDShaderTemplate.all.map(\.id)
+
+    /// Applies name, source and texture. Code that does not compile is
+    /// refused with the compiler's message.
+    private func setCustomShader(_ arguments: [String: Any], _ entry: inout TwoDShaderEntry) throws {
+        let name = Self.string(arguments, "name")
+        let source = Self.string(arguments, "source")
+        let texture = Self.string(arguments, "texture")
+        guard name != nil || source != nil || texture != nil else { return }
+        guard entry.kind == .custom else {
+            throw TwoDSceneBuilderError.invalid(
+                "name, source and texture are for custom shaders; \(entry.kind.rawValue) is a fixed effect")
+        }
+        if let name { entry.name = String(name.prefix(200)) }
+        if let source {
+            if let problem = TwoDShaderEntry.sourceProblem(source) ?? Self.shaderChecker?(source) {
+                throw TwoDSceneBuilderError.invalid(
+                    "the shader does not compile, so nothing changed: \(problem)")
+            }
+            entry.source = source
+        }
+        if let texture {
+            if texture.lowercased() == "none" {
+                entry.setTexture("")
+            } else {
+                guard let found = TextureLibrary.shared.texture(named: texture) else {
+                    throw TwoDSceneBuilderError.invalid(
+                        "no library texture named \"\(texture)\" (studio_list_textures lists them)")
+                }
+                entry.setTexture(found.id)
+            }
+        }
     }
 
     private mutating func shaderAdd(_ arguments: [String: Any]) throws -> [String: Any] {
@@ -2214,18 +2265,19 @@ public struct TwoDStudioSession: Sendable {
         guard let rawKind = Self.string(arguments, "kind")
             ?? Self.string(arguments, "shader") else {
             throw TwoDSceneBuilderError.invalid(
-                "kind is required (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone)")
+                "kind is required (\(Self.shaderKindNames.joined(separator: ", ")))")
         }
-        guard let kind = TwoDShaderKind.named(rawKind) else {
+        guard var entry = TwoDShaderTemplate.named(rawKind)?.makeEntry()
+            ?? TwoDShaderKind.named(rawKind).map({ TwoDShaderEntry(kind: $0) }) else {
             throw TwoDSceneBuilderError.invalid(
-                "unknown shader kind \"\(rawKind)\" (use outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain or halftone)")
+                "unknown shader kind \"\(rawKind)\" (use \(Self.shaderKindNames.joined(separator: ", ")))")
         }
         let layerID = try shaderTargetLayer(arguments, document: document)
-        let params = try shaderParameters(
-            from: arguments, base: kind.defaultParameters, palette: document.palette)
-        let enabled = Self.bool(arguments, "enabled") ?? true
-        guard let id = document.addShader(
-            kind, parameters: params, isEnabled: enabled, forLayer: layerID) else {
+        try setCustomShader(arguments, &entry)
+        entry.parameters = try shaderParameters(
+            from: arguments, base: entry.parameters, palette: document.palette)
+        entry.isEnabled = Self.bool(arguments, "enabled") ?? true
+        guard let id = document.addShader(entry, forLayer: layerID) else {
             throw TwoDSceneBuilderError.invalid(
                 "could not add shader (stack is limited to \(TwoDAnimationDocument.maximumShaderCount) entries, layer must exist)")
         }
@@ -2263,6 +2315,7 @@ public struct TwoDStudioSession: Sendable {
         if let enabled = Self.bool(arguments, "enabled") {
             entry.isEnabled = enabled
         }
+        try setCustomShader(arguments, &entry)
         entry.parameters = try shaderParameters(
             from: arguments, base: entry.parameters, palette: document.palette)
         guard document.updateShader(id: id, forLayer: layerID, { $0 = entry }) else {

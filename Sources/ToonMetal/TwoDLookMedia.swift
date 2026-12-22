@@ -290,7 +290,7 @@ public enum TwoDLookMedia {
                 let looked = applyLook(
                     $0, look: doc.look, frame: frame, width: width, height: height)
                 return TwoDShaderPipeline.applyShaderStack(
-                    doc.shaders, to: looked, frame: frame)
+                    doc.shaders, to: looked, frame: frame, fps: doc.fps)
             }
         }
         guard let base = image else { return nil }
@@ -384,7 +384,7 @@ public enum TwoDLookMedia {
                         .filter { $0.parentID == layer.id }.map(\.id)),
                     skipLookPass: true) {
                     let shaded = TwoDShaderPipeline.applyShaderStack(
-                        layerShaders, to: soloImage, frame: frame)
+                        layerShaders, to: soloImage, frame: frame, fps: document.fps)
                     context.draw(shaded, in: CGRect(
                         x: 0, y: 0, width: width, height: height))
                     continue
@@ -616,7 +616,7 @@ public enum TwoDLookMedia {
         let looked = applyLook(scene, look: look, frame: frame, width: width, height: height)
         let papered = applyPaper(looked, paper: document.paper, width: width, height: height)
         return TwoDShaderPipeline.applyShaderStack(
-            document.shaders, to: papered, frame: frame)
+            document.shaders, to: papered, frame: frame, fps: document.fps)
     }
 
     /// Draws the document's optional paper grain over a rendered frame

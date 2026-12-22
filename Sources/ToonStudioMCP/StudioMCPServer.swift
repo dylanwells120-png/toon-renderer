@@ -749,7 +749,7 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_shaders_get",
-            "Read the 2D shader stacks: the whole-frame stack and every layer's stack, each entry with id, kind, enabled, strength, threshold, density, direction and color. Optional target=frame|layer (with layer/layer_id) returns just that stack plus available_kinds and their defaults. Kinds: outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone. Shaders run in Metal in the look pipeline and apply in canvas preview, PNG preview/passes and movie export.",
+            "Read the 2D shader stacks: the whole-frame stack and every layer's stack, each entry with id, kind, enabled, strength, threshold, density, direction and color. Optional target=frame|layer (with layer/layer_id) returns just that stack plus available_kinds and their defaults. available_kinds also lists the editable kestrel_ shaders with their code, and custom_shader_reference explains how to write one. Shaders run in Metal in the look pipeline and apply in canvas preview, PNG preview/passes and movie export.",
             properties: [
                 "target": enumeration(["frame", "layer"]),
                 "layer": property("string", "Layer name or UUID when target=layer."),
@@ -758,9 +758,12 @@ enum StudioMCPServer {
         ),
         tool(
             "studio_2d_shader_add",
-            "Add a 2D anime shader to the whole frame (target=frame, default) or a layer (target=layer with layer name/UUID). Optional settings: strength 0...1, threshold 0...1, density 0...1, direction -180...180 degrees, color (#RRGGBB, palette name or [r,g,b]), enabled (default true). Stack order is application order (index 0 first, max 32 entries). Undoable in the live app.",
+            "Add a 2D shader. The first seven kinds are fixed effects; the kestrel_ kinds (sky, water, underwater, snow, film grade, texture) are shaders whose code can be edited, and custom takes code you write in source. Goes on the whole frame (target=frame, default) or a layer (target=layer with layer name/UUID). Optional settings: strength 0...1, threshold 0...1, density 0...1, direction -180...180 degrees, color (#RRGGBB, palette name or [r,g,b]), enabled (default true). Stack order is application order (index 0 first, max 32 entries). Undoable in the live app.",
             properties: [
-                "kind": enumeration(["outline", "posterize", "bloom", "chromatic_aberration", "speed_lines", "film_grain", "halftone"]),
+                "kind": enumeration(["outline", "posterize", "bloom", "chromatic_aberration", "speed_lines", "film_grain", "halftone"] + TwoDShaderTemplate.all.map(\.id)),
+                "name": property("string", "Name of a custom or kestrel_ shader."),
+                "source": property("string", "Metal code of a custom shader: float4 shade(ShaderInput in, Canvas canvas). Read custom_shader_reference in studio_2d_shaders_get first. Code that does not compile is refused with the error."),
+                "texture": property("string", "Library texture id for kestrel_texture and custom shaders (studio_list_textures), or \"none\"."),
                 "target": enumeration(["frame", "layer"]),
                 "layer": property("string", "Layer name or UUID when target=layer."),
                 "layer_id": property("string", "Layer UUID when target=layer."),
@@ -791,6 +794,9 @@ enum StudioMCPServer {
                 "direction": property("number", "Direction/rotation in degrees, -180...180."),
                 "color": colorProperty("Ink or tint color."),
                 "move_to": property("integer", "New 0-based stack index (reorders the shader)."),
+                "name": property("string", "New name of a custom or kestrel_ shader."),
+                "source": property("string", "New Metal code of a custom or kestrel_ shader."),
+                "texture": property("string", "Library texture id, or \"none\"."),
             ],
             destructive: true
         ),

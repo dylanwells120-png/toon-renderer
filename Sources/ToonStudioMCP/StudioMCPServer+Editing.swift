@@ -99,7 +99,7 @@ extension StudioMCPServer {
         ),
         tool(
             "studio_list_textures",
-            "List the library textures (ground, rock, buildings, nature, fabrics) for studio_edit_material, with id, name, category and the size of one repeat.",
+            "List the library textures (ground, rock, buildings, nature, fabrics) for studio_edit_material and for custom and kestrel_texture 2D shaders, with id, name, category and the size of one repeat.",
             properties: ["category": property("string", "Only categories containing this text, e.g. fabric.")]
         ),
         tool(
