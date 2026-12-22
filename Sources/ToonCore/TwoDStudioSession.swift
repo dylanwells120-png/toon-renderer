@@ -10,9 +10,9 @@ import Foundation
 // drawings on twos hold 2 frames at 24 fps.
 
 public struct TwoDStudioSession: Sendable {
-    public private(set) var document: TwoDAnimationDocument?
-    public private(set) var documentURL: URL?
-    public private(set) var isDirty: Bool
+    public internal(set) var document: TwoDAnimationDocument?
+    public internal(set) var documentURL: URL?
+    public internal(set) var isDirty: Bool
     /// Decoded raster-cel images injected by the platform runner
     /// (ImageIO on macOS) so headless flood fill sees imported cels.
     /// Keyed by `TwoDRasterImage.id`.
@@ -30,7 +30,7 @@ public struct TwoDStudioSession: Sendable {
         self.isDirty = isDirty
     }
 
-    public static let toolNames: Set<String> = [
+    public static let toolNames: Set<String> = Set([
         "studio_2d_create", "studio_2d_get_state", "studio_2d_get_document",
         "studio_2d_get_palette", "studio_2d_set_palette", "studio_2d_audit_palette",
         "studio_2d_open", "studio_2d_save", "studio_2d_add_layer",
@@ -55,7 +55,7 @@ public struct TwoDStudioSession: Sendable {
         "studio_2d_puppet_list", "studio_2d_puppet_create",
         "studio_2d_puppet_pose", "studio_2d_puppet_ik",
         "studio_2d_puppet_walk", "studio_2d_puppet_bake",
-    ]
+    ] as [String]).union(editingToolNames)
 
     /// Adopts a document produced by a platform media step (video/sheet
     /// extraction in the macOS executors) as the session document.
@@ -179,7 +179,7 @@ public struct TwoDStudioSession: Sendable {
         case "studio_2d_puppet_bake":
             return try puppetBake(arguments)
         default:
-            throw TwoDSceneBuilderError.invalid("unknown 2D studio tool: \(tool)")
+            return try executeEditing(tool: tool, arguments: arguments)
         }
     }
 
@@ -1337,7 +1337,7 @@ public struct TwoDStudioSession: Sendable {
 
     // MARK: Pro animation (sculpt / flood fill / FX / easing keys)
 
-    private func layerIDArgument(
+    func layerIDArgument(
         _ arguments: [String: Any], in document: TwoDAnimationDocument
     ) throws -> UUID {
         guard let reference = Self.string(arguments, "layer")
@@ -1348,7 +1348,7 @@ public struct TwoDStudioSession: Sendable {
         return try document.layerID(namedOrID: reference)
     }
 
-    private static func pointArgument(
+    static func pointArgument(
         _ arguments: [String: Any], _ key: String
     ) -> TwoDPoint? {
         guard let values = arguments[key] as? [Any], values.count == 2,
@@ -2325,7 +2325,7 @@ public struct TwoDStudioSession: Sendable {
     // the result at that frame unless `key: false`, and bakes that
     // frame to layer keys when `bake: true`.
 
-    private func puppetIndex(
+    func puppetIndex(
         _ arguments: [String: Any], in document: TwoDAnimationDocument
     ) throws -> Int {
         guard !document.puppets.isEmpty else {
@@ -2355,7 +2355,7 @@ public struct TwoDStudioSession: Sendable {
             "no puppet named \"\(reference)\"; puppets: \(document.puppets.map(\.name).joined(separator: ", "))")
     }
 
-    private func puppetBone(
+    func puppetBone(
         _ reference: String, in puppet: TwoDPuppet
     ) throws -> TwoDPuppetBone {
         if let id = UUID(uuidString: reference), let bone = puppet.bone(id: id) {
@@ -2372,7 +2372,7 @@ public struct TwoDStudioSession: Sendable {
             "no bone \"\(reference)\" on puppet \"\(puppet.name)\"; bones: \(puppet.bones.map(\.name).joined(separator: ", "))")
     }
 
-    private func puppetChain(
+    func puppetChain(
         _ arguments: [String: Any], in puppet: TwoDPuppet
     ) throws -> TwoDPuppetIKChain {
         guard !puppet.ikChains.isEmpty else {
@@ -2402,7 +2402,7 @@ public struct TwoDStudioSession: Sendable {
             "no IK chain \"\(reference)\" on puppet \"\(puppet.name)\"; chains: \(puppet.ikChains.map(\.name).joined(separator: ", "))")
     }
 
-    private static func puppetPoint(_ value: Any?) -> TwoDPoint? {
+    static func puppetPoint(_ value: Any?) -> TwoDPoint? {
         guard let values = value as? [Any], values.count == 2,
               let x = (values[0] as? NSNumber)?.doubleValue,
               let y = (values[1] as? NSNumber)?.doubleValue,
@@ -2410,7 +2410,7 @@ public struct TwoDStudioSession: Sendable {
         return TwoDPoint(Float(x), Float(y))
     }
 
-    private func requirePuppetFrame(
+    func requirePuppetFrame(
         _ frame: Int, in document: TwoDAnimationDocument
     ) throws {
         guard (document.startFrame...document.endFrame).contains(frame) else {
@@ -3146,7 +3146,7 @@ public struct TwoDStudioSession: Sendable {
 
     // MARK: Helpers
 
-    private func documentRequired() throws -> TwoDAnimationDocument {
+    func documentRequired() throws -> TwoDAnimationDocument {
         guard let document else {
             throw TwoDSceneBuilderError.invalid(
                 "no 2D document is open; call studio_2d_create, studio_2d_open or studio_2d_build_scene first"
@@ -3169,7 +3169,7 @@ public struct TwoDStudioSession: Sendable {
     /// Stores an imported image relative to the document when it lives in
     /// the same folder or in a sibling `Assets/` folder (for example
     /// `../Assets/cel.png`), so a studio folder stays portable.
-    private func storedPath(for url: URL) -> String {
+    func storedPath(for url: URL) -> String {
         guard let documentURL else { return url.path }
         let folder = documentURL.deletingLastPathComponent().standardizedFileURL
         let target = url.standardizedFileURL
