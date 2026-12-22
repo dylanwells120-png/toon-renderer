@@ -46,8 +46,8 @@ fi
 cp "$REPO/.build/release/ToonStudioMCP" "$STAGE/Contents/Resources/ToonStudioMCP"
 chmod +x "$STAGE/Contents/Resources/ToonStudioMCP"
 cp "$BUILD_DIR/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
-# Remember which git commit this bundle was built from so the updater can
-# tell when the installed app is behind the repo.
+# Remember which git commit this bundle was built from, so a build can be
+# traced back to its code.
 APP_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 echo "$APP_COMMIT" > "$STAGE/Contents/Resources/BuildCommit"
 

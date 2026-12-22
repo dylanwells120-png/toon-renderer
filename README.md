@@ -635,21 +635,17 @@ used. The app works from Finder.
 
 ### Updates
 
-- **App menu > Check for Updates…** only checks GitHub `main` (the bundled
-  `update.sh --check` mode fetches and compares commits; it does not pull,
-  build, swap the app or relaunch). A sheet first shows "Checking for
-  updates…", then either "Toon Studio is up to date" or "Update available"
-  with **Install Update** and **Later**. Nothing happens until you press
-  **Install Update**; closing the sheet does nothing. Pressing it runs the
-  same helper to pull `main` into `~/Developer/toon-renderer` (cloning it
-  there if missing), build the release app, replace the running app bundle
-  (under `/Applications/Toon Studio/` or `~/Applications/`) and reopen the
-  new version.
-- **Launch check:** on launch Toon Studio quietly checks `main` on GitHub.
-  If there is a newer commit, a small notice appears with **Install Update**
-  and **Later**; closing it does nothing. It never installs automatically.
-- **App menu > Install Update from Folder…** installs a new app build without
-  git. Choose a folder that holds `Toon Studio.app`, or choose the `.app`
+- **App menu > Check for Updates…** checks for a newer
+  [GitHub release](https://github.com/dylanwells120-png/toon-renderer/releases).
+  Commits on `main` don't count until they are released. If there is a newer
+  release, press **Install Update** to download its installer, check it against
+  the release's checksum, replace the app and reopen it. Nothing is built on
+  your Mac, and closing the sheet does nothing.
+- **Launch check:** on launch Toon Studio quietly checks for a newer release.
+  If there is one, a small notice appears with **Install Update** and
+  **Later**; closing it does nothing. It never installs automatically.
+- **App menu > Install Update from Folder…** installs a new app build from
+  your Mac. Choose a folder that holds `Toon Studio.app`, or choose the `.app`
   itself. It copies the new bundle over the running app location
   (`/Applications/Toon Studio/Toon Studio.app` or
   `~/Applications/Toon Studio.app`) and reopens it. If the new build is bad,
@@ -661,15 +657,14 @@ used. The app works from Finder.
   ~/Developer/toon-renderer/scripts/update.sh
   ```
 
-  This does the same pull, release build, bundle swap and reopen from one
-  line.
+  This installs the latest release the same way. To build from source, use
+  `scripts/install_app.sh`.
 
 The app version is shown in the window title, in the toolbar (`v0.5.5`) and
 in **About Toon Studio**. `scripts/install_app.sh` reads the version from
 `Sources/ToonCore/Version.swift` for `Info.plist`. It also writes the built
-git commit to `Contents/Resources/BuildCommit`, so the updater rebuilds the
-app when the installed bundle is older than the repo, even if local `main`
-already matches GitHub.
+git commit to `Contents/Resources/BuildCommit`, so you can tell which
+code a build came from.
 
 ## Get it and run it on the Mac
 

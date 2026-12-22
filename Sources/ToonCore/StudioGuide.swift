@@ -264,10 +264,10 @@ public enum StudioGuide {
         Section(
             title: "Updating the app",
             body: """
-            - App menu > Check for Updates… only checks GitHub main. The sheet shows "Checking for updates…", then "Toon Studio is up to date" or "Update available" with Install Update and Later; closing it does nothing. Only pressing Install Update pulls the latest main, rebuilds, replaces the running app bundle (in Applications/Toon Studio or ~/Applications) and reopens it.
-            - On launch the app checks GitHub main quietly. If a newer commit exists, a small notice appears with Install Update and Later; closing it does nothing. It never installs automatically.
-            - App menu > Install Update from Folder… installs a build without git.
-            - Samples and the episode manifest live in the repo's samples/ folder (~/Developer/toon-renderer/samples after an update): cel scenes, cel images in glass-lung-cels/, shape/timing samples, and glass-lung-ep01-episode.json.
+            - App menu > Check for Updates… only checks GitHub for a newer release. The sheet shows "Checking for updates…", then "Toon Studio is up to date" or "Update available" with Install Update and Later; closing it does nothing. Only pressing Install Update downloads the latest release, replaces the app (in Applications or ~/Applications) and reopens it.
+            - On launch the app checks GitHub releases quietly. If a newer one exists, a small notice appears with Install Update and Later; closing it does nothing. It never installs automatically.
+            - App menu > Install Update from Folder… installs a build from your Mac.
+            - Samples and the episode manifest live in the repo's samples/ folder: cel scenes, cel images in glass-lung-cels/, shape/timing samples, and glass-lung-ep01-episode.json.
             """
         ),
         Section(
