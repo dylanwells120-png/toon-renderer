@@ -95,6 +95,11 @@ public struct MeshPrimitive: Equatable, Sendable {
     public var materialIndex: Int
     /// Per-vertex skin binding, or nil for a static mesh.
     public var skinInfluences: [SkinInfluence]?
+    /// Texture coordinates (0, 0 = top left of the picture), one per vertex,
+    /// or empty when the model has none.
+    public var uvs: [SIMD2<Float>]
+    /// Pictures the model wraps around this part.
+    public var maps: SurfaceMaps?
 
     public init(
         name: String,
@@ -102,7 +107,9 @@ public struct MeshPrimitive: Equatable, Sendable {
         normals: [Vec3],
         indices: [UInt32],
         materialIndex: Int,
-        skinInfluences: [SkinInfluence]? = nil
+        skinInfluences: [SkinInfluence]? = nil,
+        uvs: [SIMD2<Float>] = [],
+        maps: SurfaceMaps? = nil
     ) {
         self.name = name
         self.positions = positions
@@ -110,6 +117,8 @@ public struct MeshPrimitive: Equatable, Sendable {
         self.indices = indices
         self.materialIndex = materialIndex
         self.skinInfluences = skinInfluences
+        self.uvs = uvs
+        self.maps = maps
     }
 }
 

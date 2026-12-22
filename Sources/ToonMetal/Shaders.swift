@@ -21,6 +21,7 @@ enum ToonShaders {
     struct Vertex {
         float3 position;
         float3 normal;
+        float2 uv;
     };
 
     struct FrameUniforms {
@@ -55,7 +56,49 @@ enum ToonShaders {
         float4 baseColor;           // linear RGBA from the glTF material
         float4 materialParams;      // x = roughness, y = metallic, z/w unused
         float4 emissive;            // rgb = linear emissive color
+        float4 maps;                // 1 when the picture is there: x = base color, y = normal, z = roughness/metal, w = emissive
+        float4 mapParams;           // x = normal strength, y = alpha cutoff, z/w unused
     };
+
+    // ------------------------------------------------------------------
+    // Pictures wrapped around a model
+    // ------------------------------------------------------------------
+
+    struct SurfaceTextures {
+        texture2d<float> baseColor [[texture(1)]];
+        texture2d<float> normal [[texture(2)]];
+        texture2d<float> metallicRoughness [[texture(3)]];
+        texture2d<float> emissive [[texture(4)]];
+        sampler wrap [[sampler(1)]];
+    };
+
+    float3 surface_base_color(float3 color, float2 uv, constant ObjectUniforms &object, SurfaceTextures maps)
+    {
+        if (object.maps.x < 0.5) { return color; }
+        float4 texel = maps.baseColor.sample(maps.wrap, uv);
+        if (texel.a * object.baseColor.a < object.mapParams.y) { discard_fragment(); }
+        return color * texel.rgb;
+    }
+
+    // Tilts N by the normal picture. The tangent frame comes from how the
+    // position and uv change across the screen, so models need no tangents.
+    float3 surface_normal(float3 N, float3 worldPosition, float2 uv, constant ObjectUniforms &object, SurfaceTextures maps)
+    {
+        float3 dp1 = dfdx(worldPosition), dp2 = dfdy(worldPosition);
+        float2 duv1 = dfdx(uv), duv2 = dfdy(uv);
+        if (object.maps.y < 0.5) { return N; }
+        float3 texel = maps.normal.sample(maps.wrap, uv).xyz * 2.0 - 1.0;
+        texel.xy *= object.mapParams.x;
+        float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+        float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        float longest = max(dot(T, T), dot(B, B));
+        if (longest < 1e-20) { return N; }
+        float scale = 1.0 / sqrt(longest);
+        // v runs down the picture and green points up it.
+        float3 tilted = T * scale * texel.x - B * scale * texel.y + N * max(texel.z, 0.05);
+        return normalize(tilted);
+    }
 
     // ------------------------------------------------------------------
     // Clay helpers: value noise, fbm, hand-sculpted height, shadow lookup
@@ -170,6 +213,7 @@ enum ToonShaders {
         float4 emissive;
         float4 lightPosition;
         float viewDepth;
+        float2 uv;
     };
 
     vertex ClayVarying clay_vertex(uint vertexID [[vertex_id]],
@@ -189,11 +233,14 @@ enum ToonShaders {
         out.emissive = object.emissive;
         out.lightPosition = frame.lightViewProjection * world;
         out.viewDepth = clip.w;
+        out.uv = v.uv;
         return out;
     }
 
     fragment float4 clay_fragment(ClayVarying v [[stage_in]],
                                   constant FrameUniforms &frame [[buffer(1)]],
+                                  constant ObjectUniforms &object [[buffer(2)]],
+                                  SurfaceTextures maps,
                                   depth2d<float> shadowMap [[texture(0)]],
                                   sampler shadowSampler [[sampler(0)]])
     {
@@ -203,11 +250,14 @@ enum ToonShaders {
             N = -N;
         }
 
-        float rough = clamp(frame.clayA.x * v.materialParams.x, 0.05, 1.0);
+        float roughness = v.materialParams.x;
+        if (object.maps.z > 0.5) { roughness *= maps.metallicRoughness.sample(maps.wrap, v.uv).g; }
+        float rough = clamp(frame.clayA.x * roughness, 0.05, 1.0);
+        N = surface_normal(N, v.worldPosition, v.uv, object, maps);
         N = clay_bumped_normal(N, v.worldPosition, frame.clayA.w, frame.shadowParams.y, frame.clayA.z);
 
         float3 L = normalize(frame.lightDirection.xyz);
-        float3 base = v.baseColor.rgb;
+        float3 base = surface_base_color(v.baseColor.rgb, v.uv, object, maps);
 
         float ndl = dot(N, L);
         float shadow = 1.0;
@@ -234,7 +284,9 @@ enum ToonShaders {
 
         float3 color = base * (key * diffuse + ambient + scatterColor) + key * spec;
         color += base * point_light_sum(N, v.worldPosition, frame);
-        color += v.emissive.rgb;
+        float3 glow = v.emissive.rgb;
+        if (object.maps.w > 0.5) { glow *= maps.emissive.sample(maps.wrap, v.uv).rgb; }
+        color += glow;
 
         // Warm film grade.
         color *= frame.clayB.w;
@@ -266,6 +318,7 @@ enum ToonShaders {
         float3 worldPosition;
         float3 worldNormal;
         float4 baseColor;
+        float2 uv;
     };
 
     vertex ToonVarying toon_vertex(uint vertexID [[vertex_id]],
@@ -280,12 +333,16 @@ enum ToonShaders {
         out.worldPosition = world.xyz;
         out.worldNormal = (object.normalMatrix * float4(v.normal, 0.0)).xyz;
         out.baseColor = object.baseColor;
+        out.uv = v.uv;
         return out;
     }
 
     fragment float4 toon_fragment(ToonVarying varying [[stage_in]],
-                                  constant FrameUniforms &frame [[buffer(1)]])
+                                  constant FrameUniforms &frame [[buffer(1)]],
+                                  constant ObjectUniforms &object [[buffer(2)]],
+                                  SurfaceTextures maps)
     {
+        float3 base = surface_base_color(varying.baseColor.rgb, varying.uv, object, maps);
         float3 N = normalize(varying.worldNormal);
         float3 L = normalize(frame.lightDirection.xyz);
         float3 V = normalize(frame.cameraPosition.xyz - varying.worldPosition);
@@ -303,8 +360,8 @@ enum ToonShaders {
             band = 0.68;                   // mid band
         }
 
-        float3 color = varying.baseColor.rgb * band;
-        color += varying.baseColor.rgb * point_light_sum(N, varying.worldPosition, frame);
+        float3 color = base * band;
+        color += base * point_light_sum(N, varying.worldPosition, frame);
 
         // Hard-stepped rim light on surfaces turned away from the camera.
         float rim = 1.0 - saturate(dot(N, V));

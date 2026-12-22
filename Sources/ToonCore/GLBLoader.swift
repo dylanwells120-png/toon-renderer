@@ -44,9 +44,10 @@ public enum GLBError: Error, Equatable, CustomStringConvertible, LocalizedError 
 /// Supported: the embedded binary buffer, triangle lists, positions, normals
 /// (computed if missing), indices (u8/u16/u32), node matrices and TRS
 /// transforms, pbrMetallicRoughness base color, roughness and emissive
-/// factors, skin joints/weights/inverse bind matrices, and the first
-/// perspective camera. Not supported yet: textures, morph targets, animation
-/// clips, multiple buffers, and non-triangle primitives.
+/// factors, embedded base color, normal, metallic-roughness and emissive
+/// textures, skin joints/weights/inverse bind matrices, and the first
+/// perspective camera. Not supported yet: morph targets, animation clips,
+/// multiple buffers, and non-triangle primitives.
 public enum GLBLoader {
     public static func load(contentsOf url: URL) throws -> Scene {
         let data = try Data(contentsOf: url)
@@ -316,6 +317,111 @@ public enum GLBLoader {
                 )
             )
         }
+
+        // MARK: Textures
+
+        // A picture that cannot be used never stops the model from loading.
+        let images: [EncodedImage?] = (document.images ?? []).enumerated().map { index, image in
+            let name = image.name ?? "Image \(index)"
+            if let viewIndex = image.bufferView {
+                guard bufferViews.indices.contains(viewIndex) else { return nil }
+                let view = bufferViews[viewIndex]
+                let start = view.byteOffset ?? 0
+                guard view.buffer == 0, start >= 0, view.byteLength > 0,
+                      start <= binary.count, view.byteLength <= binary.count - start else { return nil }
+                let first = binary.startIndex + start
+                return EncodedImage(name: name, data: Data(binary[first..<(first + view.byteLength)]))
+            }
+            if let uri = image.uri, uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ","),
+               uri[..<comma].hasSuffix(";base64"),
+               let data = Data(base64Encoded: String(uri[uri.index(after: comma)...])) {
+                return EncodedImage(name: name, data: data)
+            }
+            return nil
+        }
+
+        func image(_ info: GLTFTextureInfo?) -> EncodedImage? {
+            guard let info, let textures = document.textures, textures.indices.contains(info.index)
+            else { return nil }
+            let texture = textures[info.index]
+            for source in [texture.source, texture.extensions?.webp?.source] {
+                if let source, images.indices.contains(source), let found = images[source] { return found }
+            }
+            return nil
+        }
+
+        let materialMaps: [SurfaceMaps?] = (document.materials ?? []).map { material in
+            let alphaCutoff: Float
+            switch material.alphaMode {
+            case "MASK": alphaCutoff = min(max(material.alphaCutoff ?? 0.5, 0.004), 1)
+            case "BLEND": alphaCutoff = 0.5
+            default: alphaCutoff = 0
+            }
+            let maps = SurfaceMaps(
+                baseColor: image(material.pbrMetallicRoughness?.baseColorTexture),
+                normal: image(material.normalTexture),
+                metallicRoughness: image(material.pbrMetallicRoughness?.metallicRoughnessTexture),
+                emissive: image(material.emissiveTexture),
+                normalScale: material.normalTexture?.scale ?? 1,
+                alphaCutoff: alphaCutoff,
+                isDoubleSided: material.doubleSided ?? false
+            )
+            return maps.isEmpty ? nil : maps
+        }
+
+        /// One UV set per primitive: the set and placement of the base color
+        /// picture, or of the first other picture.
+        func readUVs(_ primitive: GLTFPrimitive, vertexCount: Int, label: String) throws -> [SIMD2<Float>] {
+            var info: GLTFTextureInfo?
+            if let index = primitive.material, let materials = document.materials,
+               materials.indices.contains(index) {
+                let material = materials[index]
+                info = material.pbrMetallicRoughness?.baseColorTexture ?? material.normalTexture
+                    ?? material.pbrMetallicRoughness?.metallicRoughnessTexture ?? material.emissiveTexture
+            }
+            let transform = info?.extensions?.transform
+            let set = transform?.texCoord ?? info?.texCoord ?? 0
+            guard let index = primitive.attributes["TEXCOORD_\(set)"] ?? primitive.attributes["TEXCOORD_0"]
+            else { return [] }
+            let (accessor, view, start) = try readAccessor(index, expectedType: "VEC2", label: "\(label) TEXCOORD")
+            guard accessor.count == vertexCount else {
+                throw GLBError.invalidAccessor("\(label): TEXCOORD count does not match POSITION count")
+            }
+            let size: Int
+            switch accessor.componentType {
+            case 5126: size = 4
+            case 5123: size = 2
+            case 5121: size = 1
+            default:
+                throw GLBError.unsupportedFeature("\(label): TEXCOORD component type \(accessor.componentType)")
+            }
+            let stride = view.byteStride ?? size * 2
+            let needed = (accessor.count - 1) * stride + size * 2
+            let viewStart = view.byteOffset ?? 0
+            let viewEnd = viewStart + view.byteLength
+            guard stride >= size * 2, start >= viewStart, start + needed <= viewEnd, viewEnd <= binary.count else {
+                throw GLBError.invalidAccessor("\(label): TEXCOORD data lies outside the buffer")
+            }
+            func component(_ offset: Int) -> Float {
+                switch size {
+                case 4: return readFloatLE(binary, offset)
+                case 2: return Float(readUInt16LE(binary, offset)) / 65535
+                default: return Float(binary[offset]) / 255
+                }
+            }
+            func pair(_ values: [Float]?, _ fallback: Float) -> SIMD2<Float> {
+                guard let values, values.count == 2 else { return SIMD2(repeating: fallback) }
+                return SIMD2(values[0], values[1])
+            }
+            let offset = pair(transform?.offset, 0), scale = pair(transform?.scale, 1)
+            let c = cos(transform?.rotation ?? 0), s = sin(transform?.rotation ?? 0)
+            return (0..<vertexCount).map { i in
+                let base = start + i * stride
+                let uv = SIMD2(component(base), component(base + size)) * scale
+                return SIMD2(c * uv.x + s * uv.y, c * uv.y - s * uv.x) + offset
+            }
+        }
+
         // Primitives without a valid material point at this index; the real
         // fallback material is added after the meshes only if it is needed.
         let defaultMaterialIndex = materials.count
@@ -396,6 +502,7 @@ public enum GLBLoader {
                     skinInfluences = influences
                 }
 
+                let uvs = try readUVs(gltfPrimitive, vertexCount: vertexCount, label: label)
                 primitives.append(
                     MeshPrimitive(
                         name: label,
@@ -403,7 +510,9 @@ public enum GLBLoader {
                         normals: normals,
                         indices: indices,
                         materialIndex: materialIndex,
-                        skinInfluences: skinInfluences
+                        skinInfluences: skinInfluences,
+                        uvs: uvs,
+                        maps: materialIndex < materialMaps.count ? materialMaps[materialIndex] : nil
                     )
                 )
             }
@@ -717,6 +826,45 @@ private struct GLTFDocument: Decodable {
     var materials: [GLTFMaterial]?
     var cameras: [GLTFCamera]?
     var skins: [GLTFSkin]?
+    var textures: [GLTFTexture]?
+    var images: [GLTFImage]?
+}
+
+private struct GLTFImage: Decodable {
+    var name: String?
+    var uri: String?
+    var bufferView: Int?
+}
+
+private struct GLTFTexture: Decodable {
+    var source: Int?
+    var extensions: Extensions?
+
+    struct Extensions: Decodable {
+        var webp: Source?
+        enum CodingKeys: String, CodingKey { case webp = "EXT_texture_webp" }
+    }
+
+    struct Source: Decodable { var source: Int? }
+}
+
+private struct GLTFTextureInfo: Decodable {
+    var index: Int
+    var texCoord: Int?
+    var scale: Float?
+    var extensions: Extensions?
+
+    struct Extensions: Decodable {
+        var transform: Transform?
+        enum CodingKeys: String, CodingKey { case transform = "KHR_texture_transform" }
+    }
+
+    struct Transform: Decodable {
+        var offset: [Float]?
+        var rotation: Float?
+        var scale: [Float]?
+        var texCoord: Int?
+    }
 }
 
 private struct GLTFSkin: Decodable {
@@ -780,11 +928,18 @@ private struct GLTFMaterial: Decodable {
     var name: String?
     var pbrMetallicRoughness: PBRMetallicRoughness?
     var emissiveFactor: [Float]?
+    var normalTexture: GLTFTextureInfo?
+    var emissiveTexture: GLTFTextureInfo?
+    var alphaMode: String?
+    var alphaCutoff: Float?
+    var doubleSided: Bool?
 
     struct PBRMetallicRoughness: Decodable {
         var baseColorFactor: [Float]?
         var roughnessFactor: Float?
         var metallicFactor: Float?
+        var baseColorTexture: GLTFTextureInfo?
+        var metallicRoughnessTexture: GLTFTextureInfo?
     }
 }
 

@@ -74,7 +74,9 @@ public enum Skinning {
             normals: normals,
             indices: primitive.indices,
             materialIndex: primitive.materialIndex,
-            skinInfluences: nil
+            skinInfluences: nil,
+            uvs: primitive.uvs,
+            maps: primitive.maps
         )
     }
 }
