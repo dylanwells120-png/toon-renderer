@@ -527,6 +527,7 @@ public final class MetalRenderer {
         height: Int,
         targetPass: MTLRenderPassDescriptor
     ) throws {
+        textures.beginFrame()
         try ensureTargets(width: width, height: height)
         guard let sceneColor = sceneColor, let sceneDepth = sceneDepth else { return }
 

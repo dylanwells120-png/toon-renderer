@@ -452,8 +452,8 @@ public enum SceneEditTools {
         // other arguments may override.
         if let raw = string(arguments, "texture") {
             switch raw.lowercased() {
-            case "model": material.texture = nil
-            case Material.noTexture: material.texture = Material.noTexture
+            case "model": material.removeLibraryTexture(showingModelPictures: true)
+            case Material.noTexture: material.removeLibraryTexture(showingModelPictures: false)
             default:
                 guard let texture = TextureLibrary.shared.texture(named: raw) else {
                     throw SceneEditError(
@@ -581,6 +581,12 @@ public enum SceneEditTools {
             } else {
                 guard let number = try float(changes, name, in: 0...100_000) else {
                     throw SceneEditError("\(name) must be a number.")
+                }
+                if style is SkyStyle {
+                    let range: ClosedRange<Float> = key == "haze" ? 1...10 : key == "cloudSpeed" ? 0...0.5 : 0...1
+                    guard range.contains(number) else {
+                        throw SceneEditError("\(name) must be from \(range.lowerBound) to \(range.upperBound).")
+                    }
                 }
                 raw[key] = Double(number)
             }

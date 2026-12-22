@@ -33,7 +33,6 @@ public struct AABB: Equatable, Sendable {
     }
 }
 
-/// A surface material. Colors are linear RGB, as glTF stores them.
 /// Something that lies over a material, from the Kestrel engine's shaders.
 public enum SurfaceEffect: String, CaseIterable, Codable, Sendable {
     /// Snow settles on the parts that face up.
@@ -42,6 +41,14 @@ public enum SurfaceEffect: String, CaseIterable, Codable, Sendable {
     case water
 }
 
+/// What a material looked like before a library texture recolored it.
+public struct MaterialFinish: Equatable, Sendable, Codable {
+    public var baseColor: Vec4
+    public var roughness: Float
+    public var metallic: Float?
+}
+
+/// A surface material. Colors are linear RGB, as glTF stores them.
 public struct Material: Equatable, Sendable, Codable {
     /// `texture` value that hides the model's own pictures.
     public static let noTexture = "none"
@@ -62,6 +69,8 @@ public struct Material: Equatable, Sendable, Codable {
     public var effect: SurfaceEffect?
     /// How much of `effect` to show, 0...1; nil means 0.6.
     public var effectAmount: Float?
+    /// Kept while a library texture is shown, to return to afterwards.
+    public var ownFinish: MaterialFinish?
 
     public init(name: String, baseColor: Vec4, roughness: Float = 0.62, emissive: Vec3 = .zero) {
         self.name = name
@@ -70,8 +79,24 @@ public struct Material: Equatable, Sendable, Codable {
         self.emissive = emissive
     }
 
-    /// Shows a library texture in its usual colors.
+    /// Goes back to the model's own pictures, or to none, in the colors the
+    /// material had before a library texture.
+    public mutating func removeLibraryTexture(showingModelPictures: Bool) {
+        texture = showingModelPictures ? nil : Self.noTexture
+        guard let own = ownFinish else { return }
+        baseColor = own.baseColor
+        roughness = own.roughness
+        metallic = own.metallic
+        ownFinish = nil
+    }
+
+    /// Shows a library texture in its usual colors. Does nothing when it is
+    /// already shown, so a color chosen for it stays.
     public mutating func apply(_ libraryTexture: LibraryTexture) {
+        guard texture != libraryTexture.id else { return }
+        if ownFinish == nil {
+            ownFinish = MaterialFinish(baseColor: baseColor, roughness: roughness, metallic: metallic)
+        }
         texture = libraryTexture.id
         let tint = libraryTexture.tintColor
         baseColor = Vec4(tint.x, tint.y, tint.z, baseColor.w)

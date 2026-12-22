@@ -57,14 +57,32 @@ final class TextureLibraryTests: XCTestCase {
         _ = try edit("studio_edit_material", ["index": 0, "texture": "model", "effect": "none"], &doc)
         XCTAssertNil(doc.materials[0].texture)
         XCTAssertNil(doc.materials[0].effect)
+        // The model gets its own look back.
+        XCTAssertEqual(doc.materials[0].baseColor, Vec4(0.2, 0.3, 0.4, 0.5))
+        XCTAssertEqual(doc.materials[0].roughness, 0.3)
+        XCTAssertNil(doc.materials[0].ownFinish)
         XCTAssertThrowsError(try edit("studio_edit_material", ["index": 0, "texture": "chocolate"], &doc))
         XCTAssertThrowsError(try edit("studio_edit_material", ["index": 0, "effect": "lava"], &doc))
+    }
+
+    func testChoosingTheSameTextureKeepsItsColor() throws {
+        let denim = try XCTUnwrap(TextureLibrary.shared.texture(named: "denim_blue"))
+        var material = Material(name: "A", baseColor: Vec4(1, 1, 1, 1))
+        material.apply(denim)
+        material.baseColor = Vec4(1, 0, 0, 1)
+        material.apply(denim)
+        XCTAssertEqual(material.baseColor, Vec4(1, 0, 0, 1))
+        material.removeLibraryTexture(showingModelPictures: false)
+        XCTAssertEqual(material.texture, Material.noTexture)
+        XCTAssertEqual(material.baseColor, Vec4(1, 1, 1, 1))
     }
 
     func testRealisticStyleAndSkyAreSaved() throws {
         var doc = document()
         _ = try edit("studio_set_render_settings", [
             "style": "realistic", "sky": ["cloud_coverage": 0.9, "is_visible": false]], &doc)
+        XCTAssertThrowsError(try edit("studio_set_render_settings", ["sky": ["cloud_coverage": 5]], &doc))
+        XCTAssertThrowsError(try edit("studio_set_render_settings", ["sky": ["haze": 0]], &doc))
         let reopened = try SceneDocument.decode(JSONEncoder().encode(doc))
         XCTAssertEqual(reopened.style, .realistic)
         XCTAssertEqual(reopened.sky?.cloudCoverage, 0.9)

@@ -82,7 +82,8 @@ inline float3 evaluateBrdf(float3 N, float3 V, float3 L, float3 baseColor, float
 
 inline float2 skyLutUV(float3 direction) {
   const float3 d = normalize(direction);
-  float azimuth = atan2(d.x, d.z);
+  // Straight up or down has no azimuth.
+  float azimuth = abs(d.x) + abs(d.z) > 1e-7 ? atan2(d.x, d.z) : 0.0;
   if (azimuth < 0.0) {
     azimuth += 2.0 * 3.14159265359;
   }
