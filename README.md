@@ -133,9 +133,9 @@ stamps are cached (0.14.0) so long strokes redraw fast.
 
 ### Shaders window (0.35.0)
 
-**Window ▸ Shaders…** (or the filters icon in the 2D toolbar) opens a
-Shaders window that stacks Metal shaders on the **whole frame** or the
-**selected layer**. Kinds: **Ink Outline**, **Cel Posterize**, **Bloom
+**Window ▸ Shaders…** (or the filters icon in the toolbar) opens a
+Shaders window that stacks Metal shaders on the **whole frame** of a 2D or
+3D scene, or on the **selected layer** in 2D. Kinds: **Ink Outline**, **Cel Posterize**, **Bloom
 Glow**, **Chromatic Aberration**, **Speed Lines**, **Film Grain** and
 **Halftone Screentone**. Add a shader to the stack, select an entry to
 edit **Enabled**, **Strength**, **Threshold**, **Density**, **Direction**
@@ -172,6 +172,33 @@ can write it with `source` in `studio_2d_shader_add` and
 Core: `Sources/ToonCore/TwoDCustomShader.swift`, Metal:
 `Sources/ToonMetal/CustomShaders.swift`, window:
 `Sources/ToonRenderer/ShaderEditorWindow.swift`.
+
+### Shaders on 3D scenes (0.45.0)
+
+Every shader, including the ones you write, also works on 3D scenes in the
+clay, toon and realistic styles. The stack covers the whole frame and shows in
+the 3D viewport, PNG renders, the render queue and movie export. It saves in
+the `.toonscene` file and undoes with Cmd+Z.
+
+3D shaders get the scene's depth and camera, so they act on the scene and not
+only on the picture:
+
+- **Ink Outline** follows silhouettes even where colors match.
+- **Kestrel Sky** goes behind the scene. Put it before **Water**.
+- **Kestrel Water** floods the scene, with depth, reflections and foam.
+- **Kestrel Underwater** fades far things and ripples light over the floor.
+- **Kestrel Snow** lies on everything that faces up.
+- **Kestrel Texture** wraps a library texture around the surfaces.
+
+Your own code can use `in.world`, `in.normal`, `in.distance`, `canvas.screen`
+and more when `in.is3D` is true; the shader editor's guide lists them. A shader
+added before 0.45.0 keeps its old code; pick it again under **Start From** to
+get the 3D version. AI tools set the stack with `shaders` in
+`studio_set_render_settings`.
+
+Limits: 3D stacks cover the whole frame, not single objects. Snow and Texture
+stay in place in the world, so for a moving object use the material's own
+texture or snow effect.
 
 ### Collapsible 2D audio panel + Stop (0.33.0)
 

@@ -94,6 +94,10 @@ private struct GPUPrimitive {
 /// 3. a full-screen post pass (depth-of-field blur for clay, pass-through
 ///    for toon) into the caller's target (window drawable or export texture).
 ///
+/// When `settings.shaders` has enabled entries, the post pass draws into an
+/// off-screen texture instead, the shader stack runs over it with the scene
+/// depth, and a copy pass writes the result into the caller's target.
+///
 /// The window and the PNG export use the same `render` call, so they match.
 public final class MetalRenderer {
     public let device: MTLDevice
@@ -116,6 +120,8 @@ public final class MetalRenderer {
     private let toonPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
     private let postPipeline: MTLRenderPipelineState
+    private let stackPostPipeline: MTLRenderPipelineState
+    private let copyPipeline: MTLRenderPipelineState
     private let realisticPipeline: MTLRenderPipelineState
     private let skyPipeline: MTLRenderPipelineState
     private let skyLutPipeline: MTLRenderPipelineState
@@ -133,6 +139,9 @@ public final class MetalRenderer {
     private let shadowMap: MTLTexture
     private var sceneColor: MTLTexture?
     private var sceneDepth: MTLTexture?
+    /// Created on first use, so scenes without shaders pay nothing.
+    private var stackEncoder: ShaderStackEncoder?
+    private var stackTextures: (source: MTLTexture, scratch: MTLTexture)?
     private var targetWidth = 0
     private var targetHeight = 0
 
@@ -228,6 +237,19 @@ public final class MetalRenderer {
         self.postPipeline = try makePipeline(
             vertexName: "post_vertex",
             fragmentName: "post_fragment",
+            colorFormat: colorPixelFormat,
+            depthFormat: .invalid
+        )
+
+        self.stackPostPipeline = try makePipeline(
+            vertexName: "post_vertex",
+            fragmentName: "post_fragment",
+            colorFormat: MetalRenderer.stackPixelFormat,
+            depthFormat: .invalid
+        )
+        self.copyPipeline = try makePipeline(
+            vertexName: "post_vertex",
+            fragmentName: "copy_fragment",
             colorFormat: colorPixelFormat,
             depthFormat: .invalid
         )
@@ -402,15 +424,52 @@ public final class MetalRenderer {
             height: height,
             mipmapped: false
         )
-        depthDescriptor.usage = [.renderTarget]
+        depthDescriptor.usage = [.renderTarget, .shaderRead]
         depthDescriptor.storageMode = .private
         guard let depth = device.makeTexture(descriptor: depthDescriptor) else {
             throw MetalRendererError.textureCreationFailed("scene depth")
         }
         sceneColor = color
         sceneDepth = depth
+        stackTextures = nil
         targetWidth = width
         targetHeight = height
+    }
+
+    /// Compute shaders can write this format on every Mac GPU.
+    private static let stackPixelFormat = MTLPixelFormat.rgba8Unorm
+
+    private func ensureStack(
+        width: Int, height: Int
+    ) throws -> (encoder: ShaderStackEncoder, source: MTLTexture, scratch: MTLTexture) {
+        let encoder: ShaderStackEncoder
+        if let stackEncoder {
+            encoder = stackEncoder
+        } else {
+            do {
+                encoder = try ShaderStackEncoder(device: device)
+            } catch {
+                throw MetalRendererError.shaderCompilationFailed(String(describing: error))
+            }
+            stackEncoder = encoder
+        }
+        if let stackTextures {
+            return (encoder, stackTextures.source, stackTextures.scratch)
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: MetalRenderer.stackPixelFormat,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        guard let source = device.makeTexture(descriptor: descriptor),
+              let scratch = device.makeTexture(descriptor: descriptor) else {
+            throw MetalRendererError.textureCreationFailed("shader stack")
+        }
+        stackTextures = (source, scratch)
+        return (encoder, source, scratch)
     }
 
     // MARK: - Frame uniforms
@@ -532,6 +591,8 @@ public final class MetalRenderer {
         guard let sceneColor = sceneColor, let sceneDepth = sceneDepth else { return }
 
         var frame = makeFrameUniforms(camera: camera, width: width, height: height)
+        let shaders = settings.shaders.filter(\.isEnabled)
+        let stack = shaders.isEmpty ? nil : try ensureStack(width: width, height: height)
         let isToon = settings.mode == .toon
         let isRealistic = settings.mode == .realistic
         var kestrel = KestrelFrame(settings: settings, eye: camera.position())
@@ -616,7 +677,7 @@ public final class MetalRenderer {
         scenePass.colorAttachments[0].clearColor = clearColor
         scenePass.depthAttachment.texture = sceneDepth
         scenePass.depthAttachment.loadAction = .clear
-        scenePass.depthAttachment.storeAction = .dontCare
+        scenePass.depthAttachment.storeAction = stack == nil ? .dontCare : .store
         scenePass.depthAttachment.clearDepth = 1.0
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) {
             encoder.label = "ToonRenderer scene"
@@ -759,9 +820,14 @@ public final class MetalRenderer {
             encoder.endEncoding()
         }
 
-        // Pass 3: post (depth of field for clay, pass-through for toon) into the target.
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: targetPass) {
-            encoder.label = "ToonRenderer post"
+        func fullScreenPass(
+            _ label: String,
+            into pass: MTLRenderPassDescriptor,
+            pipeline: MTLRenderPipelineState,
+            texture: MTLTexture
+        ) {
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            encoder.label = label
             encoder.setViewport(
                 MTLViewport(
                     originX: 0,
@@ -772,13 +838,45 @@ public final class MetalRenderer {
                     zfar: 1
                 )
             )
-            encoder.setRenderPipelineState(postPipeline)
+            encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-            encoder.setFragmentTexture(sceneColor, index: 0)
+            encoder.setFragmentTexture(texture, index: 0)
             encoder.setFragmentSamplerState(linearSampler, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
+
+        // Pass 3: post (depth of field for clay, pass-through for toon).
+        guard let stack else {
+            fullScreenPass(
+                "ToonRenderer post", into: targetPass, pipeline: postPipeline, texture: sceneColor)
+            return
+        }
+
+        // With shaders: post off-screen, run the stack, copy into the target.
+        let stackPass = MTLRenderPassDescriptor()
+        stackPass.colorAttachments[0].texture = stack.source
+        stackPass.colorAttachments[0].loadAction = .dontCare
+        stackPass.colorAttachments[0].storeAction = .store
+        fullScreenPass(
+            "ToonRenderer post", into: stackPass, pipeline: stackPostPipeline, texture: sceneColor)
+        guard let (shaded, problem) = stack.encoder.encode(
+            shaders,
+            commandBuffer: commandBuffer,
+            source: stack.source,
+            scratch: stack.scratch,
+            scene: .init(
+                depth: sceneDepth,
+                view: ShaderSceneView(
+                    camera: camera, aspect: Float(width) / Float(height), bounds: scene.bounds)),
+            frame: settings.shaderFrame,
+            time: settings.time
+        ) else {
+            throw MetalRendererError.pipelineCreationFailed("could not encode the shader stack")
+        }
+        TwoDShaderPipeline.setLastError(problem)
+        fullScreenPass(
+            "ToonRenderer shader copy", into: targetPass, pipeline: copyPipeline, texture: shaded)
     }
 }
 #endif

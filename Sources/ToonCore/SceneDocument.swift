@@ -241,6 +241,8 @@ public struct SceneDocument: Codable, Equatable, Sendable {
     public var assets: [SceneAsset]? = nil
     /// Sky of the realistic look. nil means the default sky.
     public var sky: SkyStyle? = nil
+    /// Shader stack applied to the whole rendered frame. nil means none.
+    public var shaders: [TwoDShaderEntry]? = nil
 
     public init(
         version: Int = SceneDocument.currentVersion,
@@ -401,10 +403,11 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         return lights.first(where: { $0.kind == .directional && $0.enabled })
     }
 
-    /// Settings at a frame, so clouds and waves move through the shot.
+    /// Settings at a frame, so clouds, waves and shaders move through the shot.
     public func renderSettings(atFrame frame: Int) -> RenderSettings {
         var result = renderSettings
         result.time = Float(Double(frame) / max(fps, 1))
+        result.shaderFrame = frame
         return result
     }
 
@@ -423,6 +426,7 @@ public struct SceneDocument: Codable, Equatable, Sendable {
             .filter { $0.kind == .point && $0.enabled && $0.intensity > 0 }
             .prefix(4)
             .map { PointLightSetting(position: $0.position, color: $0.color * $0.intensity) }
+        result.shaders = shaders ?? []
         return result
     }
 
@@ -1134,6 +1138,10 @@ public struct SceneDocument: Codable, Equatable, Sendable {
         }
         guard document.width >= 1, document.height >= 1 else {
             throw SceneDocumentError.invalidDocument("width and height must be at least 1")
+        }
+        guard TwoDShaderEntry.isValidStack(document.shaders ?? []) else {
+            throw SceneDocumentError.invalidDocument(
+                "shaders need unique ids, settings in range and at most \(TwoDShaderEntry.maximumStackCount) entries")
         }
         return document
     }

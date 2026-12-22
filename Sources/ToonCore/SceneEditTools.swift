@@ -173,6 +173,7 @@ public enum SceneEditTools {
             "animation_enabled": document.animationEnabled,
             "clay": styleDictionary(document.clay), "toon": styleDictionary(document.toon),
             "sky": styleDictionary(document.sky ?? SkyStyle()),
+            "shaders": TwoDStudioSession.shaderStackDictionary(document.shaders ?? []),
         ]
     }
 
@@ -524,8 +525,20 @@ public enum SceneEditTools {
         if let sky = arguments["sky"] {
             document.sky = try merging(sky, into: document.sky ?? SkyStyle(), field: "sky"); changed = true
         }
+        if let raw = arguments["shaders"] {
+            guard let items = raw as? [[String: Any]] else {
+                throw SceneEditError("shaders must be a list of objects, each with a kind or an id.")
+            }
+            do {
+                let stack = try TwoDStudioSession.sceneShaders(from: items, current: document.shaders ?? [])
+                document.setShaderStack(stack, forLayer: nil)
+            } catch TwoDSceneBuilderError.invalid(let reason) {
+                throw SceneEditError("shaders: \(reason).")
+            }
+            changed = true
+        }
         try requireChange(
-            changed, "style, width, height, dof_enabled, fstop, animation_enabled, clay, toon or sky")
+            changed, "style, width, height, dof_enabled, fstop, animation_enabled, clay, toon, sky or shaders")
         return settingsDictionary(document)
     }
 

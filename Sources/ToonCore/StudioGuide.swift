@@ -210,18 +210,23 @@ public enum StudioGuide {
             """
         ),
         Section(
-            title: "Shaders: 2D anime Metal shader stacks",
+            title: "Shaders: Metal shader stacks for 2D and 3D",
             body: """
-            Open the Shaders window from Window > Shaders… or the filters icon in the 2D toolbar. It stacks Metal shaders on the whole frame or on the selected layer. Stacks save in the .toon2d file, undo with Cmd+Z, and run in canvas preview, PNG renders and movie export.
+            Open the Shaders window from Window > Shaders… or the filters icon in the toolbar. It stacks Metal shaders on the whole frame of a 2D or 3D scene, or on the selected layer in 2D. Stacks save in the scene file, undo with Cmd+Z, and run in the 2D canvas, the 3D viewport, PNG renders and movie export.
 
             - Apply to: pick Whole Frame or Selected Layer at the top of the window. Each target has its own stack.
             - Shaders: Ink Outline (draws ink lines on edges), Cel Posterize (flat color bands), Bloom Glow (glow on bright areas), Chromatic Aberration (splits red and blue channels), Speed Lines (radial manga focus lines), Film Grain (moving grain) and Halftone Screentone (dots in dark areas).
+            - Kestrel shaders: Sky, Water, Underwater, Snow, Film Grade and Texture. Their code can be changed with Edit Shader…, and New Shader… starts your own.
+            - In 3D, shaders know where every pixel is in the scene: Ink Outline follows silhouettes, Kestrel Sky goes behind the scene, Water floods it with real depth and reflections, Underwater fades far things, Snow lies on everything that faces up, and Texture wraps the surfaces. Put Sky before Water. Texture and Snow stay in place in the world, so give a moving object its texture or snow in its material instead.
             - Pick a shader, click Add Shader, and it lands at the end of the stack. Clear Stack removes every shader from that target.
             - Select an entry to edit its controls: Enabled checkbox, Strength, Threshold, Density, Direction and Color. The summary under the name explains what each slider does for that shader.
             - Move Up / Move Down change the order (the stack runs top to bottom), Remove deletes the selected shader, and the live preview shows the result at the current frame.
             - Presets (Anime Ink, Manga Tone, Dream Bloom, Action Lines, Film Finish) replace the current target's stack in one undoable step.
             - The window fits inside the screen and its controls scroll on small displays; if Metal or a shader fails, the error shows at the bottom of the window.
-            - MCP tools: studio_2d_shaders_get, studio_2d_shader_add, studio_2d_shader_update, studio_2d_shader_remove and studio_2d_shaders_clear.
+            - MCP tools: studio_2d_shaders_get, studio_2d_shader_add, studio_2d_shader_update, studio_2d_shader_remove and studio_2d_shaders_clear. For 3D scenes use shaders in studio_set_render_settings.
+
+            What shader code can use:
+            \(TwoDShaderTemplate.reference)
             """
         ),
         Section(
@@ -247,7 +252,7 @@ public enum StudioGuide {
 
             Text and titles: studio_2d_add_text draws a styled line with CoreText (font, size, fill, outline, drop shadow, letter spacing, rotation, opacity) to a transparent PNG under generated/ and places it as a raster cel on a drawing layer. Titles ride the normal raster, camera and export pipeline. Add several calls with different opacity to fade a title in or out.
 
-            Shaders: studio_2d_shaders_get reads the whole-frame and layer stacks, studio_2d_shader_add adds one (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone), studio_2d_shader_update changes its controls or moves it in the stack, studio_2d_shader_remove removes one, and studio_2d_shaders_clear empties a stack.
+            Shaders: studio_2d_shaders_get reads the whole-frame and layer stacks, studio_2d_shader_add adds one (outline, posterize, bloom, chromatic_aberration, speed_lines, film_grain, halftone), studio_2d_shader_update changes its controls or moves it in the stack, studio_2d_shader_remove removes one, and studio_2d_shaders_clear empties a stack. In 3D, shaders in studio_set_render_settings sets the stack.
 
             Copilot tools are studio_2d_copilot_list_requests, studio_2d_copilot_get_request, studio_2d_copilot_generate (Gemini/OpenAI key), studio_2d_copilot_generate_image (free AI Horde, saves PNG under generated/ and adds a Generated layer cel), studio_copilot_generate_mesh (makemeshes 3D model: saves GLB + preview under generated/ and imports into the open 3D scene), and studio_2d_copilot_fulfill. Pro animation: studio_2d_sculpt, studio_2d_flood_fill, studio_2d_add_fx and studio_2d_set_transform_key (easing).
 

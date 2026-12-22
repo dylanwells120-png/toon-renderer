@@ -7,32 +7,15 @@ import ToonCore
 /// Metal implementation of the 2D anime shader stack.
 ///
 /// The stack runs as compute passes over an RGBA8 texture: each enabled
-/// entry reads the previous result and writes the next one. The kernel
-/// source is compiled at runtime (same approach as `ToonShaders`), so no
-/// offline Metal toolchain is needed. Both the live canvas preview and
-/// PNG/movie export call this through `TwoDLookMedia`.
+/// entry reads the previous result and writes the next one. Both the live
+/// canvas preview and PNG/movie export call this through `TwoDLookMedia`.
+/// 3D frames run the same shaders through `MetalRenderer`.
 public enum TwoDShaderPipeline {
-
-    private struct Uniforms {
-        var kind: UInt32
-        var width: Float
-        var height: Float
-        var strength: Float
-        var threshold: Float
-        var density: Float
-        var direction: Float
-        var r: Float
-        var g: Float
-        var b: Float
-        var a: Float
-        var frame: UInt32
-        var pad: UInt32
-    }
 
     private struct Resources {
         let device: MTLDevice
         let queue: MTLCommandQueue
-        let pipeline: MTLComputePipelineState
+        let encoder: ShaderStackEncoder
     }
 
     private static let lock = NSLock()
@@ -52,6 +35,11 @@ public enum TwoDShaderPipeline {
         NSLog("TwoDShaderPipeline: %@", message)
     }
 
+    /// Called after each shaded frame, 2D or 3D; nil clears the last problem.
+    static func setLastError(_ problem: String?) {
+        lock.lock(); storedLastError = problem; lock.unlock()
+    }
+
     private static func resources() -> Resources? {
         lock.lock()
         defer { lock.unlock() }
@@ -64,14 +52,9 @@ public enum TwoDShaderPipeline {
             return nil
         }
         do {
-            let library = try device.makeLibrary(source: source, options: nil)
-            guard let function = library.makeFunction(name: "twoDShader") else {
-                failedToCreate = true
-                storedLastError = "The shader kernel failed to build (missing entry point)."
-                return nil
-            }
-            let pipeline = try device.makeComputePipelineState(function: function)
-            let created = Resources(device: device, queue: queue, pipeline: pipeline)
+            let created = Resources(
+                device: device, queue: queue,
+                encoder: try ShaderStackEncoder(device: device))
             cachedResources = created
             return created
         } catch {
@@ -142,56 +125,11 @@ public enum TwoDShaderPipeline {
             }
         }
 
-        var source = textureA
-        var destination = textureB
-        var problem: String?
-        for entry in entries where entry.isEnabled {
-            var pipeline = resources.pipeline
-            if entry.kind == .custom {
-                switch CustomShaders.compile(entry.source, device: resources.device) {
-                case .success(let custom): pipeline = custom
-                case .failure(let error):
-                    // A broken shader leaves the art as it was.
-                    problem = "\(entry.displayName) is not applied. \(error.message)"
-                    continue
-                }
-            }
-            let parameters = entry.parameters
-            var uniforms = Uniforms(
-                kind: entry.kind.metalIndex,
-                width: Float(width), height: Float(height),
-                strength: parameters.strength,
-                threshold: parameters.threshold,
-                density: parameters.density,
-                direction: parameters.direction,
-                r: parameters.color.x, g: parameters.color.y,
-                b: parameters.color.z, a: parameters.color.w,
-                frame: UInt32(clamping: max(frame, 0)),
-                pad: 0)
-            guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
-                return nil
-            }
-            encoder.setComputePipelineState(pipeline)
-            encoder.setTexture(source, index: 0)
-            encoder.setTexture(destination, index: 1)
-            encoder.setBytes(
-                &uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            if entry.kind == .custom {
-                CustomShaders.bind(
-                    entry, time: Float(Double(max(frame, 0)) / max(fps, 1)),
-                    device: resources.device, to: encoder)
-            }
-            let threadWidth = pipeline.threadExecutionWidth
-            let threadHeight = max(pipeline.maxTotalThreadsPerThreadgroup / threadWidth, 1)
-            let threadsPerGroup = MTLSize(
-                width: threadWidth, height: threadHeight, depth: 1)
-            let groups = MTLSize(
-                width: (width + threadWidth - 1) / threadWidth,
-                height: (height + threadHeight - 1) / threadHeight,
-                depth: 1)
-            encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threadsPerGroup)
-            encoder.endEncoding()
-            swap(&source, &destination)
+        guard let (source, problem) = resources.encoder.encode(
+            entries, commandBuffer: commandBuffer,
+            source: textureA, scratch: textureB, frame: frame,
+            time: Float(Double(max(frame, 0)) / max(fps, 1))) else {
+            return nil
         }
         if let blit = commandBuffer.makeBlitCommandEncoder() {
             blit.synchronize(resource: source)
@@ -203,7 +141,7 @@ public enum TwoDShaderPipeline {
             recordError("Shader render failed: \(commandBuffer.error?.localizedDescription ?? "unknown Metal error")")
             return nil
         }
-        lock.lock(); storedLastError = problem; lock.unlock()
+        setLastError(problem)
 
         var output = [UInt8](repeating: 0, count: rowBytes * height)
         output.withUnsafeMutableBytes { raw in
@@ -227,26 +165,177 @@ public enum TwoDShaderPipeline {
 
     /// Lets the 2D tools refuse shader code that does not compile.
     public static func installChecker() {
-        TwoDStudioSession.shaderChecker = { source in
-            problem(in: source).map { problem in
+        TwoDStudioSession.shaderChecker = { source, is3D in
+            problem(in: source, is3D: is3D).map { problem in
                 (problem.line.map { "line \($0): " } ?? "") + problem.message
             }
         }
     }
 
     /// What is wrong with custom shader code, or nil when it compiles.
-    public static func problem(in source: String) -> TwoDShaderProblem? {
+    /// `is3D` checks the version that 3D scenes run, so it is ready to draw.
+    public static func problem(in source: String, is3D: Bool = false) -> TwoDShaderProblem? {
         if let message = TwoDShaderEntry.sourceProblem(source) {
             return TwoDShaderProblem(line: nil, message: message)
         }
         guard let device = resources()?.device else {
             return TwoDShaderProblem(line: nil, message: "Metal is not available on this Mac.")
         }
-        if case .failure(let error) = CustomShaders.compile(source, device: device) { return error }
+        if case .failure(let error) = CustomShaders.compile(source, is3D: is3D, device: device) { return error }
         return nil
     }
+}
 
-    /// Metal Shading Language source for the 2D shader stack.
+/// Where the camera is and what it covers. Layout matches `ToonSceneView`
+/// in CustomShaders.swift.
+struct ShaderSceneView {
+    /// w: near plane
+    var eye: SIMD4<Float>
+    /// w: far plane
+    var forward: SIMD4<Float>
+    /// To the picture's right edge at distance 1. w: bottom of the scene
+    var right: SIMD4<Float>
+    /// To the picture's top edge at distance 1. w: top of the scene
+    var up: SIMD4<Float>
+
+    init(camera: OrbitCamera, aspect: Float, bounds: AABB) {
+        let eye = camera.position()
+        let forward = (camera.target - eye).normalized()
+        let right = forward.cross(Vec3(0, 1, 0)).normalized()
+        let up = right.cross(forward)
+        let tall = tan(camera.fovY / 2), wide = tall * aspect
+        let low = bounds.isEmpty ? 0 : bounds.min.y
+        let high = bounds.isEmpty ? 1 : bounds.max.y
+        self.eye = SIMD4(eye.x, eye.y, eye.z, camera.znear)
+        self.forward = SIMD4(forward.x, forward.y, forward.z, camera.zfar)
+        self.right = SIMD4(right.x * wide, right.y * wide, right.z * wide, low)
+        self.up = SIMD4(up.x * tall, up.y * tall, up.z * tall, high)
+    }
+}
+
+/// Encodes a shader stack onto textures of one Metal device. Shared by the
+/// 2D look pipeline and the 3D renderer so both get the same looks. The
+/// kernel source is compiled at runtime (same approach as `ToonShaders`),
+/// so no offline Metal toolchain is needed.
+final class ShaderStackEncoder {
+    /// Depth and camera from the 3D renderer. Lets shaders find silhouettes
+    /// and know where each pixel is in the scene.
+    struct SceneInput {
+        var depth: MTLTexture
+        var view: ShaderSceneView
+    }
+
+    /// Layout matches `struct ShaderParams` in MSL.
+    private struct Uniforms {
+        var kind: UInt32
+        var width: Float
+        var height: Float
+        var strength: Float
+        var threshold: Float
+        var density: Float
+        var direction: Float
+        var r: Float
+        var g: Float
+        var b: Float
+        var a: Float
+        var frame: UInt32
+        var near: Float
+        var far: Float
+    }
+
+    private let device: MTLDevice
+    private let flatPipeline: MTLComputePipelineState
+    private let depthPipeline: MTLComputePipelineState
+
+    init(device: MTLDevice) throws {
+        self.device = device
+        let library = try device.makeLibrary(source: Self.source, options: nil)
+        func pipeline(hasDepth: Bool) throws -> MTLComputePipelineState {
+            let constants = MTLFunctionConstantValues()
+            var value = hasDepth
+            constants.setConstantValue(&value, type: .bool, index: 0)
+            return try device.makeComputePipelineState(
+                function: library.makeFunction(name: "twoDShader", constantValues: constants))
+        }
+        flatPipeline = try pipeline(hasDepth: false)
+        depthPipeline = try pipeline(hasDepth: true)
+    }
+
+    /// Runs the enabled entries in order, ping-ponging between `source` and
+    /// `scratch` (same size; both need shader read and write usage).
+    /// Returns the texture that holds the result, or nil on encoder failure,
+    /// and what is wrong with a custom shader that had to be left out.
+    func encode(
+        _ entries: [TwoDShaderEntry],
+        commandBuffer: MTLCommandBuffer,
+        source: MTLTexture,
+        scratch: MTLTexture,
+        scene: SceneInput? = nil,
+        frame: Int,
+        time: Float
+    ) -> (result: MTLTexture, problem: String?)? {
+        let width = source.width
+        let height = source.height
+        var problem: String?
+        var input = source
+        var output = scratch
+        for entry in entries where entry.isEnabled {
+            var pipeline = scene == nil ? flatPipeline : depthPipeline
+            if entry.kind == .custom {
+                switch CustomShaders.compile(entry.source, is3D: scene != nil, device: device) {
+                case .success(let custom): pipeline = custom
+                case .failure(let error):
+                    // A broken shader leaves the art as it was.
+                    problem = "\(entry.displayName) is not applied. \(error.message)"
+                    continue
+                }
+            }
+            let parameters = entry.parameters
+            var uniforms = Uniforms(
+                kind: entry.kind.metalIndex,
+                width: Float(width), height: Float(height),
+                strength: parameters.strength,
+                threshold: parameters.threshold,
+                density: parameters.density,
+                direction: parameters.direction,
+                r: parameters.color.x, g: parameters.color.y,
+                b: parameters.color.z, a: parameters.color.w,
+                frame: UInt32(clamping: max(frame, 0)),
+                near: scene?.view.eye.w ?? 0, far: scene?.view.forward.w ?? 0)
+            guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
+                return nil
+            }
+            encoder.label = "Shader stack: \(entry.kind.rawValue)"
+            encoder.setComputePipelineState(pipeline)
+            encoder.setTexture(input, index: 0)
+            encoder.setTexture(output, index: 1)
+            encoder.setBytes(
+                &uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            if entry.kind == .custom {
+                CustomShaders.bind(entry, time: time, device: device, to: encoder)
+                if var scene {
+                    encoder.setTexture(scene.depth, index: 5)
+                    encoder.setBytes(&scene.view, length: MemoryLayout<ShaderSceneView>.stride, index: 4)
+                }
+            } else if let scene {
+                encoder.setTexture(scene.depth, index: 2)
+            }
+            let threadWidth = pipeline.threadExecutionWidth
+            let threadHeight = max(pipeline.maxTotalThreadsPerThreadgroup / threadWidth, 1)
+            encoder.dispatchThreadgroups(
+                MTLSize(
+                    width: (width + threadWidth - 1) / threadWidth,
+                    height: (height + threadHeight - 1) / threadHeight,
+                    depth: 1),
+                threadsPerThreadgroup: MTLSize(
+                    width: threadWidth, height: threadHeight, depth: 1))
+            encoder.endEncoding()
+            swap(&input, &output)
+        }
+        return (input, problem)
+    }
+
+    /// Metal Shading Language source for the shader stack.
     private static let source = #"""
     #include <metal_stdlib>
     using namespace metal;
@@ -264,8 +353,31 @@ public enum TwoDShaderPipeline {
         float b;
         float a;
         uint frame;
-        uint pad;
+        float near;
+        float far;
     };
+
+    // True when the 3D renderer supplies its depth buffer.
+    constant bool hasDepth [[function_constant(0)]];
+
+    // 1 / view distance. Linear across the screen on any flat surface, so
+    // its second difference is zero on planes and spikes at silhouettes.
+    inline float inverseDistance(depth2d<float, access::read> t, int2 p,
+                                 constant ShaderParams &s) {
+        return (1.0 - t.read(uint2(p)) * (s.far - s.near) / s.far) / s.near;
+    }
+
+    inline float depthBreak(depth2d<float, access::read> t, int2 a, int2 b,
+                            float center, int2 size, constant ShaderParams &s) {
+        // At the frame border one side is missing; skip rather than clamp,
+        // which would draw a false line on slanted floors.
+        if (any(a < 0) || any(b < 0) || any(a >= size) || any(b >= size)) {
+            return 0.0;
+        }
+        float da = inverseDistance(t, a, s);
+        float db = inverseDistance(t, b, s);
+        return abs(da + db - 2.0 * center) / max(max(da, db), max(center, 1e-6));
+    }
 
     inline float luma(float3 c) {
         return dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -307,6 +419,7 @@ public enum TwoDShaderPipeline {
     kernel void twoDShader(
         texture2d<float, access::read> src [[texture(0)]],
         texture2d<float, access::write> dst [[texture(1)]],
+        depth2d<float, access::read> sceneDepth [[texture(2), function_constant(hasDepth)]],
         constant ShaderParams &p [[buffer(0)]],
         uint2 gid [[thread_position_in_grid]]
     ) {
@@ -348,7 +461,16 @@ public enum TwoDShaderPipeline {
             float gy = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
             float edge = length(float2(gx, gy));
             float cut = mix(0.08, 0.95, threshold);
-            float line = clamp(smoothstep(cut, cut + 0.35, edge) * strength, 0.0, 1.0);
+            float mask = smoothstep(cut, cut + 0.35, edge);
+            if (hasDepth) {
+                float center = inverseDistance(sceneDepth, ip, p);
+                float step = max(
+                    depthBreak(sceneDepth, o01, o21, center, size, p),
+                    depthBreak(sceneDepth, o10, o12, center, size, p));
+                float depthCut = mix(0.01, 0.25, threshold);
+                mask = max(mask, smoothstep(depthCut, depthCut * 2.0, step));
+            }
+            float line = clamp(mask * strength, 0.0, 1.0);
             // Ink edges can spill onto transparent layer pixels so a layer
             // outline draws around the art, not only inside it.
             float lineAlpha = max(alpha, line);
@@ -361,6 +483,13 @@ public enum TwoDShaderPipeline {
             float gain = 1.0 + (threshold - 0.5) * 0.9;
             float3 adj = clamp((un - 0.5) * gain + 0.5 + (threshold - 0.5) * 0.25, 0.0, 1.0);
             float3 q = floor(adj * bands + 0.5) / bands;
+            if (hasDepth) {
+                // Smooth 3D lighting: band the brightness and keep the hue.
+                // Rounding each channel alone turns shaded browns green.
+                float value = max(adj.r, max(adj.g, adj.b));
+                float banded = max(floor(value * bands + 0.5), 0.5) / bands;
+                q = adj * (banded / max(value, 0.0001));
+            }
             float l = luma(q);
             float shadow = saturate(1.0 - l * 1.8) * 0.35;
             q = mix(q, ink, shadow * strength);

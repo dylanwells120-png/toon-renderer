@@ -26,6 +26,7 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     var meshSceneImporter: ((URL) -> Bool)?
     private let copilotPanel = CopilotPanelWindow()
     private var shadersWindow: ShadersWindow?
+    private let shaderPreviewCache = TwoDImageCache()
     private var puppetWindow: PuppetWindow?
     private static let documentType = UTType(filenameExtension: "toon2d") ?? .json
 
@@ -4383,15 +4384,29 @@ final class TwoDAnimationWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         let panel = shadersWindow ?? ShadersWindow()
         panel.contextProvider = { [weak self] in
             guard let self else { return nil }
+            let layer = document.layers.first { $0.id == self.selectedLayerID }
             return ShadersWindow.Context(
-                document: document, documentURL: documentURL,
-                selectedLayerID: selectedLayerID, currentFrame: currentFrame)
+                document: document, currentFrame: currentFrame,
+                selectedLayer: layer.map { ($0.id, $0.name) },
+                renderPreview: { [weak self] in self?.renderShaderPreview(frame: $0, maximumWidth: $1) })
         }
-        panel.applyDocument = { [weak self] newDocument, undoBase in
-            self?.applyShaderEdit(newDocument, undoBase: undoBase)
+        panel.applyDocument = { [weak self] newDocument, startsUndoStep in
+            guard let self, let newDocument = newDocument as? TwoDAnimationDocument else { return }
+            self.applyShaderEdit(newDocument, undoBase: startsUndoStep ? self.document : nil)
         }
         shadersWindow = panel
         panel.show()
+    }
+
+    private func renderShaderPreview(frame: Int, maximumWidth: Int) -> CGImage? {
+        let width = max(64, min(document.width, maximumWidth))
+        let scale = Double(width) / Double(max(document.width, 1))
+        let height = max(36, Int((Double(document.height) * scale).rounded()))
+        return TwoDLookMedia.renderFrame(
+            document: document, frame: frame,
+            width: width, height: height,
+            documentDirectory: documentURL?.deletingLastPathComponent(),
+            cache: shaderPreviewCache, performance: TwoDPerformanceStore.settings)
     }
 
     /// Applies a Stack edit from the Shaders window with undo. A non-nil

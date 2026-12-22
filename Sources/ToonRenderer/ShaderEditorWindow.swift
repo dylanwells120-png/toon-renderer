@@ -25,7 +25,6 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
     private let texturePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let colorWell = NSColorWell()
     private var sliders: [(key: WritableKeyPath<TwoDShaderParameters, Float>, slider: NSSlider)] = []
-    private let imageCache = TwoDImageCache()
 
     /// Code that does not compile yet, kept while the app is open.
     private var drafts: [UUID: String] = [:]
@@ -36,6 +35,8 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
     private var playTimer: Timer?
     private var playFrame = 0
     private var checkNumber = 0
+
+    var isVisible: Bool { window?.isVisible == true }
 
     // MARK: Showing
 
@@ -85,6 +86,11 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
         return contextProvider?()?.document.shaderStack(forLayer: layerID)
             .first { $0.id == shaderID && $0.kind == .custom }
     }
+
+    func close() { window?.close() }
+
+    /// 3D scenes run their own version of the code.
+    private var is3D: Bool { contextProvider?()?.document.is3D ?? false }
 
     func windowWillClose(_ notification: Notification) {
         flush()
@@ -329,9 +335,9 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
         compileTimer = nil
         guard let shaderID else { return }
         checkNumber += 1
-        let number = checkNumber, code = textView.string
+        let number = checkNumber, code = textView.string, is3D = is3D
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let problem = TwoDShaderPipeline.problem(in: code)
+            let problem = TwoDShaderPipeline.problem(in: code, is3D: is3D)
             DispatchQueue.main.async {
                 guard let self, number == self.checkNumber, shaderID == self.shaderID else { return }
                 self.finish(code, problem)
@@ -362,7 +368,7 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
         compileTimer = nil
         checkNumber += 1
         let code = textView.string
-        finish(code, TwoDShaderPipeline.problem(in: code))
+        finish(code, TwoDShaderPipeline.problem(in: code, is3D: is3D))
     }
 
     private func replaceCode(_ code: String) {
@@ -476,14 +482,7 @@ final class ShaderEditorWindow: NSObject, NSWindowDelegate, NSTextViewDelegate, 
 
     private func renderPreview() {
         guard let context = contextProvider?() else { return }
-        let document = context.document
-        let width = max(64, min(document.width, 440))
-        let height = max(36, Int((Double(document.height) * Double(width) / Double(max(document.width, 1))).rounded()))
-        let image = TwoDLookMedia.renderFrame(
-            document: document, frame: playTimer == nil ? context.currentFrame : playFrame,
-            width: width, height: height,
-            documentDirectory: context.documentURL?.deletingLastPathComponent(),
-            cache: imageCache, performance: TwoDPerformanceStore.settings)
+        let image = context.renderPreview(playTimer == nil ? context.currentFrame : playFrame, 440)
         previewView.image = image.map {
             NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
         }

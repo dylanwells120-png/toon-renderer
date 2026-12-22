@@ -55,6 +55,7 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
     private var sceneUndo = UndoHistory<SceneSnapshot>()
 
     func execute(tool: String, arguments: [String: Value]) async -> CallTool.Result {
+        if TwoDStudioSession.shaderChecker == nil { TwoDShaderPipeline.installChecker() }
         do {
             if TwoDStudioSession.hostToolNames.contains(tool) {
                 return try success(try twoDHostTool(tool))
@@ -63,7 +64,6 @@ actor HeadlessStudioExecutor: StudioMCPToolExecutor {
                 return try success(try editScene(tool, try Self.jsonArguments(arguments)))
             }
             if TwoDStudioSession.toolNames.contains(tool) {
-                if TwoDStudioSession.shaderChecker == nil { TwoDShaderPipeline.installChecker() }
                 let json = try Self.jsonArguments(arguments)
                 let before = twoDSession.document
                 // Look-pipeline media tools (video/sheet import, movie
