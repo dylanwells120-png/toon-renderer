@@ -131,8 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     private var updateInstallButton: NSButton?
     private var updateCloseButton: NSButton?
     private var updateNoticePanel: NSPanel?
-    private var updateAvailableCommit: String?
-    private var noticeUpdateCommit: String?
+    private var updateAvailableVersion: String?
+    private var noticeUpdateVersion: String?
     private var isInstallingUpdate = false
     private var isCheckingForUpdates = false
     private var isUpdatingTimelineFields = false
@@ -3622,6 +3622,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         }
     }
 
+    /// The helper's own error message, or the end of its output without one.
+    private static func updateErrorDetail(_ output: String) -> String {
+        if let line = output.split(separator: "\n").last(where: { $0.hasPrefix("ERROR: ") }) {
+            return String(line.dropFirst("ERROR: ".count))
+        }
+        return String(output.suffix(600))
+    }
+
     private enum UpdateCheckOutcome {
         case upToDate
         case available(String)
@@ -3747,15 +3755,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     @objc private func closeUpdateSheetAction() {
         guard !isInstallingUpdate else { return }
         hideUpdateSheet()
-        updateAvailableCommit = nil
+        updateAvailableVersion = nil
         statusMessage("Update window closed")
     }
 
     // MARK: Update check
 
-    /// Runs the bundled helper in `--check` mode. That only fetches GitHub
-    /// main and reports UP_TO_DATE or UPDATE_AVAILABLE <sha>; it never
-    /// pulls, builds, swaps the app or relaunches.
+    /// Runs the bundled helper in `--check` mode. That only reads the latest
+    /// GitHub release and reports UP_TO_DATE or UPDATE_AVAILABLE <version>;
+    /// it never downloads, swaps the app or relaunches.
     private func fetchUpdateCheck(
         completion: @escaping (UpdateCheckOutcome) -> Void
     ) {
@@ -3767,8 +3775,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 if let line = lines.first(where: { $0.hasPrefix("UPDATE_AVAILABLE") }) {
                     let raw = String(line.dropFirst("UPDATE_AVAILABLE".count))
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    let sha = raw.split(separator: " ").first.map(String.init) ?? raw
-                    completion(.available(sha.isEmpty ? "new commit" : sha))
+                    let version = raw.split(separator: " ").first.map(String.init) ?? raw
+                    completion(.available(version.isEmpty ? "new version" : version))
                     return
                 }
                 if trimmed.contains("UP_TO_DATE") {
@@ -3778,13 +3786,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             }
             let detail = trimmed.isEmpty
                 ? "The update check exited with status \(status)."
-                : String(trimmed.suffix(600))
+                : Self.updateErrorDetail(trimmed)
             completion(.failed(detail))
         }
     }
 
-    /// Checks GitHub main quietly after launch. If a newer commit exists it
-    /// shows a small notice with an Install Update button. Nothing is built,
+    /// Checks GitHub releases quietly after launch. If a newer one exists it
+    /// shows a small notice with an Install Update button. Nothing is downloaded,
     /// swapped or relaunched until the button is pressed; closing the notice
     /// does nothing. Network errors are ignored here.
     private func checkForUpdatesAutomatically() {
@@ -3793,9 +3801,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             guard let self = self else { return }
             self.fetchUpdateCheck { [weak self] outcome in
                 guard let self = self else { return }
-                guard case .available(let commit) = outcome else { return }
+                guard case .available(let version) = outcome else { return }
                 guard self.updateSheet == nil, !self.isInstallingUpdate else { return }
-                self.showUpdateNotice(commit: commit)
+                self.showUpdateNotice(version: version)
             }
         }
     }
@@ -3803,11 +3811,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     @objc private func checkForUpdatesAction() {
         guard !isInstallingUpdate, !isCheckingForUpdates else { return }
         dismissUpdateNotice()
-        updateAvailableCommit = nil
+        updateAvailableVersion = nil
         isCheckingForUpdates = true
         showUpdateSheet(
             title: "Checking for updates…",
-            detail: "Checking GitHub main for a newer commit.",
+            detail: "Checking GitHub for a newer release.",
             busy: true, showInstall: false,
             closeTitle: "Close", closeEnabled: true)
         fetchUpdateCheck { [weak self] outcome in
@@ -3818,23 +3826,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             guard self.updateSheet != nil, !self.isInstallingUpdate else { return }
             switch outcome {
             case .upToDate:
-                self.updateAvailableCommit = nil
+                self.updateAvailableVersion = nil
                 self.configureUpdateSheet(
                     title: "Toon Studio is up to date",
-                    detail: "Version \(ToonStudioVersion.version) (build \(ToonStudioVersion.build)) matches GitHub main.",
+                    detail: "Version \(ToonStudioVersion.version) (build \(ToonStudioVersion.build)) is the latest release on GitHub.",
                     busy: false, showInstall: false,
                     closeTitle: "Close", closeEnabled: true)
                 self.statusMessage("Already up to date")
-            case .available(let commit):
-                self.updateAvailableCommit = commit
+            case .available(let version):
+                self.updateAvailableVersion = version
                 self.configureUpdateSheet(
                     title: "Update available",
-                    detail: "GitHub main has a newer commit (\(commit)). Press Install Update to pull it, build the app, replace this app and relaunch.",
+                    detail: "Toon Studio \(version) is out. You have \(ToonStudioVersion.version). Press Install Update to download it, replace this app and relaunch.",
                     busy: false, showInstall: true,
                     closeTitle: "Later", closeEnabled: true)
-                self.statusMessage("Update available (\(commit))")
+                self.statusMessage("Update available (\(version))")
             case .failed(let detail):
-                self.updateAvailableCommit = nil
+                self.updateAvailableVersion = nil
                 self.configureUpdateSheet(
                     title: "Could not check for updates",
                     detail: detail,
@@ -3848,18 +3856,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     // MARK: Update install
 
     @objc private func installPendingUpdateAction() {
-        guard let commit = updateAvailableCommit, !isInstallingUpdate else { return }
+        guard let version = updateAvailableVersion, !isInstallingUpdate else { return }
         guard confirmDiscardIfNeeded() else { return }
-        startInstallingUpdate(commit: commit)
+        startInstallingUpdate(version: version)
     }
 
-    private func startInstallingUpdate(commit: String) {
+    private func startInstallingUpdate(version: String) {
         guard !isInstallingUpdate else { return }
         isInstallingUpdate = true
         dismissUpdateNotice()
         showUpdateSheet(
             title: "Installing update…",
-            detail: "Pulling commit \(commit), building Toon Studio and replacing the app. It reopens when ready.",
+            detail: "Downloading Toon Studio \(version) from GitHub and replacing the app. It reopens when ready.",
             busy: true, showInstall: false,
             closeTitle: "Close", closeEnabled: false)
         runUpdateHelper(arguments: []) { [weak self] status, output in
@@ -3867,7 +3875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             self.isInstallingUpdate = false
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             if status == 0 && trimmed.contains("RELAUNCHED") {
-                self.updateAvailableCommit = nil
+                self.updateAvailableVersion = nil
                 self.hideUpdateSheet()
                 self.statusMessage("Updated. Relaunching Toon Studio…")
                 // The helper already opened the new app bundle.
@@ -3876,17 +3884,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 return
             }
             if status == 0 && trimmed.contains("ALREADY_UP_TO_DATE") {
-                self.updateAvailableCommit = nil
+                self.updateAvailableVersion = nil
                 self.configureUpdateSheet(
                     title: "Toon Studio is up to date",
-                    detail: "GitHub main has no newer commits for this build.",
+                    detail: "This is the latest release on GitHub.",
                     busy: false, showInstall: false,
                     closeTitle: "Close", closeEnabled: true)
                 self.statusMessage("Already up to date")
                 return
             }
             if status == 0 && trimmed.contains("UPDATED") {
-                self.updateAvailableCommit = nil
+                self.updateAvailableVersion = nil
                 self.hideUpdateSheet()
                 self.statusMessage("Updated")
                 self.showAlert(title: "Updated", message: "Toon Studio was updated. Open it again from Applications or ~/Applications.")
@@ -3894,8 +3902,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
             }
             let detail = trimmed.isEmpty
                 ? "The updater exited with status \(status)."
-                : String(trimmed.suffix(600))
-            self.updateAvailableCommit = nil
+                : Self.updateErrorDetail(trimmed)
+            self.updateAvailableVersion = nil
             if self.updateSheet != nil {
                 self.configureUpdateSheet(
                     title: "Update failed", detail: detail,
@@ -3910,12 +3918,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
 
     // MARK: Launch update notice
 
-    private func showUpdateNotice(commit: String) {
+    private func showUpdateNotice(version: String) {
         if updateNoticePanel != nil {
-            noticeUpdateCommit = commit
+            noticeUpdateVersion = version
             return
         }
-        noticeUpdateCommit = commit
+        noticeUpdateVersion = version
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 112),
             styleMask: [.titled, .closable, .utilityWindow],
@@ -3931,7 +3939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
         let title = NSTextField(labelWithString: "Toon Studio update available")
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         let detail = NSTextField(wrappingLabelWithString:
-            "GitHub main has newer commit \(commit). Install it when you are ready.")
+            "Version \(version) is out. Install it when you are ready.")
         detail.font = NSFont.systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         detail.alignment = .center
@@ -3978,11 +3986,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
 
     private func dismissUpdateNotice() {
         guard let panel = updateNoticePanel else {
-            noticeUpdateCommit = nil
+            noticeUpdateVersion = nil
             return
         }
         updateNoticePanel = nil
-        noticeUpdateCommit = nil
+        noticeUpdateVersion = nil
         panel.delegate = nil
         panel.close()
     }
@@ -3992,11 +4000,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
     }
 
     @objc private func installNoticeUpdateAction() {
-        guard let commit = noticeUpdateCommit, !isInstallingUpdate else { return }
+        guard let version = noticeUpdateVersion, !isInstallingUpdate else { return }
         guard confirmDiscardIfNeeded() else { return }
         dismissUpdateNotice()
-        updateAvailableCommit = commit
-        startInstallingUpdate(commit: commit)
+        updateAvailableVersion = version
+        startInstallingUpdate(version: version)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -4004,7 +4012,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
               let closing = notification.object as? NSWindow,
               closing === panel else { return }
         updateNoticePanel = nil
-        noticeUpdateCommit = nil
+        noticeUpdateVersion = nil
     }
 
     @objc private func installUpdateFromFolderAction() {
@@ -4046,7 +4054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, MTKV
                 self.showAlert(title: "Update installed", message: "The new app is in Applications or ~/Applications. Open Toon Studio again.")
                 return
             }
-            let detail = trimmed.isEmpty ? "The installer exited with status \(status)." : String(trimmed.suffix(800))
+            let detail = trimmed.isEmpty ? "The installer exited with status \(status)." : Self.updateErrorDetail(trimmed)
             self.statusMessage("Update failed", isError: true)
             self.showAlert(title: "Update failed", message: detail)
         }
