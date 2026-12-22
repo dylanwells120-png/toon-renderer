@@ -72,7 +72,12 @@ public enum TwoDParallel {
         // Each index is written by exactly one chunk, so filling a
         // preallocated buffer concurrently is safe and ordered.
         let buffer = UnsafeMutableBufferPointer<T>.allocate(capacity: count)
-        defer { buffer.deallocate() }
+        // The returned array holds its own references, so release the
+        // buffer's too. Deallocating alone leaks every result.
+        defer {
+            buffer.deinitialize()
+            buffer.deallocate()
+        }
         let chunks = min(count, workers * 4)
         DispatchQueue.concurrentPerform(iterations: chunks) { chunk in
             let start = count * chunk / chunks
