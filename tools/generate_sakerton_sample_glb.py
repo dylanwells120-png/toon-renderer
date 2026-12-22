@@ -210,9 +210,11 @@ def build_sample(path):
     # ------------------------------------------------------------------
     # Sakerton State A: clean hero dog clay (facing +Z, paws on y = 0)
     # ------------------------------------------------------------------
-    # The animated group nodes (Sakerton, Head, Tail) carry a mesh themselves so
-    # they show up as instances in the renderer and the stop-motion animator
-    # can move them (with all their children).
+    # Child nodes inherit their parent's scale, so the group nodes
+    # (Sakerton_Group, Head_Group, Tail_Group) stay unscaled and carry no mesh.
+    # The stretched body, skull and tail meshes are children that keep the
+    # names Sakerton, Head and Tail: the stop-motion animator finds mesh
+    # instances by those names. Part sizes are in meters.
     head_parts = [
         add("Muzzle", "small", m_cream, translation=(0.0, -0.02, 0.15), scale=(0.075, 0.065, 0.11)),
         add("Nose", "tiny", m_nose, translation=(0.0, 0.0, 0.255), scale=(0.035, 0.03, 0.03)),
@@ -227,26 +229,20 @@ def build_sample(path):
         add("Ear.L", "cone", m_clay, translation=(0.085, 0.11, 0.0), scale=(0.055, 0.16, 0.055), rotation=rot((0.0, 0.0, 1.0), -0.15)),
         add("Ear.R", "cone", m_tan, translation=(-0.085, 0.10, 0.0), scale=(0.055, 0.15, 0.055), rotation=rot((0.0, 0.0, 1.0), 1.15)),
     ]
-    # Head: skull mesh on the group node, face parts as children.
-    head = w.add_node(
-        "Head",
-        mesh=mesh_for("sphere", m_clay),
-        translation=(0.0, 0.66, 0.36),
-        scale=(0.13, 0.12, 0.14),
-        children=head_parts,
-    )
+    # Head: face parts are placed relative to the skull centre.
+    skull = add("Head", "sphere", m_clay, scale=(0.13, 0.12, 0.14))
+    head = w.add_node("Head_Group", translation=(0.0, 0.66, 0.36), children=[skull] + head_parts)
 
     tail_parts = [
         add("Tail_Tip", "small", m_cream, translation=(0.0, 0.08, -0.10), scale=(0.035, 0.035, 0.06)),
     ]
-    # Tail: base mesh on the group node, tip as a child.
+    # Tail: the tip is placed relative to the centre of the tail base.
+    tail_base = add("Tail", "small", m_clay, scale=(0.05, 0.05, 0.16))
     tail = w.add_node(
-        "Tail",
-        mesh=mesh_for("small", m_clay),
+        "Tail_Group",
         translation=(0.0, 0.50, -0.40),
-        scale=(0.05, 0.05, 0.16),
         rotation=rot((1.0, 0.0, 0.0), -0.5),
-        children=tail_parts,
+        children=[tail_base] + tail_parts,
     )
 
     sakerton_parts = [
@@ -274,14 +270,10 @@ def build_sample(path):
         add("Fur_Clump_2", "small", m_clay, translation=(-0.10, 0.52, 0.12), scale=(0.07, 0.06, 0.08)),
         add("Fur_Clump_3", "small", m_silver, translation=(0.0, 0.54, -0.22), scale=(0.08, 0.06, 0.09)),
     ]
-    # Sakerton: body mesh on the root node, all other parts as children.
-    sakerton = w.add_node(
-        "Sakerton",
-        mesh=mesh_for("sphere", m_clay),
-        translation=(0.0, 0.42, -0.05),
-        scale=(0.20, 0.20, 0.36),
-        children=sakerton_parts,
-    )
+    # The dog's root sits on the floor at the origin, so the parts above are
+    # placed at their real heights (paws on y = 0).
+    body = add("Sakerton", "sphere", m_clay, translation=(0.0, 0.42, -0.05), scale=(0.20, 0.20, 0.36))
+    sakerton = w.add_node("Sakerton_Group", children=[body] + sakerton_parts)
 
     # Camera: hero three-quarter view, 50 mm look (26 degree vertical FOV), 16:9.
     eye = (1.35, 0.95, 2.35)
