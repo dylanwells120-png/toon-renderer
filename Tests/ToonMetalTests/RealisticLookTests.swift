@@ -100,6 +100,29 @@ final class RealisticLookTests: XCTestCase {
         }
     }
 
+    func testNoSnowAtAmountZero() throws {
+        var snowy = grey
+        snowy.effect = .snow
+        snowy.effectAmount = 0
+        for style in RenderStyle.allCases {
+            XCTAssertLessThanOrEqual(difference(try render(grey, style: style), try render(snowy, style: style)), 1)
+        }
+    }
+
+    func testUnusedPicturesAreDropped() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let cache = try SurfaceTextureCache(device: device, budget: 12_000_000)
+        let library = TextureLibrary.shared
+        for texture in library.textures.prefix(6) {
+            cache.beginFrame()
+            let picture = try XCTUnwrap(library.surfaceMaps(texture.id)?.baseColor)
+            XCTAssertNotNil(cache.texture(for: picture, isColor: true))
+        }
+        cache.beginFrame()
+        XCTAssertLessThanOrEqual(cache.bytes, 12_000_000)
+        XCTAssertGreaterThan(cache.bytes, 0)
+    }
+
     func testLibraryTextureShowsWithoutUVs() throws {
         var bricks = grey
         bricks.apply(try XCTUnwrap(TextureLibrary.shared.texture(named: "cobblestone")))

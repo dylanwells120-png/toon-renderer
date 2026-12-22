@@ -82,8 +82,9 @@ public struct CLIOptions: Equatable, Sendable {
       --fps <n>             timeline frame rate (default: 24)
       --start-frame <n>     first frame of the timeline (default: 0)
       --end-frame <n>       last frame of the timeline (default: 23)
-      --style <clay|toon>   clay = Sakerton claymation look (default)
+      --style <name>        clay = Sakerton claymation look (default)
                             toon = cel shading + ink outlines
+                            realistic = sun, sky and reflections
       --step <1|2>          stop-motion hold in frames: 2 = on twos (12 fps),
                             1 = on ones for hero close-ups (default: 2)
       --step-offset <n>     shift the hold pattern by n frames (default: 0)

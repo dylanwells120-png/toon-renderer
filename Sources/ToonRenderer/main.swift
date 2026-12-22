@@ -126,7 +126,8 @@ case .renderFrame:
         )
         let animator = StopMotionAnimator(enabled: options.animationEnabled)
         let animatedScene = animator.animatedScene(scene, time: timeline.steppedCurrentTime)
-        let settings = makeSettings(options)
+        var settings = makeSettings(options)
+        settings.time = Float(timeline.steppedCurrentTime)
         let outputURL = URL(fileURLWithPath: options.outputPath)
         try FrameExporter.writePNG(
             scene: animatedScene,

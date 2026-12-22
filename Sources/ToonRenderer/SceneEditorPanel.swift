@@ -1096,7 +1096,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             if let texture = TextureLibrary.shared.texture(named: id) {
                 material.apply(texture)
             } else {
-                material.texture = id.isEmpty ? nil : id
+                material.removeLibraryTexture(showingModelPictures: id.isEmpty)
             }
         }
     }
@@ -1209,7 +1209,7 @@ final class SceneEditorPanel: NSView, NSTableViewDataSource, NSTableViewDelegate
             applyInspectorEdits()
         } else if id.hasPrefix("joint.") {
             applyJointEdits()
-        } else if id.hasPrefix("mat.") || id.hasPrefix("clay.") {
+        } else if ["mat.", "clay.", "sky."].contains(where: id.hasPrefix) {
             applyClayEdits()
         }
     }

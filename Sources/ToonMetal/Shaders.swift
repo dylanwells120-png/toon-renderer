@@ -202,8 +202,8 @@ enum ToonShaders {
             // uneven border. More snow also holds on steeper parts.
             float slope = mix(8.0, 82.0, amount) * 0.01745329252;
             float mask = smoothstep(cos(slope + 0.105), cos(max(slope - 0.105, 0.0)), p.normal.y);
-            float border = skyFbm(p.world * 4.0 / size + float3(11.0, 3.0, 7.0));
-            s.snow = saturate((0.75 + 0.5 * border) * mask * 1.25);
+            float border = skyFbm(p.rest * object.stretch.xyz * 4.0 / size + float3(11.0, 3.0, 7.0));
+            s.snow = saturate((0.75 + 0.5 * border) * mask * 1.25) * smoothstep(0.0, 0.1, amount);
             s.base = mix(s.base, pow(float3(0.86, 0.89, 0.93), float3(2.2)), s.snow);
             s.normal = normalize(mix(s.normal, p.normal, s.snow * 0.8));
             s.roughness = mix(s.roughness, 0.70, s.snow);
